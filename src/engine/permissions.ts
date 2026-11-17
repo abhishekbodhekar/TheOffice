@@ -20,12 +20,54 @@ export function ruleFor(tool: string, input: Record<string, unknown>, allowed: s
   return tool;
 }
 
+/** Commands that only read. A chain made of nothing else is let through without a question. */
+const READ_ONLY = new Set([
+  "cd", "ls", "cat", "head", "tail", "grep", "rg", "wc", "pwd", "echo", "printf", "diff", "sort", "uniq", "which", "date",
+  "tr", "cut", "test", "true", "false", "basename", "dirname", "realpath", "stat", "du", "jq", "od", "xxd", "hexdump", "file",
+  "nl", "tree", "cmp", "column", "seq", "sha256sum", "shasum", "md5sum", "find", "sed", "git",
+]);
+const GIT_READS = new Set(["status", "log", "diff", "show", "rev-parse", "ls-files", "blame", "describe", "shortlog"]);
+
+/**
+ * True when a shell line can only read: every command in the chain is a read-only one, nothing is written
+ * to a file, and no other command is started from inside it. Claude Code asks about such chains even when
+ * each command alone is allowed; the owner should not be woken for them.
+ */
+export function readsOnly(command: string): boolean {
+  if (command.length > 2000 || /[`\\]|\$\(|<\(|>\(/.test(command)) return false;
+  // Throwing output away is not writing.
+  const line = command.replace(/\d?>&\d|\d?>\s*\/dev\/null|&>\s*\/dev\/null/g, " ");
+  if (/[<>]/.test(line.replace(/'[^']*'|"[^"]*"/g, ""))) return false;
+  // Quoted text can hold a separator; take it out before splitting, keep a mark so words stay words.
+  const bare = line.replace(/'[^']*'|"[^"]*"/g, "Q");
+  if (/['"]/.test(bare)) return false; // an open quote
+  const parts = bare.split(/&&|\|\||[;|\n&]/).map((p) => p.trim()).filter(Boolean);
+  if (!parts.length) return false;
+  return parts.every((part) => {
+    const words = part.split(/\s+/);
+    const cmd = words[0]!;
+    if (!READ_ONLY.has(cmd)) return false;
+    if (cmd === "find") return !words.some((w) => /^-(exec|execdir|ok|okdir|delete|fprint|fprintf|fls)$/.test(w));
+    if (cmd === "sed") return words.includes("-n") && !words.some((w) => /^-[a-z]*i/.test(w) || w === "--in-place");
+    if (cmd === "git") {
+      const sub = words.slice(1).find((w) => !w.startsWith("-") && w !== "Q");
+      const afterC = words[1] === "-C" ? words[3] : sub;
+      return GIT_READS.has(afterC ?? "") || ((afterC === "branch") && words.slice(words.indexOf("branch") + 1).every((w) => /^(-a|-v|-vv|--show-current|--list|-r)$/.test(w)));
+    }
+    return true;
+  });
+}
+
 export type Decision = { allow: true } | { allow: false; message: string };
 
 /** Ask the owner and wait: for an answer, for the time limit, or for the turn to be cut. */
 export async function askPermission(
   store: Store, emp: Employee, tool: string, input: Record<string, unknown>, signal: AbortSignal, pollMs = 500,
 ): Promise<Decision> {
+  if (tool === "Bash" && typeof input.command === "string" && readsOnly(input.command)) {
+    store.log("permission-auto", { employee: emp.id, tool, why: "reads only" });
+    return { allow: true };
+  }
   const text = JSON.stringify(input);
   const req: PermissionRequest = {
     id: newId("perm"), from: emp.id, tool, status: "open", time: nowIso(),
