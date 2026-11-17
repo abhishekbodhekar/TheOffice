@@ -114,7 +114,11 @@ export class ClaudeRuntime implements Runtime {
           emit({ type: "session", sessionId: m.session_id, model: m.model, login: m.apiKeySource ?? "unknown" });
         } else if (m.type === "assistant" && m.parent_tool_use_id == null) {
           const u = m.message?.usage;
-          if (u) out.contextTokens = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+          if (u) {
+            out.contextTokens = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+            if (u.output_tokens) emit({ type: "usage", outputTokens: u.output_tokens });
+          }
+          if (m.error === "rate_limit") out.limited ??= { resetsAt: null };
           for (const b of m.message?.content ?? []) {
             if (b.type === "text" && b.text) emit({ type: "text", text: b.text });
             else if (b.type === "tool_use") emit({ type: "tool_use", id: b.id, name: b.name, input: b.input });
@@ -126,6 +130,17 @@ export class ClaudeRuntime implements Runtime {
               emit({ type: "tool_result", id: b.tool_use_id, content: blockText(b.content), isError: Boolean(b.is_error) });
             }
           }
+        } else if (m.type === "rate_limit_event") {
+          const info = m.rate_limit_info ?? {};
+          const reached = info.status === "rejected";
+          // The SDK gives the reset time in seconds since 1970.
+          const resetsAt = typeof info.resetsAt === "number" ? (info.resetsAt < 1e12 ? info.resetsAt * 1000 : info.resetsAt) : null;
+          if (reached) out.limited = { resetsAt };
+          if (reached || info.status === "allowed_warning") emit({ type: "limit", reached, resetsAt, kind: info.rateLimitType ?? null });
+        } else if (m.type === "system" && m.subtype === "compact_boundary") {
+          const c = m.compact_metadata ?? {};
+          if (typeof c.post_tokens === "number") out.contextTokens = c.post_tokens;
+          emit({ type: "compacted", preTokens: c.pre_tokens ?? 0, postTokens: c.post_tokens ?? null });
         } else if (m.type === "result") {
           out.sessionId = m.session_id ?? out.sessionId;
           out.costUsd = m.total_cost_usd ?? 0;

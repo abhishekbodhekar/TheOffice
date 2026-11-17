@@ -253,6 +253,24 @@ export function teamTools(store: Store, emp: Employee): OfficeTool[] {
 
   if (isLead(store, emp)) {
     tools.push({
+      name: "request_compact",
+      description: "Ask the office to compact (shrink) the context of someone you lead, when their context has grown large. It happens before their next turn, at most once in ten minutes.",
+      params: { employee: { type: "string", description: "The id or name of someone you lead." } },
+      async run(args) {
+        const r = resolveTo(store, emp, String(args.employee ?? ""));
+        if ("reason" in r) return { text: `Not done. ${r.reason}`, isError: true };
+        const target = store.employee(r.id);
+        if (!target || (!emp.isFloorManager && target.reportsTo !== emp.id)) return { text: "Not done. You can only ask this for someone you lead.", isError: true };
+        const st = store.state(target.id);
+        if (st.lastCompactAt && Date.now() - Date.parse(st.lastCompactAt) < store.settings().compactEveryMs) {
+          return { text: `Not done. ${target.name} was compacted less than ten minutes ago.`, isError: true };
+        }
+        store.setState(target.id, { compactDue: true });
+        store.log("compact-requested", { employee: target.id, by: emp.id });
+        return { text: `${target.name} will be compacted before their next turn.` };
+      },
+    });
+    tools.push({
       name: "roster",
       description: "The live state of the people you lead: running, idle, waiting, stopped; context size; mail waiting; last turn.",
       params: {},

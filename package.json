@@ -7,7 +7,7 @@
   "engines": { "node": ">=22.18" },
   "bin": { "office": "bin/office" },
   "scripts": {
-    "test": "node --test test/*.test.ts",
+    "test": "node --test --test-force-exit --test-timeout=30000 test/*.test.ts",
     "typecheck": "tsc --noEmit",
     "office": "node src/cli.ts"
   },

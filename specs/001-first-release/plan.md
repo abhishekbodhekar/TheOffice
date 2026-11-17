@@ -252,12 +252,14 @@ Given to every session as in-process tools, so no extra program runs:
 | Loop | The same tool call with the same input 8 times in a row. | Warn, then restrict, then stop. |
 | Error storm | 5 failed calls in a row with no progress between. | Same. |
 | Spend speed | Output tokens per minute over a set limit. | Same. |
-| Stall | A running turn with no event for 15 minutes. | Interrupt, mark stalled, tell the manager. |
+| Stall | A running turn with no event for 15 minutes. Waiting on the owner's answer to a permission question does not count. | Interrupt, tell the manager, try again after a wait; five failed turns in a row stop the employee. |
 | Plan limit | Claude reports the usage limit is reached. | Pause the floor, keep queues, resume after the reset time. |
 | Temps | Per-employee and floor-wide caps (default 2 and 6). | An extra request is refused with the reason, and the employee tries later or does the job itself. |
 
-Warn means a message to the employee. Restrict means its next turn is told to
-stop, summarise and wait for its manager. Stop means no more turns until a person
+A rule that trips cuts the running turn. Warn means the employee is woken with a
+notice saying what it did and to change approach. Restrict means its next turn is
+told to stop, summarise and wait for its manager. A clean turn steps the level
+back down by one. Stop means no more turns until a person
 or its manager's request restarts it. Each step tells the manager; a stop also
 tells the owner.
 
@@ -361,12 +363,12 @@ complete and proven before any screen is drawn.
 | Proof ran on macOS only | Closed for steps 1 and 2: `scripts/linux-check.sh` passed in a Linux container (Node 22, 17 November 2026) | Run again at each step, and on the real server in step 7. |
 | Git worktrees after a move | Proven in a test in step 4 (the data folder is renamed, the worktree repaired, a commit made) | Checked again with a real backup in step 7. |
 | Claude Code sandbox on Linux | Open | A test in step 4. Without it, permissions rest on the rules in section 9. |
-| How the SDK reports a plan usage limit | Open | Read the SDK reference, then a test in step 5. |
+| How the SDK reports a plan usage limit | Read from the SDK's types: a `rate_limit_event` with status `rejected` and a reset time. The floor pause is tested with a fake runtime. It has not been seen live, because the limit cannot be reached on purpose | Watch the first real occurrence; the log line is `plan-limit`. |
 | Reading an attached image or PDF through the SDK | Proven, 17 November 2026 (`scripts/live-step1.ts`) | Done. |
 | A Claude Code child outlives a killed server | Seen in the step 1 live run. The next start kills the leftover process group before the recovery wake | Done; re-checked on Linux. |
 | Claude Code runs a few read-only shell commands (`ls`, `cat`, `hostname`) without asking | Seen in live runs. They read and change nothing | Accepted. Everything else goes through the allow list or a question to the owner. |
 | A harmless chained command (`sed`, `cd`) became a question to the owner | Seen in the step 4 live run | The everyday command list in `office.json` was widened; the owner can edit it. |
 | A server behind a network proxy | The session is passed the machine's proxy and certificate settings and nothing else from the shell | Done. |
-| Triggering a compact through the SDK | Open | Read the SDK reference, then a test in step 5. |
+| Triggering a compact through the SDK | Proven, 17 November 2026: a turn whose prompt is `/compact` plus the keep note took a context from 24,157 to 3,386 tokens in the same session, and the employee still knew its facts (`scripts/live-step5.ts`) | Done. |
 | Backup size with large repositories | Open | The leave-out list; pushing work to the remote keeps unpushed work small. |
 | Eight to ten turns at once on eight cores | Untested | Measured in step 5; the run slot default follows the result. |

@@ -52,6 +52,29 @@ export interface EmployeeState {
   redeliver: string[];
   /** Id of the question to the owner this employee is held on, if any. */
   waitingOn: string | null;
+  /** 0 fine, 1 warned, 2 restricted. A third trip stops the employee. */
+  guardLevel: number;
+  /** The context is to be compacted before the next turn. */
+  compactDue: boolean;
+  /** The session is to be ended and a fresh one started, after the handoff is brought up to date. */
+  clearDue: boolean;
+  lastCompactAt: string | null;
+}
+
+/** A recurring message to an employee. */
+export interface Schedule {
+  id: string;
+  employee: string;
+  everyMinutes: number;
+  text: string;
+  createdAt: string;
+}
+
+/** A command from the owner's command line to the running server. */
+export interface Control {
+  id: string;
+  type: "interrupt" | "compact" | "clear";
+  employee: string;
 }
 
 export interface Task {
@@ -95,7 +118,7 @@ export interface HireRequest {
   answeredAt?: string;
 }
 
-export type WakeSource = "owner" | "mail" | "schedule" | "recovery";
+export type WakeSource = "owner" | "mail" | "schedule" | "recovery" | "office";
 
 export interface Attachment {
   /** Relative to the employee's own folder. */
@@ -151,6 +174,8 @@ export type RecordEvent = { t: string; turn: string } & (
   | { type: "tool_result"; id: string; content: string; isError: boolean; truncated: boolean }
   | { type: "turn_ended"; result: string; costUsd: number; usage: Usage; contextTokens: number | null; durationMs: number }
   | { type: "turn_failed"; error: string; interrupted: boolean }
+  | { type: "compacted"; preTokens: number; postTokens: number | null }
+  | { type: "guard"; rule: string; level: number; text: string }
 );
 
 export interface Usage {
@@ -174,6 +199,17 @@ export interface OfficeSettings {
   /** Most temps one employee may have at once, and most on the whole floor. */
   tempsPerEmployee: number;
   tempsFloor: number;
+  /** Guardrails: the same tool call this many times in a row; failed calls in a row; output tokens in a minute. */
+  loopLimit: number;
+  errorLimit: number;
+  outputTokensPerMinute: number;
+  /** A running turn with no event for this long is cut. */
+  stallMs: number;
+  /** Compact when a turn ends with the context at or over this many tokens: for a 200,000 window, and for a 1,000,000 window. */
+  compactAt200k: number;
+  compactAt1m: number;
+  /** At most one compact per employee in this time. */
+  compactEveryMs: number;
 }
 
 /** A tool call the rules did not allow, put to the owner. */

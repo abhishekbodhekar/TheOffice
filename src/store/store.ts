@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { appendLine, newId, nowIso, readJson, readLines, writeAtomic, writeJson } from "./files.ts";
 import type {
-  AskRequest, Attachment, Employee, EmployeeState, HireRequest, Message, PermissionRequest, Task, OfficeSettings, QueueItem, RecordEvent, WakeSource,
+  AskRequest, Attachment, Control, Schedule, Employee, EmployeeState, HireRequest, Message, PermissionRequest, Task, OfficeSettings, QueueItem, RecordEvent, WakeSource,
 } from "../types.ts";
 
 export const FORMAT_VERSION = 1;
@@ -23,11 +23,19 @@ const DEFAULT_SETTINGS: OfficeSettings = {
   ],
   tempsPerEmployee: 2,
   tempsFloor: 6,
+  loopLimit: 8,
+  errorLimit: 5,
+  outputTokensPerMinute: 60_000,
+  stallMs: 15 * 60_000,
+  compactAt200k: 100_000,
+  compactAt1m: 300_000,
+  compactEveryMs: 10 * 60_000,
 };
 
 const EMPTY_STATE: EmployeeState = {
   sessionId: null, pastSessions: [], lock: null, contextTokens: null,
   lastTurnAt: null, lastError: null, turns: 0, failures: 0, retryAt: null, redeliver: [], waitingOn: null,
+  guardLevel: 0, compactDue: false, clearDue: false, lastCompactAt: null,
 };
 
 const KINDS: Record<string, string> = {
@@ -56,7 +64,7 @@ export class Store {
   isInitialised(): boolean { return fs.existsSync(this.p("office.json")); }
 
   init(): void {
-    for (const d of ["employees", "messages", "requests/hire", "requests/ask", "requests/permission", "projects", "claude-home", "backups"]) {
+    for (const d of ["employees", "messages", "requests/hire", "requests/ask", "requests/permission", "control", "projects", "claude-home", "backups"]) {
       fs.mkdirSync(this.p(d), { recursive: true });
     }
     if (!fs.existsSync(this.p("office.json"))) writeJson(this.p("office.json"), DEFAULT_SETTINGS);
@@ -214,6 +222,52 @@ export class Store {
       .map((n) => readJson<Message>(this.p("messages", n), null as never))
       .filter(Boolean)
       .sort((a, b) => a.time.localeCompare(b.time) || a.id.localeCompare(b.id));
+  }
+
+  // ---- floor pause, schedules, owner commands ----
+  /** Set when the Claude plan's usage limit is reached: no turn starts before `until`. */
+  pause(): { until: string; reason: string } | null {
+    return readJson<{ until: string; reason: string } | null>(this.p("pause.json"), null);
+  }
+
+  setPause(p: { until: string; reason: string } | null): void {
+    if (p) writeJson(this.p("pause.json"), p);
+    else fs.rmSync(this.p("pause.json"), { force: true });
+  }
+
+  schedules(): Schedule[] {
+    return readJson<{ schedules: Schedule[] }>(this.p("schedules.json"), { schedules: [] }).schedules;
+  }
+
+  saveSchedules(schedules: Schedule[]): void {
+    writeJson(this.p("schedules.json"), { schedules });
+  }
+
+  /** When each schedule last fired. Written by the server only. */
+  scheduleState(): Record<string, string> {
+    return readJson<Record<string, string>>(this.p("schedule-state.json"), {});
+  }
+
+  saveScheduleState(s: Record<string, string>): void {
+    writeJson(this.p("schedule-state.json"), s);
+  }
+
+  addControl(type: Control["type"], employee: string): void {
+    const c: Control = { id: newId("c"), type, employee };
+    writeJson(this.p("control", `${c.id}.json`), c);
+  }
+
+  /** Read and remove every waiting command. */
+  takeControls(): Control[] {
+    let names: string[];
+    try { names = fs.readdirSync(this.p("control")).filter((n) => n.endsWith(".json")).sort(); } catch { return []; }
+    const out: Control[] = [];
+    for (const n of names) {
+      const f = this.p("control", n);
+      try { out.push(readJson<Control>(f, null as never)); } catch { /* damaged */ }
+      fs.rmSync(f, { force: true });
+    }
+    return out.filter(Boolean);
   }
 
   // ---- tasks and requests ----

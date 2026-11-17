@@ -5,7 +5,7 @@ import path from "node:path";
 import { Store } from "./store/store.ts";
 import { Engine } from "./engine/engine.ts";
 import { ClaudeRuntime } from "./runtime/claude.ts";
-import { newId, readJson, writeJson } from "./store/files.ts";
+import { newId, readJson, readLines, writeJson } from "./store/files.ts";
 import { pidStarted } from "./engine/proc.ts";
 import { ownerSay, sendMessage } from "./engine/mail.ts";
 import { answerAsk, approveHire, declineHire, rosterLine } from "./engine/team.ts";
@@ -25,6 +25,12 @@ const HELP = `office: run a lasting team of AI agents.
   office answer ASK_ID "text"               answer an employee's question
   office allow PERM_ID [--always]           allow a tool call an employee is waiting on
   office deny PERM_ID ["reason"]            deny it
+  office interrupt ID                       cut an employee's running turn
+  office compact ID                         shrink its context before its next turn
+  office clear ID                           end its session and start a fresh one from its handoff notes
+  office schedule add ID --every MINUTES "text"   a recurring message to an employee
+  office schedule list | drop SCHEDULE_ID
+  office usage                              tokens and estimated cost per employee
   office tree                               the team by reporting line, with live state
   office tasks                              the shared task list
   office list                               every employee with its state
@@ -72,6 +78,8 @@ export function showEvent(e: RecordEvent): string {
     case "tool_result": return `[${t}]   -> ${e.isError ? "ERROR " : ""}${e.content.slice(0, 300).replace(/\n/g, " ⏎ ")}${e.content.length > 300 || e.truncated ? " …" : ""}`;
     case "turn_ended": return `[${t}] turn ended · ${(e.durationMs / 1000).toFixed(1)} s · $${e.costUsd.toFixed(4)} · context ${e.contextTokens ?? "?"} tokens`;
     case "turn_failed": return `[${t}] TURN FAILED${e.interrupted ? " (interrupted)" : ""}: ${e.error}`;
+    case "compacted": return `[${t}] context compacted · ${e.preTokens} -> ${e.postTokens ?? "?"} tokens`;
+    case "guard": return `[${t}] GUARDRAIL (${e.rule}, level ${e.level}): ${e.text}`;
   }
 }
 
@@ -146,6 +154,50 @@ async function main() {
       if (!rest[0]) fail(`${cmd} needs a permission question id`);
       answerPermission(store, rest[0], cmd === "allow", { always: Boolean(flags.always), reason: rest.slice(1).join(" ") || undefined });
       return console.log(cmd === "allow" ? "Allowed." : "Denied.");
+    }
+    case "interrupt":
+    case "compact":
+    case "clear": {
+      const e = need(rest[0]);
+      store.addControl(cmd, e.id);
+      return console.log(`Sent: ${cmd} ${e.name}. The running server acts on it within a second.`);
+    }
+    case "schedule": {
+      const list = store.schedules();
+      if (rest[0] === "add") {
+        const e = need(rest[1]);
+        const every = Number(one("every"));
+        const text = rest.slice(2).join(" ");
+        if (!(every >= 1) || !text) fail("schedule add needs an employee, --every MINUTES (1 or more) and the text");
+        const s = { id: newId("sch"), employee: e.id, everyMinutes: every, text, createdAt: new Date().toISOString() };
+        store.saveSchedules([...list, s]);
+        return console.log(`${s.id}: every ${every} min to ${e.name}.`);
+      }
+      if (rest[0] === "drop") {
+        if (!list.some((s) => s.id === rest[1])) fail(`no such schedule: ${rest[1]}`);
+        store.saveSchedules(list.filter((s) => s.id !== rest[1]));
+        return console.log("Schedule dropped.");
+      }
+      const fired = store.scheduleState();
+      for (const s of list) console.log(`${s.id}  every ${s.everyMinutes} min  to ${store.employee(s.employee)?.name ?? s.employee}  last fired ${fired[s.id] ?? "never"}\n  ${s.text}`);
+      return;
+    }
+    case "usage": {
+      const rows = readLines<{ employee: string; costUsd: number; input: number; output: number; cacheRead: number; cacheWrite: number }>(store.p("usage.jsonl"));
+      const by = new Map<string, { turns: number; cost: number; input: number; output: number; cache: number }>();
+      for (const r of rows) {
+        const x = by.get(r.employee) ?? { turns: 0, cost: 0, input: 0, output: 0, cache: 0 };
+        x.turns++; x.cost += r.costUsd ?? 0; x.input += r.input ?? 0; x.output += r.output ?? 0; x.cache += (r.cacheRead ?? 0) + (r.cacheWrite ?? 0);
+        by.set(r.employee, x);
+      }
+      let total = 0;
+      for (const [id, x] of by) {
+        total += x.cost;
+        console.log(`${store.employee(id)?.name ?? id}  turns ${x.turns}  input ${x.input}  output ${x.output}  cached ${x.cache}  est. $${x.cost.toFixed(4)}`);
+      }
+      const pause = store.pause();
+      console.log(`Total est. $${total.toFixed(4)} (an estimate at API prices; a Claude plan is not billed per token).${pause ? `\nThe floor is paused until ${pause.until}: ${pause.reason}.` : ""}`);
+      return;
     }
     case "decline": {
       if (!rest[0]) fail("decline needs a hire request id");

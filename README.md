@@ -10,7 +10,7 @@ managed from a browser, and can be backed up and restored on another machine.
 
 ## Status
 
-Build steps 1 to 4 of 7 are done.
+Build steps 1 to 5 of 7 are done.
 
 - Step 1, the engine: employees, turns, the conversation record, attached files,
   resume, the lock, and crash recovery.
@@ -21,6 +21,9 @@ Build steps 1 to 4 of 7 are done.
   shared task list.
 - Step 4, work: projects, a git working copy and branch per employee, temps, and
   permission questions to the owner for anything outside the everyday commands.
+- Step 5, the guard: run slots, loop, error and spend rules, stalls, a pause at the
+  plan's usage limit, schedules, auto-compact, and the owner's interrupt, compact
+  and clear.
 
 There is no browser yet; that is step 6.
 
@@ -54,5 +57,6 @@ node scripts/live-step1.ts /tmp/empty-dir # real turns on the smallest model
 node scripts/live-step2.ts /tmp/empty-dir # two employees finish a job by mail
 node scripts/live-step3.ts /tmp/empty-dir # a three-level team, a hire request, a question
 node scripts/live-step4.ts /tmp/empty-dir # two employees and a temp on one repository; permissions
+node scripts/live-step5.ts /tmp/empty-dir # compact, interrupt, clear and a schedule
 scripts/linux-check.sh                    # the same, inside a Linux container
 ```

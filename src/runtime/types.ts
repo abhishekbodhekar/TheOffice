@@ -45,7 +45,12 @@ export type RuntimeEvent =
   | { type: "spawned"; pid: number }
   | { type: "text"; text: string }
   | { type: "tool_use"; id: string; name: string; input: unknown }
-  | { type: "tool_result"; id: string; content: string; isError: boolean };
+  | { type: "tool_result"; id: string; content: string; isError: boolean }
+  /** Output tokens of one model reply, for the spend-speed rule. */
+  | { type: "usage"; outputTokens: number }
+  /** The Claude plan's usage limit: a warning, or reached. `resetsAt` is a time in milliseconds. */
+  | { type: "limit"; reached: boolean; resetsAt: number | null; kind: string | null }
+  | { type: "compacted"; preTokens: number; postTokens: number | null };
 
 export interface TurnOutcome {
   ok: boolean;
@@ -55,6 +60,8 @@ export interface TurnOutcome {
   costUsd: number;
   usage: Usage;
   contextTokens: number | null;
+  /** Set when the turn ended because the plan's usage limit was reached. */
+  limited?: { resetsAt: number | null };
 }
 
 export interface Runtime {

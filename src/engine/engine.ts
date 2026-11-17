@@ -1,16 +1,17 @@
-// The engine: decides who runs next, runs turns, keeps the lock, and recovers after a crash.
+// The engine: decides who runs next, runs turns, keeps the lock, applies the guardrails, and recovers after a crash.
 import fs from "node:fs";
 import { newId, nowIso } from "../store/files.ts";
 import type { Store } from "../store/store.ts";
-import type { Runtime, RuntimeEvent } from "../runtime/types.ts";
+import type { Runtime, RuntimeEvent, TurnOutcome } from "../runtime/types.ts";
 import type { Employee, Lock, RecordEvent } from "../types.ts";
 import { realProcs, type Procs } from "./proc.ts";
 import { RECOVERY_TEXT, floorLines, standingText, wakeBody, wakePrompt } from "./wake.ts";
-import { officeTools } from "./mail.ts";
+import { officeTools, sendMessage } from "./mail.ts";
+import { toolId } from "../runtime/types.ts";
 import { leadText, reportsOf, retireTemp, roster, teamTools, tellManager, tempDone, tempText } from "./team.ts";
 import { ensureWorkspace } from "./projects.ts";
 import { BASE_TOOLS, askPermission, commandRules } from "./permissions.ts";
-import { toolId } from "../runtime/types.ts";
+import { CLEAR_TEXT, KEEP_NOTE, TurnGuard, guardNotice, type Trip } from "./guard.ts";
 
 const MAX_RESULT_CHARS = 20_000;
 const MAX_FAILURES = 5;
@@ -23,9 +24,22 @@ export interface EngineOptions {
   onEvent?: (employeeId: string, event: RecordEvent) => void;
 }
 
+/** What a turn is for: the employee's work, a compact of its context, or the last turn before a clear. */
+type Mode = "work" | "compact" | "clear";
+/** Why a running turn was cut. */
+type Cut = "stop" | "owner" | "stall" | "guard";
+
+interface Running {
+  abort: AbortController;
+  done: Promise<void>;
+  cut: Cut | null;
+  trip: Trip | null;
+  lastEventAt: number;
+}
+
 export class Engine {
   readonly serverRunId = newId("run");
-  private readonly running = new Map<string, { abort: AbortController; done: Promise<void> }>();
+  private readonly running = new Map<string, Running>();
   private timer: NodeJS.Timeout | null = null;
   private stopping = false;
   private readonly pollMs: number;
@@ -84,7 +98,7 @@ export class Engine {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     const all = [...this.running.values()];
-    for (const r of all) r.abort.abort();
+    for (const r of all) this.cut(r, "stop");
     await Promise.allSettled(all.map((r) => r.done));
     this.store.log("server-stop", { run: this.serverRunId, cut: all.length });
   }
@@ -93,28 +107,90 @@ export class Engine {
     return [...this.running.keys()];
   }
 
-  /** Start a turn for every idle employee with something waiting, while run slots are free. */
+  /** Cut an employee's running turn on the owner's word. True when a turn was running. */
+  interrupt(employeeId: string): boolean {
+    const r = this.running.get(employeeId);
+    if (!r) return false;
+    this.cut(r, "owner");
+    return true;
+  }
+
+  private cut(r: Running, why: Cut): void {
+    r.cut ??= why;
+    r.abort.abort();
+  }
+
+  /** One round: the owner's commands, schedules, stalls, then start whoever is ready while run slots are free. */
   tick(): void {
     if (this.stopping) return;
-    const slots = this.store.settings().runSlots;
+    const store = this.store;
+    const set = store.settings();
     const now = Date.now();
-    const ready: { emp: Employee; oldest: string; owner: boolean }[] = [];
-    for (const emp of this.store.employees()) {
+
+    for (const c of store.takeControls()) {
+      if (!store.employee(c.employee)) continue;
+      if (c.type === "interrupt") this.interrupt(c.employee);
+      else if (c.type === "compact") store.setState(c.employee, { compactDue: true });
+      else if (c.type === "clear") store.setState(c.employee, { clearDue: true });
+      store.log("owner-command", { type: c.type, employee: c.employee, by: "owner" });
+    }
+
+    this.fireSchedules(now);
+
+    for (const [id, r] of this.running) {
+      if (r.cut || now - r.lastEventAt < set.stallMs) continue;
+      if (store.state(id).waitingOn?.startsWith("perm-")) { r.lastEventAt = now; continue; } // waiting on the owner is not a stall
+      this.cut(r, "stall");
+    }
+
+    const pause = store.pause();
+    if (pause) {
+      if (Date.parse(pause.until) > now) return;
+      store.setPause(null);
+      store.log("floor-resumed", { after: pause.reason });
+    }
+
+    const ready: { emp: Employee; mode: Mode; oldest: string; owner: boolean }[] = [];
+    for (const emp of store.employees()) {
       if (emp.status !== "active" || this.running.has(emp.id)) continue;
-      const q = this.store.queue(emp.id);
-      if (!q.length) continue;
-      const st = this.store.state(emp.id);
-      if (st.lock) continue; // held by this run's own bookkeeping; never double run
+      const st = store.state(emp.id);
+      if (st.lock) continue; // never double run
+      if (st.clearDue || st.compactDue) {
+        ready.push({ emp, mode: st.clearDue ? "clear" : "compact", oldest: "", owner: true });
+        continue;
+      }
       if (st.waitingOn) continue; // held on a question to the owner; its mail waits
+      const q = store.queue(emp.id);
+      if (!q.length) continue;
       if (st.retryAt && Date.parse(st.retryAt) > now) continue;
-      ready.push({ emp, oldest: q[0]!.time, owner: q.some((i) => i.source === "owner") });
+      ready.push({ emp, mode: "work", oldest: q[0]!.time, owner: q.some((i) => i.source === "owner") });
     }
     // The owner's words go first, then whoever has waited longest.
     ready.sort((a, b) => Number(b.owner) - Number(a.owner) || a.oldest.localeCompare(b.oldest));
     for (const r of ready) {
-      if (this.running.size >= slots) break;
-      this.startTurn(r.emp);
+      if (this.running.size >= set.runSlots) break;
+      this.startTurn(r.emp, r.mode);
     }
+  }
+
+  private fireSchedules(now: number): void {
+    const store = this.store;
+    const list = store.schedules();
+    if (!list.length) return;
+    const state = store.scheduleState();
+    let changed = false;
+    for (const s of list) {
+      const last = Date.parse(state[s.id] ?? s.createdAt);
+      if (now - last < s.everyMinutes * 60_000) continue;
+      state[s.id] = new Date(now).toISOString();
+      changed = true;
+      const emp = store.employee(s.employee);
+      if (!emp || emp.status !== "active") continue;
+      // If the last firing is still unread, a second copy adds nothing.
+      if (store.queue(emp.id).some((i) => i.source === "schedule" && i.from === s.id)) continue;
+      store.enqueue(emp.id, { source: "schedule", from: s.id, text: s.text });
+    }
+    if (changed) store.saveScheduleState(state);
   }
 
   /** Wait until nothing runs and nothing is ready to run. For tests and one-shot runs. */
@@ -123,9 +199,12 @@ export class Engine {
     for (;;) {
       this.tick();
       if (this.running.size === 0) {
-        const waiting = this.store.employees().some((e) => {
-          if (e.status !== "active" || !this.store.queue(e.id).length) return false;
+        const paused = this.store.pause();
+        const waiting = !paused && this.store.employees().some((e) => {
+          if (e.status !== "active") return false;
           const st = this.store.state(e.id);
+          if (st.compactDue || st.clearDue) return true;
+          if (!this.store.queue(e.id).length) return false;
           return !st.waitingOn && !(st.retryAt && Date.parse(st.retryAt) > Date.now());
         });
         if (!waiting) return;
@@ -135,17 +214,17 @@ export class Engine {
     }
   }
 
-  private startTurn(emp: Employee): void {
-    const abort = new AbortController();
-    const entry = { abort, done: Promise.resolve() };
+  private startTurn(emp: Employee, mode: Mode): void {
+    const entry: Running = { abort: new AbortController(), done: Promise.resolve(), cut: null, trip: null, lastEventAt: Date.now() };
     this.running.set(emp.id, entry);
-    entry.done = this.runTurn(emp, abort.signal)
+    const run = mode === "work" ? this.runTurn(emp, entry) : this.runHousekeeping(emp, entry, mode);
+    entry.done = run
       .catch((e) => {
         // A fault in the engine itself: free the employee and wait before the next try.
         this.store.log("engine-error", { employee: emp.id, error: String(e?.stack ?? e).slice(0, 2000) });
         const cur = this.store.state(emp.id);
         this.store.setState(emp.id, {
-          lock: null, lastError: String(e?.message ?? e), failures: cur.failures + 1,
+          lock: null, lastError: String(e?.message ?? e), failures: cur.failures + 1, compactDue: false, clearDue: false,
           retryAt: new Date(Date.now() + this.retryBaseMs).toISOString(),
           redeliver: [...new Set([...cur.redeliver, ...(cur.lock?.items ?? [])])],
         });
@@ -153,22 +232,100 @@ export class Engine {
       .finally(() => { this.running.delete(emp.id); });
   }
 
-  private async runTurn(emp: Employee, signal: AbortSignal): Promise<void> {
+  /** A session whose transcript is gone cannot be resumed: forget it and keep the old id listed. */
+  private liveSession(id: string): string | null {
+    const st = this.store.state(id);
+    if (st.sessionId && !fs.existsSync(this.store.transcript(id, st.sessionId))) {
+      this.store.log("session-lost", { employee: id, session: st.sessionId });
+      this.store.setState(id, { sessionId: null, pastSessions: [...st.pastSessions, st.sessionId] });
+      return null;
+    }
+    return st.sessionId;
+  }
+
+  private standing(emp: Employee): string {
+    const boss = emp.reportsTo === "owner" ? "the owner" : (this.store.employee(emp.reportsTo)?.name ?? emp.reportsTo);
+    return [standingText(emp, boss), leadText(emp, reportsOf(this.store, emp.id).length > 0), tempText(this.store, emp)].filter(Boolean).join("\n\n");
+  }
+
+  /** Is the context big enough to compact, and has enough time passed since the last one? */
+  private wantsCompact(emp: Employee, contextTokens: number | null): boolean {
+    if (contextTokens == null) return false;
+    const set = this.store.settings();
+    const bar = /\[1m\]/i.test(emp.model) ? set.compactAt1m : set.compactAt200k;
+    if (contextTokens < bar) return false;
+    const last = this.store.state(emp.id).lastCompactAt;
+    return !last || Date.now() - Date.parse(last) >= set.compactEveryMs;
+  }
+
+  /** A compact of the context, or the last turn before a clear. Neither reads the queue. */
+  private async runHousekeeping(emp: Employee, entry: Running, mode: "compact" | "clear"): Promise<void> {
+    const store = this.store;
+    const id = emp.id;
+    const sessionId = this.liveSession(id);
+    if (!sessionId) {
+      store.setState(id, { compactDue: false, clearDue: false });
+      return;
+    }
+    const turnId = newId("t");
+    const started = Date.now();
+    const lock: Lock = { serverRunId: this.serverRunId, turnId, pid: null, pidStarted: null, items: [], since: nowIso() };
+    store.setState(id, { lock });
+    const rec = (e: RecordEvent) => { store.record(id, sessionId, e); this.onEvent?.(id, e); };
+    const stamp = () => ({ t: nowIso(), turn: turnId });
+    const work = ensureWorkspace(store, emp);
+    let compacted = false;
+    if (mode === "clear") rec({ ...stamp(), type: "wake", sources: ["office"], items: [], text: `--- Notice from The Office: clear ---\n${CLEAR_TEXT}`, attachments: [] });
+    store.log(`${mode}-start`, { employee: id, turn: turnId });
+
+    const outcome = await this.runtime.runTurn({
+      employeeId: id, cwd: work.cwd, configDir: store.claudeHome(), resume: sessionId, model: emp.model,
+      extraDirs: work.cwd === store.employeeDir(id) ? [] : [store.employeeDir(id)],
+      askPermission: (tool, input, sig) => askPermission(store, emp, tool, input, sig),
+      prompt: mode === "compact" ? `/compact ${KEEP_NOTE}` : `[The Office] Your folder: ${store.employeeDir(id)}\n\n${CLEAR_TEXT}`,
+      allowedTools: mode === "compact" ? [] : BASE_TOOLS,
+      tools: [],
+      standing: this.standing(emp),
+      signal: entry.abort.signal,
+    }, (e) => {
+      entry.lastEventAt = Date.now();
+      if (e.type === "spawned") { lock.pid = e.pid; lock.pidStarted = this.procs.pidStarted(e.pid); store.setState(id, { lock }); }
+      else if (e.type === "compacted") { compacted = true; rec({ ...stamp(), type: "compacted", preTokens: e.preTokens, postTokens: e.postTokens }); }
+      else if (e.type === "text" && mode === "clear") rec({ ...stamp(), type: "text", text: e.text });
+      else if (e.type === "tool_use" && mode === "clear") rec({ ...stamp(), type: "tool_use", id: e.id, name: e.name, input: e.input });
+    });
+
+    store.logUsage({ employee: id, turn: turnId, session: sessionId, ok: outcome.ok, kind: mode, costUsd: outcome.costUsd, ...outcome.usage, durationMs: Date.now() - started });
+    if (entry.cut === "stop") return; // the lock stays; the next start recovers
+    const cur = store.state(id);
+    if (mode === "compact") {
+      const done = outcome.ok && compacted;
+      store.setState(id, {
+        lock: null, compactDue: false, lastCompactAt: nowIso(),
+        ...(done ? { contextTokens: outcome.contextTokens } : {}),
+      });
+      store.log(done ? "compacted" : "compact-failed", { employee: id, contextTokens: outcome.contextTokens, error: done ? undefined : (outcome.error ?? "no compaction was reported").slice(0, 300) });
+      return;
+    }
+    // Clear: the old session is kept and listed; the next wake starts a fresh one.
+    rec({ ...stamp(), type: "turn_ended", result: "Session cleared by The Office.", costUsd: outcome.costUsd, usage: outcome.usage, contextTokens: outcome.contextTokens, durationMs: Date.now() - started });
+    store.setState(id, {
+      lock: null, clearDue: false, compactDue: false, sessionId: null, contextTokens: null,
+      pastSessions: [...cur.pastSessions, sessionId],
+    });
+    store.log("cleared", { employee: id, session: sessionId, handoffUpdated: outcome.ok });
+  }
+
+  private async runTurn(emp: Employee, entry: Running): Promise<void> {
     const store = this.store;
     const id = emp.id;
     const items = store.queue(id);
     if (!items.length) return;
-    let st = store.state(id);
+    const set = store.settings();
     const turnId = newId("t");
     const started = Date.now();
-
-    // A session whose transcript is gone cannot be resumed: start a new one and keep the old id listed.
-    let sessionId = st.sessionId;
-    if (sessionId && !fs.existsSync(store.transcript(id, sessionId))) {
-      store.log("session-lost", { employee: id, session: sessionId });
-      st = store.setState(id, { sessionId: null, pastSessions: [...st.pastSessions, sessionId] });
-      sessionId = null;
-    }
+    let sessionId = this.liveSession(id);
+    const st = store.state(id);
     const resumed = sessionId !== null;
     const work = ensureWorkspace(store, emp);
 
@@ -197,8 +354,10 @@ export class Engine {
     });
     store.log("turn-start", { employee: id, turn: turnId, items: lock.items, resumed });
 
-    const boss = emp.reportsTo === "owner" ? "the owner" : (store.employee(emp.reportsTo)?.name ?? emp.reportsTo);
+    const guard = new TurnGuard(set);
+    let limit: { resetsAt: number | null } | null = null;
     const emit = (e: RuntimeEvent) => {
+      entry.lastEventAt = Date.now();
       switch (e.type) {
         case "spawned":
           lock.pid = e.pid;
@@ -225,10 +384,24 @@ export class Engine {
           rec({ ...stamp(), type: "tool_result", id: e.id, content: truncated ? e.content.slice(0, MAX_RESULT_CHARS) : e.content, isError: e.isError, truncated });
           break;
         }
+        case "compacted": // Claude Code's own compact, when the window was nearly full
+          rec({ ...stamp(), type: "compacted", preTokens: e.preTokens, postTokens: e.postTokens });
+          store.setState(id, { lastCompactAt: nowIso() });
+          break;
+        case "limit":
+          if (e.reached) limit = { resetsAt: e.resetsAt };
+          store.log("plan-limit", { employee: id, reached: e.reached, resetsAt: e.resetsAt, kind: e.kind });
+          break;
+        case "usage":
+          break;
+      }
+      if (!entry.cut) {
+        const trip = guard.see(e);
+        if (trip) { entry.trip = trip; this.cut(entry, "guard"); }
       }
     };
 
-    const outcome = await this.runtime.runTurn({
+    const outcome: TurnOutcome = await this.runtime.runTurn({
       employeeId: id,
       cwd: work.cwd,
       extraDirs: work.cwd === store.employeeDir(id) ? [] : [store.employeeDir(id)],
@@ -237,53 +410,101 @@ export class Engine {
       prompt: wakePrompt(body, store.employeeDir(id), floor, nowIso(), work),
       resume: sessionId,
       model: emp.model,
-      allowedTools: [...new Set([...BASE_TOOLS, ...commandRules(store.settings().allowedCommands), ...tools.map((t) => toolId(t.name)), ...emp.allowedTools])],
+      allowedTools: [...new Set([...BASE_TOOLS, ...commandRules(set.allowedCommands), ...tools.map((t) => toolId(t.name)), ...emp.allowedTools])],
       tools,
-      standing: [standingText(emp, boss), leadText(emp, reportsOf(store, id).length > 0), tempText(store, emp)].filter(Boolean).join("\n\n"),
-      signal,
+      standing: this.standing(emp),
+      signal: entry.abort.signal,
     }, emit);
 
     const durationMs = Date.now() - started;
     store.logUsage({ employee: id, turn: turnId, session: outcome.sessionId, ok: outcome.ok, costUsd: outcome.costUsd, ...outcome.usage, durationMs });
+    const cur = store.state(id);
+    const again = [...new Set([...cur.redeliver, ...lock.items])];
 
-    if (signal.aborted) {
+    if (entry.cut === "stop") {
       // The server is stopping. Keep the lock: the next start sees it and sends a recovery wake.
       rec({ ...stamp(), type: "turn_failed", error: "interrupted: the server stopped", interrupted: true });
       store.log("turn-cut", { employee: id, turn: turnId });
       return;
     }
 
-    if (outcome.ok) {
+    if (entry.cut === "owner") {
+      // The owner cut it. What it was woken with counts as seen; it waits for the next word.
+      rec({ ...stamp(), type: "turn_failed", error: "interrupted by the owner", interrupted: true });
+      store.markDelivered(id, lock.items);
+      store.setState(id, { lock: null, lastTurnAt: nowIso(), contextTokens: outcome.contextTokens ?? cur.contextTokens });
+      store.log("turn-interrupted", { employee: id, turn: turnId, by: "owner" });
+      return;
+    }
+
+    if (entry.cut === "guard" && entry.trip) {
+      const trip = entry.trip;
+      const level = cur.guardLevel + 1;
+      const stopNow = level >= 3;
+      rec({ ...stamp(), type: "turn_failed", error: `cut by a guardrail: ${trip.detail}`, interrupted: true });
+      rec({ ...stamp(), type: "guard", rule: trip.rule, level, text: stopNow ? `Stopped: ${trip.detail}.` : guardNotice(level, trip.detail) });
+      store.setState(id, { lock: null, lastTurnAt: nowIso(), lastError: `guardrail (${trip.rule}): ${trip.detail}`, guardLevel: stopNow ? 0 : level, redeliver: again });
+      store.log("guardrail", { employee: id, turn: turnId, rule: trip.rule, level, detail: trip.detail });
+      const step = stopNow ? "stopped" : level === 1 ? "warned" : "restricted";
+      if (stopNow) {
+        store.updateEmployee(id, { status: "stopped" });
+        store.log("employee-stopped", { employee: id, reason: `guardrail (${trip.rule})`, by: "office" });
+      } else {
+        store.enqueue(id, { source: "office", from: "guardrail", text: guardNotice(level, trip.detail) });
+      }
+      const text = `${emp.name} (${emp.id}) was ${step} by a guardrail: ${trip.detail}.${stopNow ? " It takes no more turns until the owner starts it again. Its mail is kept." : ""}`;
+      tellManager(store, emp, `${emp.name} was ${step} by a guardrail`, text);
+      if (stopNow && emp.reportsTo !== "owner") {
+        sendMessage(store, "office", { to: "owner", type: "note", work: `employee-${emp.id}`, subject: `${emp.name} was stopped by a guardrail`, body: text });
+      }
+      return;
+    }
+
+    if (outcome.limited || limit) {
+      // The Claude plan's usage limit. Nobody's fault: pause the floor, keep every queue, resume after the reset.
+      const resetsAt = (outcome.limited ?? limit)?.resetsAt ?? null;
+      const until = new Date(resetsAt ? resetsAt + 30_000 : Date.now() + 15 * 60_000).toISOString();
+      rec({ ...stamp(), type: "turn_failed", error: `the Claude plan's usage limit was reached; the floor is paused until ${until}`, interrupted: true });
+      store.setState(id, { lock: null, lastTurnAt: nowIso(), redeliver: again });
+      store.setPause({ until, reason: "the Claude plan's usage limit was reached" });
+      store.log("floor-paused", { until, employee: id });
+      return;
+    }
+
+    if (outcome.ok && !entry.cut) {
       rec({ ...stamp(), type: "turn_ended", result: outcome.result, costUsd: outcome.costUsd, usage: outcome.usage, contextTokens: outcome.contextTokens, durationMs });
       store.markDelivered(id, lock.items);
-      const cur = store.state(id);
       store.setState(id, {
         lock: null, contextTokens: outcome.contextTokens, lastTurnAt: nowIso(), lastError: null,
         turns: cur.turns + 1, failures: 0, retryAt: null,
+        guardLevel: Math.max(0, cur.guardLevel - 1), // a clean turn steps the guardrail level back down
         redeliver: cur.redeliver.filter((x) => !lock.items.includes(x)),
+        compactDue: cur.compactDue || this.wantsCompact(emp, outcome.contextTokens),
       });
       store.log("turn-end", { employee: id, turn: turnId, costUsd: outcome.costUsd, durationMs });
       if (emp.kind === "temp" && tempDone(store, emp)) retireTemp(store, emp);
       return;
     }
 
-    // Failed: keep the items, wait longer each time, and stop the employee after too many in a row.
-    const error = outcome.error ?? "unknown error";
-    rec({ ...stamp(), type: "turn_failed", error, interrupted: false });
-    const cur = store.state(id);
+    // Failed or stalled: keep the items, wait longer each time, and stop the employee after too many in a row.
+    const stalled = entry.cut === "stall";
+    const error = stalled ? `stalled: the turn produced nothing for ${Math.round(set.stallMs / 60_000)} minutes and was cut` : (outcome.error ?? "unknown error");
+    rec({ ...stamp(), type: "turn_failed", error, interrupted: stalled });
     const failures = cur.failures + 1;
     const wait = Math.min(this.retryBaseMs * 2 ** (failures - 1), 10 * 60_000);
     store.setState(id, {
       lock: null, lastTurnAt: nowIso(), lastError: error, failures,
       retryAt: new Date(Date.now() + wait).toISOString(),
-      redeliver: [...new Set([...cur.redeliver, ...lock.items])],
+      redeliver: again,
     });
-    store.log("turn-failed", { employee: id, turn: turnId, error: error.slice(0, 500), failures });
+    store.log(stalled ? "turn-stalled" : "turn-failed", { employee: id, turn: turnId, error: error.slice(0, 500), failures });
     if (failures >= MAX_FAILURES) {
       store.updateEmployee(id, { status: "stopped" });
       tellManager(store, emp, `${emp.name} was stopped by the office`,
         `${emp.name} (${emp.id}) failed ${failures} turns in a row and was stopped. Last error: ${error.slice(0, 300)}\nIts mail is kept. The owner can start it again.`);
       store.log("employee-stopped", { employee: id, reason: `${failures} failed turns in a row`, by: "office" });
+    } else if (stalled) {
+      tellManager(store, emp, `${emp.name} stalled`, `${emp.name} (${emp.id}) ran a turn that produced nothing for ${Math.round(set.stallMs / 60_000)} minutes. The office cut it and will try again. Check on its work.`);
     }
   }
 }

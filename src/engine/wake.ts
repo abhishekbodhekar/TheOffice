@@ -23,6 +23,7 @@ function title(it: QueueItem, nameOf: NameOf): string {
     case "owner": return "From the owner";
     case "schedule": return `Schedule: ${it.from}`;
     case "recovery": return "Recovery notice from The Office";
+    case "office": return `Notice from The Office: ${it.from}`;
     case "mail": {
       const m = it.message;
       if (!m) return `Mail from ${nameOf(it.from)}`;
@@ -80,6 +81,7 @@ export function standingText(e: Employee, reportsToName: string): string {
     "MAIL. To reach a colleague, your manager or the owner outside a chat, call the send_message tool. request, query and propose expect a reply. inform, note, done, agree and refuse end a thread and are never answered. When you finish work someone requested, answer with `done` and set replyTo to their message id. Never send a message that only thanks or acknowledges. If the tool refuses a message, read the reason and fix it.",
     "WORKING COPY. When you are on a project, the wake names your working copy. Work only there and in your own folder. Other employees' working copies and folders are read-only for you. On a git project you have your own branch: commit to it, and push or merge only when your job says so.",
     "PERMISSION. Everyday commands run without asking. Anything else is put to the owner, and you wait for the answer. If it is denied or nobody answers, do not retry it: find another way or tell your manager.",
+    "GUARDRAILS. The office cuts a turn that repeats one tool call over and over, fails again and again, or spends far too fast, and tells you why. Take the notice seriously: change approach. A second notice means stop, write where you are into handoff.md, tell your manager, and wait. A third stops you.",
     "ESCALATION. Take an unclear or cross-cutting question to your manager. Ask the owner only for what only the owner can give.",
     "RECOVERY. A recovery notice means your last turn was cut short: check the real state of your files before carrying on. Mail marked as repeated may already have been handled: check before doing it twice.",
   ].filter(Boolean).join("\n\n");
