@@ -32,7 +32,7 @@ export function rosterLine(store: Store, e: Employee): string {
   const boss = e.reportsTo === "owner" ? "owner" : (store.employee(e.reportsTo)?.name ?? e.reportsTo);
   const parts = [
     `${e.name} (${e.id})`, e.role.split("\n")[0]!.slice(0, 80), `reports to ${boss}`, live,
-    `context ${st.contextTokens ?? 0} tokens`, `mail waiting ${store.queue(e.id).length}`, `last turn ${ago(st.lastTurnAt)}`,
+    `context ${st.contextTokens ?? 0} tokens`, `mail waiting ${store.waitingCount(e.id)}`, `last turn ${ago(st.lastTurnAt)}`,
   ];
   if (st.failures) parts.push(`${st.failures} failed turn(s) in a row`);
   return `- ${parts.join(" · ")}`;

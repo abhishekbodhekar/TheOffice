@@ -152,6 +152,7 @@ test("the note to a manager about the owner's direct work does not cost the mana
   assert.equal(store.state(pam.id).turns, 1);
   assert.equal(store.state(jan.id).turns, 0, "the manager is not woken for the notice");
   assert.equal(store.queue(jan.id).length, 1, "the notice waits in the manager's inbox");
+  assert.equal(store.waitingCount(jan.id), 0, "and is not shown as work waiting");
   sendMessage(store, pam.id, { to: jan.id, type: "inform", subject: "Fence painted", body: "Done.", work: "fence" });
   await engine.settle();
   const call = rt.calls.find((c) => c.employeeId === jan.id)!;

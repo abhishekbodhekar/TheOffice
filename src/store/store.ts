@@ -235,6 +235,11 @@ export class Store {
     return items.filter(Boolean).sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : a.id.localeCompare(b.id)));
   }
 
+  /** How many items wait that will start a turn. A quiet notice is not counted: it waits for the next wake. */
+  waitingCount(id: string): number {
+    return this.queue(id).filter((i) => !i.quiet).length;
+  }
+
   markDelivered(id: string, itemIds: string[]): void {
     const dir = path.join(this.employeeDir(id), "inbox");
     fs.mkdirSync(path.join(dir, "done"), { recursive: true });

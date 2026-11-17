@@ -206,7 +206,7 @@ export class WebServer {
       live: e.status !== "active" ? e.status : st.lock ? (st.waitingOn ? "waiting on the owner" : "running") : st.waitingOn ? "waiting on the owner" : "idle",
       sessionId: st.sessionId, pastSessions: st.pastSessions,
       contextTokens: st.contextTokens, contextWindow: window,
-      waiting: this.store.queue(e.id).length, turns: st.turns, failures: st.failures, lastTurnAt: st.lastTurnAt,
+      waiting: this.store.waitingCount(e.id), turns: st.turns, failures: st.failures, lastTurnAt: st.lastTurnAt,
       lastError: st.lastError, guardLevel: st.guardLevel, waitingOn: st.waitingOn,
     };
   }

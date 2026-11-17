@@ -136,7 +136,7 @@ async function main() {
       for (const e of store.employees()) {
         const st = store.state(e.id);
         const live = st.lock ? "running" : e.status === "active" ? "idle" : e.status;
-        console.log(`${e.id}  ${e.name}  [${live}]  reports to ${e.reportsTo}  model ${e.model}  turns ${st.turns}  waiting ${store.queue(e.id).length}  context ${st.contextTokens ?? "-"}${st.lastError ? `  last error: ${st.lastError.slice(0, 80)}` : ""}`);
+        console.log(`${e.id}  ${e.name}  [${live}]  reports to ${e.reportsTo}  model ${e.model}  turns ${st.turns}  waiting ${store.waitingCount(e.id)}  context ${st.contextTokens ?? "-"}${st.lastError ? `  last error: ${st.lastError.slice(0, 80)}` : ""}`);
       }
       return;
     }
