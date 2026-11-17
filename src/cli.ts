@@ -9,16 +9,22 @@ import { newId, readJson, writeJson } from "./store/files.ts";
 import { pidStarted } from "./engine/proc.ts";
 import { ownerSay, sendMessage } from "./engine/mail.ts";
 import { answerAsk, approveHire, declineHire, rosterLine } from "./engine/team.ts";
+import { addProject, isGit, projects, repoDir } from "./engine/projects.ts";
+import { answerPermission } from "./engine/permissions.ts";
 import type { RecordEvent } from "./types.ts";
 
 const HELP = `office: run a lasting team of AI agents.
 
   office init                               make the data folder
-  office hire --name N --role "R" [--model M] [--reports-to ID] [--instructions "T"] [--floor-manager]
+  office project add NAME [--git URL | --plain]   make a project: clone, new git repository, or plain folder
+  office project list
+  office hire --name N --role "R" [--model M] [--reports-to ID] [--project P] [--instructions "T"] [--floor-manager]
   office hire --request HIRE_ID [--name N] [--model M]   create the employee a hire request asked for
   office decline HIRE_ID ["reason"]         turn a hire request down
   office asks                               everything waiting on the owner
   office answer ASK_ID "text"               answer an employee's question
+  office allow PERM_ID [--always]           allow a tool call an employee is waiting on
+  office deny PERM_ID ["reason"]            deny it
   office tree                               the team by reporting line, with live state
   office tasks                              the shared task list
   office list                               every employee with its state
@@ -27,7 +33,7 @@ const HELP = `office: run a lasting team of AI agents.
   office sessions ID                        its current and past sessions
   office feed [--to owner] [--work W]       every message between employees, oldest first
   office reply MESSAGE_ID "text" [--type inform]   answer mail an employee sent to the owner
-  office set ID [--status active|paused|stopped|archived] [--reports-to ID|owner] [--role R] [--instructions T] [--model M]
+  office set ID [--status active|paused|stopped|archived] [--reports-to ID|owner] [--role R] [--instructions T] [--model M] [--project P]
   office serve                              run the office (needs CLAUDE_CODE_OAUTH_TOKEN)
 
 The data folder is OFFICE_DATA, or --data DIR, or ./data.`;
@@ -40,7 +46,7 @@ function fail(msg: string): never {
 function parse(argv: string[]) {
   const flags: Record<string, string[]> = {};
   const rest: string[] = [];
-  const bool = new Set(["follow", "floor-manager", "help"]);
+  const bool = new Set(["follow", "floor-manager", "help", "always", "plain"]);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a.startsWith("--")) {
@@ -99,7 +105,7 @@ async function main() {
       const e = store.addEmployee({
         name, role, model: one("model"), instructions: one("instructions"),
         reportsTo: one("reports-to") ? need(one("reports-to")).id : "owner",
-        isFloorManager: Boolean(flags["floor-manager"]),
+        isFloorManager: Boolean(flags["floor-manager"]), project: one("project") ?? null,
       });
       return console.log(e.id);
     }
@@ -123,6 +129,24 @@ async function main() {
       ownerSay(store, e.id, text || "(files attached)", attachments, id);
       return console.log(`Queued ${id} for ${e.name}.`);
     }
+    case "project": {
+      if (rest[0] === "add") {
+        if (!rest[1]) fail("project add needs a name");
+        addProject(store, rest[1], { git: one("git"), plain: Boolean(flags.plain) });
+        return console.log(`Project ${rest[1]} is ready.`);
+      }
+      for (const p of projects(store)) {
+        const on = store.employees().filter((e) => e.project === p && e.status !== "archived").map((e) => e.name);
+        console.log(`${p}  ${isGit(repoDir(store, p)) ? "git" : "plain folder"}  employees: ${on.join(", ") || "-"}`);
+      }
+      return;
+    }
+    case "allow":
+    case "deny": {
+      if (!rest[0]) fail(`${cmd} needs a permission question id`);
+      answerPermission(store, rest[0], cmd === "allow", { always: Boolean(flags.always), reason: rest.slice(1).join(" ") || undefined });
+      return console.log(cmd === "allow" ? "Allowed." : "Denied.");
+    }
     case "decline": {
       if (!rest[0]) fail("decline needs a hire request id");
       declineHire(store, rest[0], rest.slice(1).join(" "));
@@ -134,9 +158,11 @@ async function main() {
       const asks = store.askRequests().filter((a) => a.status === "open");
       for (const h of hires) console.log(`HIRE ${h.id}  from ${name(h.from)}\n  role: ${h.role}\n  reason: ${h.reason}\n  reports to: ${h.reportsTo === "owner" ? "owner" : name(h.reportsTo)}${h.name ? `\n  suggested name: ${h.name}` : ""}\n  -> office hire --request ${h.id} --name NAME   |   office decline ${h.id} "reason"\n`);
       for (const a of asks) console.log(`QUESTION ${a.id}  from ${name(a.from)}\n  ${a.question}${a.choices.length ? `\n  choices: ${a.choices.join(" | ")}` : ""}\n  -> office answer ${a.id} "text"\n`);
+      const perms = store.permissionRequests().filter((p) => p.status === "open");
+      for (const p of perms) console.log(`PERMISSION ${p.id}  from ${name(p.from)}\n  wants to use ${p.tool}: ${p.input.slice(0, 400)}\n  -> office allow ${p.id}   |   office allow ${p.id} --always (adds the rule ${p.rule})   |   office deny ${p.id} "reason"\n`);
       const mail = store.messages().filter((m) => m.to === "owner");
       if (mail.length) console.log(`MAIL to the owner: ${mail.length} message(s). See: office feed --to owner`);
-      if (!hires.length && !asks.length && !mail.length) console.log("Nothing is waiting on you.");
+      if (!hires.length && !asks.length && !perms.length && !mail.length) console.log("Nothing is waiting on you.");
       return;
     }
     case "answer": {
@@ -196,6 +222,7 @@ async function main() {
       if (one("role")) change.role = one("role");
       if (one("instructions")) change.instructions = one("instructions");
       if (one("model")) change.model = one("model");
+      if (one("project")) change.project = one("project") === "none" ? null : one("project");
       if (!Object.keys(change).length) fail("set needs something to change");
       store.updateEmployee(e.id, change as never);
       if (status === "active") store.setState(e.id, { failures: 0, retryAt: null });

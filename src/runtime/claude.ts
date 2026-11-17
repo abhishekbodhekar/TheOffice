@@ -89,6 +89,12 @@ export class ClaudeRuntime implements Runtime {
           stderr: (d: string) => { stderrTail = (stderrTail + d).slice(-2000); },
           ...(req.resume ? { resume: req.resume } : {}),
           ...(req.tools.length ? { mcpServers: { office: toolServer(req.tools) } } : {}),
+          additionalDirectories: req.extraDirs,
+          // What the rules do not allow goes to the owner. Checks are never switched off.
+          canUseTool: async (toolName, input, o) => {
+            const d = await req.askPermission(toolName, input, o.signal);
+            return d.allow ? { behavior: "allow" as const, updatedInput: input } : { behavior: "deny" as const, message: d.message };
+          },
           // Own process group, so a later server run can stop a leftover child and all it started.
           spawnClaudeCodeProcess: (o) => {
             const child = spawn(o.command, o.args, {

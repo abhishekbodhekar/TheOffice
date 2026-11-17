@@ -17,6 +17,10 @@ export interface TurnRequest {
   signal: AbortSignal;
   /** Office tools this session may call. They run inside the server. */
   tools: OfficeTool[];
+  /** Other folders the session may edit, beside `cwd`. */
+  extraDirs: string[];
+  /** Called for a tool call the rules do not allow. The answer is the owner's. */
+  askPermission(tool: string, input: Record<string, unknown>, signal: AbortSignal): Promise<{ allow: true } | { allow: false; message: string }>;
 }
 
 export interface ToolParam {

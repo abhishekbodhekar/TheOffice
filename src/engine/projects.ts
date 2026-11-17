@@ -1,0 +1,119 @@
+// Projects and working copies. Each employee on a git project works in its own worktree on its own branch.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import type { Store } from "../store/store.ts";
+import type { Employee } from "../types.ts";
+
+const NAME = /^[a-z0-9][a-z0-9._-]{0,60}$/;
+
+function git(cwd: string, args: string[]): string {
+  return execFileSync("git", args, {
+    cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+  }).trim();
+}
+
+function tryGit(cwd: string, args: string[]): string | null {
+  try { return git(cwd, args); } catch { return null; }
+}
+
+/** Commit as the office itself, without touching anyone's git settings. */
+const AS_OFFICE = ["-c", "user.name=The Office", "-c", "user.email=office@localhost"];
+
+export const repoDir = (store: Store, project: string) => store.p("projects", project, "repo");
+export const treeDir = (store: Store, project: string, employeeId: string) => store.p("projects", project, "trees", employeeId);
+export const branchOf = (employeeId: string) => `office/${employeeId}`;
+export const isGit = (dir: string) => fs.existsSync(path.join(dir, ".git"));
+
+export function projects(store: Store): string[] {
+  try {
+    return fs.readdirSync(store.p("projects"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+  } catch {
+    return [];
+  }
+}
+
+/** Make a project: clone a remote, start an empty git repository, or a plain folder. */
+export function addProject(store: Store, name: string, opts: { git?: string; plain?: boolean } = {}): string {
+  if (!NAME.test(name)) throw new Error("a project name is lower-case letters, digits, dot, dash or underscore");
+  const repo = repoDir(store, name);
+  if (fs.existsSync(repo)) throw new Error(`project ${name} already exists`);
+  fs.mkdirSync(path.dirname(repo), { recursive: true });
+  if (opts.git) {
+    git(path.dirname(repo), ["clone", opts.git, "repo"]);
+  } else {
+    fs.mkdirSync(repo);
+    if (!opts.plain) git(repo, ["init", "-q", "-b", "main"]);
+  }
+  if (isGit(repo) && tryGit(repo, ["rev-parse", "--verify", "-q", "HEAD"]) === null) {
+    git(repo, [...AS_OFFICE, "commit", "-q", "--allow-empty", "-m", "Start of the project"]); // a worktree needs one commit
+  }
+  store.log("project-added", { project: name, git: isGit(repo), by: "owner" });
+  return repo;
+}
+
+export interface Workspace {
+  /** The folder the session works in. */
+  cwd: string;
+  /** Its git branch, or null when it is not a git working copy. */
+  branch: string | null;
+  /** The project, or null when the employee works in its own folder. */
+  project: string | null;
+}
+
+/** The folder an employee works in, made on first use. */
+export function ensureWorkspace(store: Store, emp: Employee): Workspace {
+  if (!emp.project) return { cwd: store.employeeDir(emp.id), branch: null, project: null };
+  const repo = repoDir(store, emp.project);
+  if (!fs.existsSync(repo)) throw new Error(`${emp.name}'s project "${emp.project}" does not exist`);
+  if (!isGit(repo)) return { cwd: repo, branch: null, project: emp.project };
+  const tree = treeDir(store, emp.project, emp.id);
+  const branch = branchOf(emp.id);
+  if (!fs.existsSync(path.join(tree, ".git"))) {
+    fs.mkdirSync(path.dirname(tree), { recursive: true });
+    tryGit(repo, ["worktree", "prune"]);
+    const has = tryGit(repo, ["rev-parse", "--verify", "-q", `refs/heads/${branch}`]) !== null;
+    const rel = path.relative(repo, tree);
+    const args = has ? ["worktree", "add", rel, branch] : ["worktree", "add", "-b", branch, rel];
+    // Relative links survive a move of the data folder (git 2.48 or later). Older git: repaired after a restore.
+    if (tryGit(repo, [args[0]!, args[1]!, "--relative-paths", ...args.slice(2)]) === null) git(repo, args);
+    store.log("worktree-added", { project: emp.project, employee: emp.id, branch });
+  }
+  return { cwd: tree, branch, project: emp.project };
+}
+
+/** After a move or a restore: make git's links between a repository and its worktrees right again. */
+export function repairWorktrees(store: Store): void {
+  for (const p of projects(store)) {
+    const repo = repoDir(store, p);
+    if (!isGit(repo)) continue;
+    const trees = store.p("projects", p, "trees");
+    const list = fs.existsSync(trees) ? fs.readdirSync(trees).map((t) => path.join(trees, t)) : [];
+    tryGit(repo, ["worktree", "repair", ...list]);
+  }
+}
+
+/**
+ * Remove a finished employee's working copy. Anything left uncommitted is committed first.
+ * Returns the branch when it holds work beyond where it started, else null (and the branch is deleted).
+ */
+export function retireWorkspace(store: Store, emp: Employee): string | null {
+  if (!emp.project) return null;
+  const repo = repoDir(store, emp.project);
+  const tree = treeDir(store, emp.project, emp.id);
+  const branch = branchOf(emp.id);
+  if (!isGit(repo) || !fs.existsSync(tree)) return null;
+  if (tryGit(tree, ["status", "--porcelain"])) {
+    tryGit(tree, ["add", "-A"]);
+    tryGit(tree, [...AS_OFFICE, "commit", "-q", "-m", `Work left by ${emp.name} (committed by The Office)`]);
+  }
+  const base = tryGit(repo, ["rev-parse", "HEAD"]);
+  const ahead = Number(tryGit(repo, ["rev-list", "--count", `${base}..${branch}`]) ?? "0");
+  tryGit(repo, ["worktree", "remove", "--force", path.relative(repo, tree)]);
+  if (fs.existsSync(tree)) fs.rmSync(tree, { recursive: true, force: true });
+  tryGit(repo, ["worktree", "prune"]);
+  if (ahead > 0) return branch;
+  tryGit(repo, ["branch", "-D", branch]);
+  return null;
+}

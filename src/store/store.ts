@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { appendLine, newId, nowIso, readJson, readLines, writeAtomic, writeJson } from "./files.ts";
 import type {
-  AskRequest, Attachment, Employee, EmployeeState, HireRequest, Message, Task, OfficeSettings, QueueItem, RecordEvent, WakeSource,
+  AskRequest, Attachment, Employee, EmployeeState, HireRequest, Message, PermissionRequest, Task, OfficeSettings, QueueItem, RecordEvent, WakeSource,
 } from "../types.ts";
 
 export const FORMAT_VERSION = 1;
@@ -15,6 +15,14 @@ const DEFAULT_SETTINGS: OfficeSettings = {
   runSlots: 6,
   maxUploadBytes: 50 * 1024 * 1024,
   defaultModel: "sonnet",
+  permissionTimeoutMs: 10 * 60_000,
+  allowedCommands: [
+    "git", "npm", "npx", "node", "pnpm", "yarn", "tsc", "python", "python3", "pip", "pytest", "make", "cargo", "go",
+    "ls", "cat", "head", "tail", "grep", "rg", "find", "wc", "pwd", "echo", "diff", "sort", "uniq", "which", "mkdir", "touch", "date",
+    "cd", "sed", "awk", "printf", "cp", "mv", "tr", "cut", "test", "true", "false", "basename", "dirname", "realpath", "stat", "du", "tee", "jq", "xargs", "env",
+  ],
+  tempsPerEmployee: 2,
+  tempsFloor: 6,
 };
 
 const EMPTY_STATE: EmployeeState = {
@@ -48,7 +56,7 @@ export class Store {
   isInitialised(): boolean { return fs.existsSync(this.p("office.json")); }
 
   init(): void {
-    for (const d of ["employees", "messages", "requests/hire", "requests/ask", "projects", "claude-home", "backups"]) {
+    for (const d of ["employees", "messages", "requests/hire", "requests/ask", "requests/permission", "projects", "claude-home", "backups"]) {
       fs.mkdirSync(this.p(d), { recursive: true });
     }
     if (!fs.existsSync(this.p("office.json"))) writeJson(this.p("office.json"), DEFAULT_SETTINGS);
@@ -76,7 +84,7 @@ export class Store {
     return this.employees().find((e) => e.id === id);
   }
 
-  addEmployee(input: Partial<Employee> & { name: string; role: string }): Employee {
+  addEmployee(input: Partial<Employee> & { name: string; role: string }, by = "owner"): Employee {
     const all = this.employees();
     const slug = input.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "employee";
     const emp: Employee = {
@@ -92,7 +100,10 @@ export class Store {
       kind: input.kind ?? "employee",
       status: "active",
       createdAt: nowIso(),
+      ...(input.startedBy ? { startedBy: input.startedBy } : {}),
+      ...(input.objective ? { objective: input.objective } : {}),
     };
+    if (emp.project && !fs.existsSync(this.p("projects", emp.project))) throw new Error(`no such project: ${emp.project}`);
     if (emp.reportsTo !== "owner" && !all.some((e) => e.id === emp.reportsTo)) {
       throw new Error(`reportsTo names no employee: ${emp.reportsTo}`);
     }
@@ -104,7 +115,7 @@ export class Store {
       writeAtomic(path.join(dir, "memory.md"), "# Memory\n\n## Rules\n\n## Facts\n");
     }
     if (!fs.existsSync(path.join(dir, "handoff.md"))) writeAtomic(path.join(dir, "handoff.md"), "# Handoff\n");
-    this.log("employee-created", { employee: emp.id, by: "owner" });
+    this.log("employee-created", { employee: emp.id, kind: emp.kind, by });
     return emp;
   }
 
@@ -113,6 +124,7 @@ export class Store {
     const i = all.findIndex((e) => e.id === id);
     if (i < 0) throw new Error(`no such employee: ${id}`);
     const next = { ...all[i]!, ...change };
+    if (change.project && !fs.existsSync(this.p("projects", change.project))) throw new Error(`no such project: ${change.project}`);
     if (change.reportsTo !== undefined && change.reportsTo !== "owner") {
       if (!all.some((e) => e.id === change.reportsTo)) throw new Error(`reportsTo names no employee: ${change.reportsTo}`);
       // Walk up from the new manager: reaching this employee would make a circle.
@@ -213,7 +225,7 @@ export class Store {
     writeJson(this.p("tasks.json"), { tasks });
   }
 
-  private requests<T extends { time: string }>(kind: "hire" | "ask"): T[] {
+  private requests<T extends { time: string }>(kind: "hire" | "ask" | "permission"): T[] {
     let names: string[];
     try { names = fs.readdirSync(this.p("requests", kind)); } catch { return []; }
     return names.filter((n) => n.endsWith(".json"))
@@ -226,6 +238,8 @@ export class Store {
   askRequests(): AskRequest[] { return this.requests<AskRequest>("ask"); }
   saveHire(r: HireRequest): void { writeJson(this.p("requests", "hire", `${r.id}.json`), r); }
   saveAsk(r: AskRequest): void { writeJson(this.p("requests", "ask", `${r.id}.json`), r); }
+  permissionRequests(): PermissionRequest[] { return this.requests<PermissionRequest>("permission"); }
+  savePermission(r: PermissionRequest): void { writeJson(this.p("requests", "permission", `${r.id}.json`), r); }
 
   // ---- attached files ----
   /** Copy a file into the employee's uploads and describe it. `messageId` groups one message's files. */

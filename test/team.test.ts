@@ -86,7 +86,7 @@ test("an agent can only ask for a hire; the owner creates the employee and the a
   ownerSay(store, stanley.id, "You need a tester.");
   await engine.settle();
 
-  assert.deepEqual(toolNames, ["ask_owner", "request_hire", "roster", "send_message", "task_list", "task_update"]);
+  assert.deepEqual(toolNames, ["ask_owner", "request_hire", "roster", "send_message", "start_temp", "task_list", "task_update"]);
   assert.equal(store.employees().length, before, "the request created nobody");
   const req = store.hireRequests()[0]!;
   assert.equal(req.status, "open");

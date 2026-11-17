@@ -17,6 +17,9 @@ export interface Employee {
   kind: "employee" | "temp";
   status: EmployeeStatus;
   createdAt: string;
+  /** For a temp: the employee that started it, and its one job. */
+  startedBy?: string;
+  objective?: string;
 }
 
 export interface Lock {
@@ -164,4 +167,27 @@ export interface OfficeSettings {
   /** Largest attached file, in bytes. */
   maxUploadBytes: number;
   defaultModel: string;
+  /** How long a permission question waits for the owner before it is denied. */
+  permissionTimeoutMs: number;
+  /** Everyday commands every employee may run without asking. */
+  allowedCommands: string[];
+  /** Most temps one employee may have at once, and most on the whole floor. */
+  tempsPerEmployee: number;
+  tempsFloor: number;
+}
+
+/** A tool call the rules did not allow, put to the owner. */
+export interface PermissionRequest {
+  id: string;
+  from: string;
+  tool: string;
+  /** The call's input as text, cut if long. */
+  input: string;
+  /** The rule an "allow always" would add. */
+  rule: string;
+  status: "open" | "allowed" | "denied" | "expired";
+  time: string;
+  always?: boolean;
+  answer?: string;
+  answeredAt?: string;
 }

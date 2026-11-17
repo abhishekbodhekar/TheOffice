@@ -4,6 +4,7 @@ import type { Store } from "../store/store.ts";
 import type { OfficeTool } from "../runtime/types.ts";
 import type { AskRequest, Employee, HireRequest, Task } from "../types.ts";
 import { resolveTo, sendMessage } from "./mail.ts";
+import { retireWorkspace } from "./projects.ts";
 
 export const TASK_STATUS = ["todo", "doing", "blocked", "done"] as const;
 
@@ -219,6 +220,37 @@ export function teamTools(store: Store, emp: Employee): OfficeTool[] {
     });
   }
 
+  if (emp.kind === "employee") {
+    tools.push({
+      name: "start_temp",
+      description:
+        "Start a temp: a short-lived helper for one side job. It gets its own working copy and branch, does the job, reports `done` to you by mail, and is removed. " +
+        "Its work is left on a branch that the office names to you; merging it is your job. Use a temp for work that can run beside yours, not for a quick step you can do yourself.",
+      params: {
+        objective: { type: "string", description: "The whole job as a contract: the goal, the result wanted, what to use and read, and where it ends. The temp knows nothing else." },
+        copyOfSelf: { type: "boolean", optional: true, description: "True to give the temp your own role and instructions. Default: a plain helper." },
+      },
+      async run(args) {
+        const objective = String(args.objective ?? "").trim();
+        if (objective.length < 20) return { text: "Not started. Give the whole job: the temp knows only what the objective says.", isError: true };
+        const set = store.settings();
+        const temps = store.employees().filter((e) => e.kind === "temp" && e.status === "active");
+        const mine = temps.filter((e) => e.startedBy === emp.id);
+        if (mine.length >= set.tempsPerEmployee) return { text: `Not started. You already have ${mine.length} temp(s), the most you may run at once. Wait for one to finish.`, isError: true };
+        if (temps.length >= set.tempsFloor) return { text: `Not started. The floor already runs ${temps.length} temps, the most allowed. Try again later or do the job yourself.`, isError: true };
+        const n = store.employees().filter((e) => e.startedBy === emp.id).length + 1;
+        const temp = store.addEmployee({
+          kind: "temp", name: `${emp.name}-temp-${n}`, startedBy: emp.id, objective, reportsTo: emp.id,
+          model: emp.model, project: emp.project, allowedTools: emp.allowedTools,
+          role: args.copyOfSelf ? emp.role : `Temp helper for ${emp.name}`,
+          instructions: args.copyOfSelf ? emp.instructions : "",
+        }, emp.id);
+        sendMessage(store, emp.id, { to: temp.id, type: "request", work: `temp-${temp.id}`, subject: "Your one job", body: objective });
+        return { text: `Started ${temp.name} (${temp.id}). It will send you \`done\` by mail when it finishes. Do not wait in this turn.` };
+      },
+    });
+  }
+
   if (isLead(store, emp)) {
     tools.push({
       name: "roster",
@@ -230,6 +262,34 @@ export function teamTools(store: Store, emp: Employee): OfficeTool[] {
     });
   }
   return tools;
+}
+
+/** Has this temp reported `done` to the employee that started it? */
+export function tempDone(store: Store, temp: Employee): boolean {
+  return store.messages().some((m) => m.from === temp.id && m.to === temp.startedBy && m.type === "done");
+}
+
+/** Remove a finished temp. Its branch is kept, and named to its starter, when it holds work. */
+export function retireTemp(store: Store, temp: Employee): void {
+  let branch: string | null = null;
+  try { branch = retireWorkspace(store, temp); } catch (e) { store.log("temp-cleanup-failed", { temp: temp.id, error: String(e) }); }
+  store.updateEmployee(temp.id, { status: "archived" });
+  store.log("temp-removed", { temp: temp.id, startedBy: temp.startedBy, branch });
+  if (branch && temp.startedBy && store.employee(temp.startedBy)) {
+    sendMessage(store, "office", {
+      to: temp.startedBy, type: "note", work: `temp-${temp.id}`, subject: `${temp.name} was removed; its work is on branch ${branch}`,
+      body: `${temp.name} reported done and was removed. Its commits are on the git branch \`${branch}\` of project ${temp.project}. Merge that branch into yours if you want the work (git merge ${branch}).`,
+    });
+  }
+}
+
+/** Extra standing text for a temp. */
+export function tempText(store: Store, e: Employee): string {
+  if (e.kind !== "temp") return "";
+  const starter = e.startedBy ? (store.employee(e.startedBy)?.name ?? e.startedBy) : "your starter";
+  return `TEMP. You are a temp: a short-lived helper started by ${starter} for one job. Do that job and nothing else. Commit your work in your working copy. ` +
+    `When it is finished, send ${starter} one \`done\` message with the result (set replyTo to the id of the request). You are removed after that, so leave nothing unsaid. ` +
+    "You cannot start temps or ask for hires. If the job cannot be done, send `done` saying why.";
 }
 
 /** Extra standing text for an employee who leads others, and for the floor manager. */

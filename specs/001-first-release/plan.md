@@ -233,8 +233,10 @@ Given to every session as in-process tools, so no extra program runs:
 - Sessions run in the mode that accepts file edits inside the working folders and
   asks for everything else. Permission checks are never switched off.
 - Each employee may write only in its own folder and its own working copy.
-- A fixed allow list covers everyday commands (git, the common build and test
-  tools). The owner can add to it per employee.
+- An allow list covers everyday commands (git, the common build and test tools,
+  reading and moving files). It is `allowedCommands` in `office.json`. Removing
+  files, network tools and anything else not on it asks. The owner can add to it
+  per employee by answering "allow always".
 - Anything not allowed becomes a question in the browser. The owner answers allow
   once, allow always, or deny. The employee waits; the floor carries on.
 - A permission question unanswered for a set time is denied, and the employee is
@@ -252,7 +254,7 @@ Given to every session as in-process tools, so no extra program runs:
 | Spend speed | Output tokens per minute over a set limit. | Same. |
 | Stall | A running turn with no event for 15 minutes. | Interrupt, mark stalled, tell the manager. |
 | Plan limit | Claude reports the usage limit is reached. | Pause the floor, keep queues, resume after the reset time. |
-| Temps | Per-employee and floor-wide caps. | Extra requests wait. |
+| Temps | Per-employee and floor-wide caps (default 2 and 6). | An extra request is refused with the reason, and the employee tries later or does the job itself. |
 
 Warn means a message to the employee. Restrict means its next turn is told to
 stop, summarise and wait for its manager. Stop means no more turns until a person
@@ -357,12 +359,13 @@ complete and proven before any screen is drawn.
 |---|---|---|
 | Anthropic may stop plan logins for the Agent SDK | A change was announced and then paused | The adapter. A second adapter that drives the Claude Code terminal program, as Munder Difflin does, can replace it. |
 | Proof ran on macOS only | Closed for steps 1 and 2: `scripts/linux-check.sh` passed in a Linux container (Node 22, 17 November 2026) | Run again at each step, and on the real server in step 7. |
-| Git worktrees after a move | Open | A test in step 4 and again in step 7. |
+| Git worktrees after a move | Proven in a test in step 4 (the data folder is renamed, the worktree repaired, a commit made) | Checked again with a real backup in step 7. |
 | Claude Code sandbox on Linux | Open | A test in step 4. Without it, permissions rest on the rules in section 9. |
 | How the SDK reports a plan usage limit | Open | Read the SDK reference, then a test in step 5. |
 | Reading an attached image or PDF through the SDK | Proven, 17 November 2026 (`scripts/live-step1.ts`) | Done. |
 | A Claude Code child outlives a killed server | Seen in the step 1 live run. The next start kills the leftover process group before the recovery wake | Done; re-checked on Linux. |
-| Read-only shell commands (`ls`, `cat`, `wc`) run without asking in accept-edits mode | Seen in the step 1 live run | Settled with the permission rules in step 4. |
+| Claude Code runs a few read-only shell commands (`ls`, `cat`, `hostname`) without asking | Seen in live runs. They read and change nothing | Accepted. Everything else goes through the allow list or a question to the owner. |
+| A harmless chained command (`sed`, `cd`) became a question to the owner | Seen in the step 4 live run | The everyday command list in `office.json` was widened; the owner can edit it. |
 | A server behind a network proxy | The session is passed the machine's proxy and certificate settings and nothing else from the shell | Done. |
 | Triggering a compact through the SDK | Open | Read the SDK reference, then a test in step 5. |
 | Backup size with large repositories | Open | The leave-out list; pushing work to the remote keeps unpushed work small. |

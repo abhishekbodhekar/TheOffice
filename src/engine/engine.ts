@@ -7,10 +7,11 @@ import type { Employee, Lock, RecordEvent } from "../types.ts";
 import { realProcs, type Procs } from "./proc.ts";
 import { RECOVERY_TEXT, floorLines, standingText, wakeBody, wakePrompt } from "./wake.ts";
 import { officeTools } from "./mail.ts";
-import { leadText, reportsOf, roster, teamTools, tellManager } from "./team.ts";
+import { leadText, reportsOf, retireTemp, roster, teamTools, tellManager, tempDone, tempText } from "./team.ts";
+import { ensureWorkspace } from "./projects.ts";
+import { BASE_TOOLS, askPermission, commandRules } from "./permissions.ts";
 import { toolId } from "../runtime/types.ts";
 
-const BASE_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"];
 const MAX_RESULT_CHARS = 20_000;
 const MAX_FAILURES = 5;
 
@@ -59,6 +60,10 @@ export class Engine {
         redeliver: [...new Set([...st.redeliver, ...lock.items])],
       });
       this.store.enqueue(emp.id, { source: "recovery", from: "office", text: RECOVERY_TEXT });
+      for (const p of this.store.permissionRequests()) {
+        if (p.from === emp.id && p.status === "open") this.store.savePermission({ ...p, status: "expired", answeredAt: nowIso() });
+      }
+      if (st.waitingOn?.startsWith("perm-")) this.store.setState(emp.id, { waitingOn: null });
       this.store.log("recovered", { employee: emp.id, turn: lock.turnId, fromRun: lock.serverRunId, killedLeftover: killed });
       n++;
     }
@@ -165,6 +170,7 @@ export class Engine {
       sessionId = null;
     }
     const resumed = sessionId !== null;
+    const work = ensureWorkspace(store, emp);
 
     const lock: Lock = {
       serverRunId: this.serverRunId, turnId, pid: null, pidStarted: null,
@@ -224,14 +230,16 @@ export class Engine {
 
     const outcome = await this.runtime.runTurn({
       employeeId: id,
-      cwd: store.employeeDir(id),
+      cwd: work.cwd,
+      extraDirs: work.cwd === store.employeeDir(id) ? [] : [store.employeeDir(id)],
+      askPermission: (tool, input, sig) => askPermission(store, emp, tool, input, sig),
       configDir: store.claudeHome(),
-      prompt: wakePrompt(body, store.employeeDir(id), floor, nowIso()),
+      prompt: wakePrompt(body, store.employeeDir(id), floor, nowIso(), work),
       resume: sessionId,
       model: emp.model,
-      allowedTools: [...new Set([...BASE_TOOLS, ...tools.map((t) => toolId(t.name)), ...emp.allowedTools])],
+      allowedTools: [...new Set([...BASE_TOOLS, ...commandRules(store.settings().allowedCommands), ...tools.map((t) => toolId(t.name)), ...emp.allowedTools])],
       tools,
-      standing: [standingText(emp, boss), leadText(emp, reportsOf(store, id).length > 0)].filter(Boolean).join("\n\n"),
+      standing: [standingText(emp, boss), leadText(emp, reportsOf(store, id).length > 0), tempText(store, emp)].filter(Boolean).join("\n\n"),
       signal,
     }, emit);
 
@@ -255,6 +263,7 @@ export class Engine {
         redeliver: cur.redeliver.filter((x) => !lock.items.includes(x)),
       });
       store.log("turn-end", { employee: id, turn: turnId, costUsd: outcome.costUsd, durationMs });
+      if (emp.kind === "temp" && tempDone(store, emp)) retireTemp(store, emp);
       return;
     }
 
