@@ -1,7 +1,7 @@
 // Permission questions: what the rules do not allow goes to the owner. Checks are never switched off.
 import { newId, nowIso } from "../store/files.ts";
 import type { Store } from "../store/store.ts";
-import type { Employee, PermissionRequest } from "../types.ts";
+import type { Employee, PermissionLevel, PermissionRequest } from "../types.ts";
 
 export const BASE_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"];
 
@@ -89,15 +89,30 @@ export function allowedFor(store: Store, emp: Employee): string[] {
   return [...store.settings().allowedCommands, ...own];
 }
 
-export type Decision = { allow: true } | { allow: false; message: string };
+/** `mode`: the owner changed this employee's level to "auto" during the turn, so the session switches to it with this answer. */
+export type Decision = { allow: true; mode?: "auto" } | { allow: false; message: string };
+
+/** How an employee's tool calls are checked now: its own level if the owner set one; a temp follows whoever started it; otherwise the office setting. */
+export function levelFor(store: Store, emp: Employee): PermissionLevel {
+  return emp.permissions ?? (emp.startedBy ? store.employee(emp.startedBy)?.permissions : undefined) ?? store.settings().permissions;
+}
 
 /** Ask the owner and wait: for an answer, for the time limit, or for the turn to be cut. */
 export async function askPermission(
   store: Store, emp: Employee, tool: string, input: Record<string, unknown>, signal: AbortSignal, pollMs = 500,
+  started: PermissionLevel = levelFor(store, emp),
 ): Promise<Decision> {
+  // The owner may change the level while a turn runs. The turn began under `started`; what holds is the level now.
+  const now = (): PermissionLevel => levelFor(store, store.employee(emp.id) ?? emp);
+  // Under "auto" Claude Code's own checker decides. A session that began under another level is switched with an allowed answer.
+  const allowed = (): Decision => (now() === "auto" && started !== "auto" ? { allow: true, mode: "auto" } : { allow: true });
+  if (now() === "all") {
+    if (started !== "all") store.log("permission-auto", { employee: emp.id, tool, why: "the level is now all" });
+    return { allow: true };
+  }
   if (tool === "Bash" && typeof input.command === "string" && everyday(input.command, allowedFor(store, emp))) {
     store.log("permission-auto", { employee: emp.id, tool, why: "everyday commands only" });
-    return { allow: true };
+    return allowed();
   }
   const text = JSON.stringify(input);
   const req: PermissionRequest = {
@@ -113,7 +128,13 @@ export async function askPermission(
   try {
     for (;;) {
       const cur = store.permissionRequests().find((p) => p.id === req.id) ?? req;
-      if (cur.status === "allowed") return { allow: true };
+      if (cur.status === "allowed") return allowed();
+      if (now() === "all") {
+        // Switched to "all" while this question waited: it needs no answer any more.
+        store.savePermission({ ...cur, status: "allowed", answer: "the level is now all", answeredAt: nowIso() });
+        store.log("permission-auto", { employee: emp.id, tool, why: "the level is now all" });
+        return { allow: true };
+      }
       if (cur.status === "denied") {
         return { allow: false, message: `The owner denied this${cur.answer ? `: ${cur.answer}` : "."} Do not try it again. Find another way or ask your manager.` };
       }

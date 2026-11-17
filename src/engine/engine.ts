@@ -10,7 +10,7 @@ import { officeTools, sendMessage } from "./mail.ts";
 import { toolId } from "../runtime/types.ts";
 import { leadText, reportsOf, retireTemp, roster, teamTools, tellManager, tempDone, tempText } from "./team.ts";
 import { ensureWorkspace } from "./projects.ts";
-import { BASE_TOOLS, askPermission, commandRules } from "./permissions.ts";
+import { BASE_TOOLS, askPermission, commandRules, levelFor } from "./permissions.ts";
 import { CLEAR_TEXT, KEEP_NOTE, TurnGuard, guardNotice, type Trip } from "./guard.ts";
 
 const MAX_RESULT_CHARS = 20_000;
@@ -35,6 +35,8 @@ interface Running {
   cut: Cut | null;
   trip: Trip | null;
   lastEventAt: number;
+  /** How this turn runs; fixed when it starts. */
+  runtime: "sdk" | "terminal";
 }
 
 export class Engine {
@@ -236,7 +238,7 @@ export class Engine {
   }
 
   private startTurn(emp: Employee, mode: Mode): void {
-    const entry: Running = { abort: new AbortController(), done: Promise.resolve(), cut: null, trip: null, lastEventAt: Date.now() };
+    const entry: Running = { abort: new AbortController(), done: Promise.resolve(), cut: null, trip: null, lastEventAt: Date.now(), runtime: emp.runtime ?? "sdk" };
     this.running.set(emp.id, entry);
     const run = mode === "work" ? this.runTurn(emp, entry) : this.runHousekeeping(emp, entry, mode);
     entry.done = run
@@ -256,14 +258,14 @@ export class Engine {
   /** Everything a runtime needs to open this employee's session, apart from the words of a turn. */
   private spec(emp: Employee, resume: string | null, work = ensureWorkspace(this.store, emp), tools = [...officeTools(this.store, emp), ...teamTools(this.store, emp)]): SessionSpec {
     const store = this.store;
+    const level = levelFor(store, emp);
     return {
       employeeId: emp.id,
       runtime: emp.runtime ?? "sdk",
       cwd: work.cwd,
       extraDirs: work.cwd === store.employeeDir(emp.id) ? [] : [store.employeeDir(emp.id)],
-      // Its own level if the owner set one; a temp follows whoever started it; otherwise the office setting.
-      permissions: emp.permissions ?? (emp.startedBy ? store.employee(emp.startedBy)?.permissions : undefined) ?? store.settings().permissions,
-      askPermission: (tool, input, sig) => askPermission(store, emp, tool, input, sig),
+      permissions: level,
+      askPermission: (tool, input, sig) => askPermission(store, emp, tool, input, sig, undefined, level),
       configDir: store.claudeHome(),
       resume,
       model: emp.model,
@@ -277,7 +279,9 @@ export class Engine {
   private keepTerminals(): void {
     const specs: SessionSpec[] = [];
     for (const emp of this.store.employees()) {
-      if (emp.status !== "active" || (emp.runtime ?? "sdk") !== "terminal") continue;
+      // A turn keeps the way of running it began with: switched to a terminal during an SDK turn, the terminal opens when that turn ends.
+      const kind = this.running.get(emp.id)?.runtime ?? emp.runtime ?? "sdk";
+      if (emp.status !== "active" || kind !== "terminal") continue;
       try { specs.push(this.spec(emp, this.running.has(emp.id) ? this.store.state(emp.id).sessionId : this.liveSession(emp.id))); }
       catch (e) { this.store.log("terminal-problem", { employee: emp.id, error: String((e as Error)?.message ?? e).slice(0, 300) }); }
     }

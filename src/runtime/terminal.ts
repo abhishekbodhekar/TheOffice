@@ -215,7 +215,7 @@ export class TerminalRuntime implements Runtime {
       return {
         hookSpecificOutput: {
           hookEventName: "PermissionRequest",
-          decision: d.allow ? { behavior: "allow" } : { behavior: "deny", message: d.message },
+          decision: d.allow ? { behavior: "allow", ...(d.mode ? { updatedPermissions: [{ type: "setMode", mode: d.mode, destination: "session" }] } : {}) } : { behavior: "deny", message: d.message },
         },
       };
     }
@@ -325,13 +325,16 @@ export class TerminalRuntime implements Runtime {
     try { cur = JSON.parse(fs.readFileSync(file, "utf8")); } catch { /* not there yet */ }
     let cwd = spec.cwd;
     try { cwd = fs.realpathSync(spec.cwd); } catch { /* use it as given */ }
-    const project = cur.projects?.[cwd] ?? {};
+    // Trusted ahead of time: the folder it works in and every folder added to it, so the terminal never stops to ask.
+    const dirs = [cwd, ...spec.extraDirs.map((d) => { try { return fs.realpathSync(d); } catch { return d; } })];
     const want = spec.permissions === "all";
-    if (cur.hasCompletedOnboarding && project.hasTrustDialogAccepted && (!want || cur.bypassPermissionsModeAccepted)) return;
+    if (cur.hasCompletedOnboarding && dirs.every((d) => cur.projects?.[d]?.hasTrustDialogAccepted) && (!want || cur.bypassPermissionsModeAccepted)) return;
+    const projects = { ...(cur.projects ?? {}) };
+    for (const d of dirs) projects[d] = { ...(projects[d] ?? {}), hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true };
     const next = {
       ...cur, hasCompletedOnboarding: true, theme: cur.theme ?? "dark",
       ...(want ? { bypassPermissionsModeAccepted: true } : {}),
-      projects: { ...(cur.projects ?? {}), [cwd]: { ...project, hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true } },
+      projects,
     };
     fs.mkdirSync(spec.configDir, { recursive: true });
     const tmp = `${file}.${process.pid}.office.tmp`;

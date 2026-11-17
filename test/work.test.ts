@@ -197,3 +197,25 @@ test("a call the rules do not allow goes to the owner: allow, allow always, deny
   assert.equal(ruleFor("Bash", { command: "$(evil) x" }), "Bash");
   assert.equal(ruleFor("WebFetch", { url: "x" }), "WebFetch");
 });
+
+test("a level changed during a turn holds at once: auto switches the session, all needs no answer", async () => {
+  const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "office-level-")));
+  store.init();
+  const emp = store.addEmployee({ name: "Asha", role: "Builder" });
+  const sig = new AbortController().signal;
+  const { askPermission } = await import("../src/engine/permissions.ts");
+  // The turn began under "ask"; the owner sets "auto" while a question waits, then allows it.
+  const waiting = askPermission(store, emp, "Bash", { command: "docker ps" }, sig, 10, "ask");
+  await new Promise((r) => setTimeout(r, 40));
+  store.updateEmployee(emp.id, { permissions: "auto" });
+  answerPermission(store, store.permissionRequests().find((p) => p.status === "open")!.id, true);
+  assert.deepEqual(await waiting, { allow: true, mode: "auto" }, "the answer carries the switch to auto");
+  assert.deepEqual(await askPermission(store, emp, "Bash", { command: "ls" }, sig, 10, "ask"), { allow: true, mode: "auto" });
+  // Set to "all" while a question waits: it is closed without the owner.
+  const second = askPermission(store, emp, "Bash", { command: "docker rm x" }, sig, 10, "ask");
+  await new Promise((r) => setTimeout(r, 40));
+  store.updateEmployee(emp.id, { permissions: "all" });
+  assert.deepEqual(await second, { allow: true });
+  assert.equal(store.permissionRequests().filter((p) => p.status === "open").length, 0);
+  assert.deepEqual(await askPermission(store, emp, "Bash", { command: "docker rm y" }, sig, 10, "ask"), { allow: true });
+});

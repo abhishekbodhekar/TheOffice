@@ -24,7 +24,7 @@ export interface TurnRequest {
   /** How tool calls are checked: see `OfficeSettings.permissions`. */
   permissions: "ask" | "auto" | "all";
   /** Called for a tool call the rules do not allow. The answer is the owner's. */
-  askPermission(tool: string, input: Record<string, unknown>, signal: AbortSignal): Promise<{ allow: true } | { allow: false; message: string }>;
+  askPermission(tool: string, input: Record<string, unknown>, signal: AbortSignal): Promise<{ allow: true; mode?: "auto" } | { allow: false; message: string }>;
 }
 
 export interface ToolParam {

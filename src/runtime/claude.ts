@@ -95,7 +95,7 @@ export class ClaudeRuntime implements Runtime {
           // What the rules (or, in "auto", the classifier) do not settle goes to the owner.
           canUseTool: async (toolName, input, o) => {
             const d = await req.askPermission(toolName, input, o.signal);
-            return d.allow ? { behavior: "allow" as const, updatedInput: input } : { behavior: "deny" as const, message: d.message };
+            return d.allow ? { behavior: "allow" as const, updatedInput: input, ...(d.mode ? { updatedPermissions: [{ type: "setMode" as const, mode: d.mode, destination: "session" as const }] } : {}) } : { behavior: "deny" as const, message: d.message };
           },
           // Own process group, so a later server run can stop a leftover child and all it started.
           spawnClaudeCodeProcess: (o) => {
