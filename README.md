@@ -10,7 +10,11 @@ managed from a browser, and can be backed up and restored on another machine.
 
 ## Status
 
-All seven build steps are done.
+All seven build steps are done, and the demonstration that closes the first release
+(spec section 8) passed on 17 November 2026: The Office ran as a systemd service in a
+Linux container, a team of five built a small site (with a temp and a hire the owner
+approved), the server was killed mid-turn and carried on, and a backup restored on a
+second Linux machine at a different path, where the manager answered from its old session.
 
 - Step 1, the engine: employees, turns, the conversation record, attached files,
   resume, the lock, and crash recovery.
