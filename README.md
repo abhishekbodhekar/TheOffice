@@ -33,6 +33,10 @@ second Linux machine at a different path, where the manager answered from its ol
   with file attach, the feed, what waits on the owner, employees (create, edit,
   pause, archive, delete), and settings (limits, schedules, projects, floor pause,
   backups).
+- Two ways to run an employee, chosen per employee ("Runs as" on its form): through
+  the Agent SDK in the background, or as a live Claude Code terminal that stays open,
+  is shown on the employee's page, and takes whatever the owner types, slash commands
+  included. Both use the same Claude Code version, tools, mail and permission rules.
 - Step 7, move: `office backup`, `office restore` with a report, and the Linux
   service files. See `docs/install.md`.
 
@@ -70,5 +74,6 @@ node scripts/live-step4.ts /tmp/empty-dir # two employees and a temp on one repo
 node scripts/live-step5.ts /tmp/empty-dir # compact, interrupt, clear and a schedule
 node scripts/live-step7.ts /tmp/empty-dir # backup mid-job, restore at another path, carry on
 node scripts/live-many.ts /tmp/empty-dir  # ten employees working at the same moment
+node scripts/live-terminal.ts /tmp/empty-dir # an employee that runs as a live terminal
 scripts/linux-check.sh                    # the same, inside a Linux container
 ```

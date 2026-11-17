@@ -14,11 +14,12 @@ export interface EmployeeValues {
   reportsTo: string;
   project: string;
   isFloorManager: boolean;
+  runtime: "sdk" | "terminal";
   status: string;
 }
 
 export const EMPTY_EMPLOYEE: EmployeeValues = {
-  name: "", role: "", instructions: "", model: "", reportsTo: "owner", project: "", isFloorManager: false, status: "active",
+  name: "", role: "", instructions: "", model: "", reportsTo: "owner", project: "", isFloorManager: false, runtime: "sdk", status: "active",
 };
 
 export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, onCancel }: {
@@ -57,12 +58,19 @@ export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, 
     // The floor manager comes with the office and is fixed. Only its model is the owner's to change.
     return (
       <form className="form" onSubmit={submit}>
-        <p className="muted">{v.name} is the floor manager. It comes with the office: its name, role and instructions are fixed, and it cannot be deleted. You can change its model.</p>
+        <p className="muted">{v.name} is the floor manager. It comes with the office: its name, role and instructions are fixed, and it cannot be deleted. You can change its model and how it runs.</p>
         <div className="form-grid">
           <label>
             Model
             <ModelPicker value={v.model} onChange={(m) => set("model", m)} autoFocus />
           </label>
+          <label>
+          Runs as
+          <select value={v.runtime} onChange={(e) => set("runtime", e.target.value === "terminal" ? "terminal" : "sdk")}>
+            <option value="sdk">SDK (in the background)</option>
+            <option value="terminal">Terminal (a live Claude Code terminal you can watch and type into)</option>
+          </select>
+        </label>
         </div>
         <label>
           Role
@@ -96,6 +104,13 @@ export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, 
         <label>
           Model
           <ModelPicker value={v.model} onChange={(m) => set("model", m)} allowDefault={mode === "create"} />
+        </label>
+        <label>
+          Runs as
+          <select value={v.runtime} onChange={(e) => set("runtime", e.target.value === "terminal" ? "terminal" : "sdk")}>
+            <option value="sdk">SDK (in the background)</option>
+            <option value="terminal">Terminal (a live Claude Code terminal you can watch and type into)</option>
+          </select>
         </label>
         <label>
           Reports to
@@ -142,7 +157,7 @@ export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, 
 function valuesOf(e: EmployeeView): EmployeeValues {
   return {
     name: e.name, role: e.role, instructions: e.instructions, model: e.model, reportsTo: e.reportsTo,
-    project: e.project ?? "", isFloorManager: e.isFloorManager, status: e.status,
+    project: e.project ?? "", isFloorManager: e.isFloorManager, runtime: e.runtime ?? "sdk", status: e.status,
   };
 }
 
@@ -169,7 +184,7 @@ export function EmployeesPage({ floor, editing, refresh }: {
           onSave={async (v) => {
             const made = await api.post<EmployeeView>("/api/employees", {
               name: v.name, role: v.role, instructions: v.instructions, model: v.model.trim(), reportsTo: v.reportsTo,
-              project: v.project || null,
+              project: v.project || null, runtime: v.runtime,
             });
             await refresh();
             go(chatHash(made.id));
@@ -211,6 +226,7 @@ export function EmployeesPage({ floor, editing, refresh }: {
             if (v.reportsTo !== before.reportsTo) change.reportsTo = v.reportsTo;
             if (v.project !== before.project) change.project = v.project || null;
             if (v.status !== before.status) change.status = v.status;
+            if (v.runtime !== before.runtime) change.runtime = v.runtime;
             if (Object.keys(change).length) await api.patch(`/api/employees/${encodeURIComponent(e.id)}`, change);
             await refresh();
             go("#/employees");
@@ -268,6 +284,7 @@ export function EmployeesPage({ floor, editing, refresh }: {
                     <a href={chatHash(e.id)}>{e.name}</a>
                     {e.isFloorManager && <span className="tag">manager</span>}
                     {e.kind === "temp" && <span className="tag">temp</span>}
+                    {e.runtime === "terminal" && <span className="tag">terminal</span>}
                   </td>
                   <td>{e.role}</td>
                   <td className="nowrap"><StateDot live={e.live} /> {e.live}</td>

@@ -5,6 +5,8 @@ import path from "node:path";
 import { NO_END, Store } from "./store/store.ts";
 import { Engine } from "./engine/engine.ts";
 import { ClaudeRuntime } from "./runtime/claude.ts";
+import { TerminalRuntime } from "./runtime/terminal.ts";
+import { RouterRuntime } from "./runtime/router.ts";
 import { newId, readJson, readLines, writeJson } from "./store/files.ts";
 import { pidStarted } from "./engine/proc.ts";
 import { fileURLToPath } from "node:url";
@@ -21,7 +23,7 @@ const HELP = `office: run a lasting team of AI agents.
   office init                               make the data folder, with Michael the floor manager in it
   office project add NAME [--git URL | --plain]   make a project: clone, new git repository, or plain folder
   office project list
-  office hire --name N --role "R" [--model M] [--reports-to ID] [--project P] [--instructions "T"]
+  office hire --name N --role "R" [--model M] [--reports-to ID] [--project P] [--instructions "T"] [--runtime sdk|terminal]
   office hire --request HIRE_ID [--name N] [--model M]   create the employee a hire request asked for
   office decline HIRE_ID ["reason"]         turn a hire request down
   office asks                               everything waiting on the owner
@@ -47,10 +49,16 @@ const HELP = `office: run a lasting team of AI agents.
   office sessions ID                        its current and past sessions
   office feed [--to owner] [--work W]       every message between employees, oldest first
   office reply MESSAGE_ID "text" [--type inform]   answer mail an employee sent to the owner
-  office set ID [--status active|paused|stopped|archived] [--reports-to ID|owner] [--role R] [--instructions T] [--model M] [--project P]
+  office set ID [--status active|paused|stopped|archived] [--reports-to ID|owner] [--role R] [--instructions T] [--model M] [--project P] [--runtime sdk|terminal]
   office serve                              run the office (needs CLAUDE_CODE_OAUTH_TOKEN)
 
 The data folder is OFFICE_DATA, or --data DIR, or ./data.`;
+
+function runtimeOf(v: string | undefined): "sdk" | "terminal" | undefined {
+  if (v === undefined) return undefined;
+  if (v !== "sdk" && v !== "terminal") fail("--runtime is sdk or terminal");
+  return v;
+}
 
 function fail(msg: string): never {
   console.error(`office: ${msg}`);
@@ -130,7 +138,7 @@ async function main() {
       const e = store.addEmployee({
         name, role, model: one("model"), instructions: one("instructions"),
         reportsTo: one("reports-to") ? need(one("reports-to")).id : "owner",
-        project: one("project") ?? null,
+        project: one("project") ?? null, runtime: runtimeOf(one("runtime")),
       });
       return console.log(e.id);
     }
@@ -323,6 +331,7 @@ async function main() {
       if (one("role")) change.role = one("role");
       if (one("instructions")) change.instructions = one("instructions");
       if (one("model")) change.model = one("model");
+      if (one("runtime")) change.runtime = runtimeOf(one("runtime"));
       if (one("project")) change.project = one("project") === "none" ? null : one("project");
       if (!Object.keys(change).length) fail("set needs something to change");
       store.updateEmployee(e.id, change as never);
@@ -357,7 +366,8 @@ async function main() {
       }
       writeJson(lockFile, { pid: process.pid, started: pidStarted(process.pid) });
       let web: WebServer | null = null;
-      const engine = new Engine(store, new ClaudeRuntime(), {
+      const terminals = new TerminalRuntime();
+      const engine = new Engine(store, new RouterRuntime(new ClaudeRuntime(), terminals), {
         onEvent: (id, ev) => {
           web?.onRecord(id, ev);
           if (ev.type !== "text" && ev.type !== "tool_result") console.log(`${id} ${showEvent(ev).trim().split("\n")[0]}`);
@@ -367,6 +377,7 @@ async function main() {
       const port = Number(process.env.OFFICE_PORT ?? 4700);
       if (port > 0) {
         web = new WebServer(store, engine, {
+          terminals,
           host: process.env.OFFICE_HOST ?? "127.0.0.1", port,
           staticDir: path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "web", "dist"),
         });

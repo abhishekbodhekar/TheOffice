@@ -9,6 +9,7 @@ import {
 import { onLive } from "./live.ts";
 import { chatHash, go } from "./App.tsx";
 import { RichText } from "./RichText.tsx";
+import { TerminalView } from "./TerminalView.tsx";
 import { StateDot } from "./Tree.tsx";
 
 // ---- keeping the list of events right ----
@@ -467,6 +468,9 @@ export function Chat({ employee, session, floor, refresh }: {
 
   const items = useMemo(() => toItems(loaded.events), [loaded.events]);
 
+  // What a terminal employee's page shows: its terminal, its conversation, or both side by side.
+  const [view, setView] = useState<"both" | "term" | "talk">(() => (window.innerWidth >= 1100 ? "both" : "term"));
+
   // ---- the buttons ----
 
   const act = async (label: string, fn: () => Promise<string | void>) => {
@@ -488,6 +492,8 @@ export function Chat({ employee, session, floor, refresh }: {
   const running = floor.running.includes(id) || employee.live === "running";
 
   const sessions = [...employee.pastSessions].reverse();
+  // An employee that runs as a terminal has it on screen all the time, beside its conversation.
+  const hasTerminal = employee.runtime === "terminal" && !readOnly && employee.status === "active";
 
   return (
     <section
@@ -515,6 +521,15 @@ export function Chat({ employee, session, floor, refresh }: {
           <span className="muted small">· {employee.live}</span>
         </div>
         <div className="chat-tools">
+          {hasTerminal && (
+            <span className="seg" role="group" aria-label="What to show">
+              {(["both", "term", "talk"] as const).map((v) => (
+                <button key={v} className={view === v ? "on" : ""} onClick={() => setView(v)}>
+                  {v === "both" ? "Both" : v === "term" ? "Terminal" : "Conversation"}
+                </button>
+              ))}
+            </span>
+          )}
           <label className="session-pick">
             <span className="sr-only">Session</span>
             <select value={session ?? ""} onChange={(e) => go(chatHash(id, e.target.value || null))}>
@@ -569,7 +584,7 @@ export function Chat({ employee, session, floor, refresh }: {
         </div>
       )}
 
-      <div className="chat-mid">
+      <div className={`chat-mid${hasTerminal ? ` with-term view-${view}` : ""}`}>
       <div className="chat-scroll" ref={scroller} onScroll={onScroll}>
         <div className="chat-top">
           {loading
@@ -585,6 +600,7 @@ export function Chat({ employee, session, floor, refresh }: {
         )}
       </div>
       {!atBottom && <button className="to-bottom" onClick={toBottom}>Jump to newest</button>}
+      {hasTerminal && <TerminalView key={id} employee={id} name={employee.name} />}
       </div>
 
       {!readOnly && <Composer employee={employee} addFilesRef={addFilesRef} onSent={toBottom} />}

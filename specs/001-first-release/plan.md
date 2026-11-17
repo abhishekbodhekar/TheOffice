@@ -361,9 +361,9 @@ complete and proven before any screen is drawn.
 
 | Point | State | What settles it |
 |---|---|---|
-| Anthropic may stop plan logins for the Agent SDK | A change was announced and then paused | The adapter. A second adapter that drives the Claude Code terminal program, as Munder Difflin does, can replace it. |
+| Anthropic may stop plan logins for the Agent SDK | A change was announced and then paused | The adapter. The second adapter is built (`src/runtime/terminal.ts`): it drives the Claude Code terminal program, as Munder Difflin does, and any employee can be switched to it. |
 | Proof ran on macOS only | Closed: the tests and the live checks for steps 1 to 5 and 7 passed in a Linux container (Node 22, 17 November 2026, `scripts/linux-check.sh`) | Run again after any change to the engine. |
-| Git worktrees after a move | Proven in a test in step 4 (the data folder is renamed, the worktree repaired, a commit made) | Checked again with a real backup in step 7. |
+| Git worktrees after a move | Fixed, 17 November 2026. A test on Linux (git 2.39) showed that `git worktree repair` left a restored working copy pointing at the old folder, so a commit after a restore went to the old place. The office now rewrites both links itself (`repairWorktrees`) | The backup test, on macOS and on Linux. |
 | Claude Code sandbox on Linux | Open | A test in step 4. Without it, permissions rest on the rules in section 9. |
 | How the SDK reports a plan usage limit | Read from the SDK's types: a `rate_limit_event` with status `rejected` and a reset time. The floor pause is tested with a fake runtime. It has not been seen live, because the limit cannot be reached on purpose | Watch the first real occurrence; the log line is `plan-limit`. |
 | Reading an attached image or PDF through the SDK | Proven, 17 November 2026 (`scripts/live-step1.ts`) | Done. |
@@ -377,3 +377,5 @@ complete and proven before any screen is drawn.
 | The systemd unit | Proven, 17 November 2026: installed by following `docs/install.md` in a Linux container that runs systemd (`deploy/test/Dockerfile`). The service started as user `office`, was reached from a browser on another machine, and was started again by systemd after `kill -9`; the employee cut mid-turn got its recovery notice | Done. |
 | The password hash | scrypt from Node's own library, not Argon2id as first planned: Argon2id needs a compiled add-on, or Node 24 | Accepted. Both are slow, salted password hashes. |
 | Eight to ten turns at once on eight cores | Proven, 17 November 2026 (`scripts/live-many.ts`): ten employees ran ten turns at the same moment on an 8-core machine, all finished in 26 seconds with no failure, peak load 7 | Done. The run slot default stays at 6; the owner can raise it in Settings. |
+| The terminal runtime types the wake text, it does not paste it | Seen live: Claude Code wraps pasted text as "pasted content" and the model then refused instructions in it. Typed in pieces of 64 characters it arrives as the user's own words (a piece of 1024 was taken for a paste) | Done; `scripts/live-terminal.ts`. A Claude Code update could change the size at which typing is taken for a paste. |
+| A permission prompt answered inside the terminal | Not tested. The office's question to the owner stays open until its time limit if the owner answers the same prompt by hand in the terminal | Answer from the Asks page, or accept the wait. |

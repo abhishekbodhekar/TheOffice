@@ -10,6 +10,8 @@ export interface Employee {
   /** Another employee's id, or "owner". */
   reportsTo: string;
   isFloorManager: boolean;
+  /** How it runs: through the Agent SDK (the default), or as a live Claude Code terminal the owner can watch and type into. */
+  runtime?: "sdk" | "terminal";
   model: string;
   project: string | null;
   /** Extra tools this employee may use without asking. */

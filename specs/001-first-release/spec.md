@@ -49,6 +49,10 @@ open, and the result is on screen when the owner logs in again.
 - Set `reportsTo` to Michael, to any other employee, or change it later. An
   employee may report straight to Michael.
 - Pause, stop, archive or delete an employee.
+- Choose how each employee runs: through the SDK in the background, or as a live
+  terminal. A terminal employee's Claude Code terminal is always open and shown on
+  its page; the owner can type into it, slash commands included, and what is typed
+  there is on the employee's record.
 - See and answer hire requests. An employee may ask for a new colleague, giving a
   role and a reason. The owner creates the employee from the request or turns it
   down. The asker is told either way.

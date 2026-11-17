@@ -30,14 +30,14 @@ function toolServer(tools: OfficeTool[]) {
 }
 
 /** Variables from the server's own shell that a session may see. Nothing else is passed on. */
-const PASS = [
+export const PASS_ENV = [
   "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TERM", "TMPDIR", "TZ", "SSH_AUTH_SOCK",
   // Network settings of the machine: without these a server behind a proxy cannot reach Claude.
   "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy",
   "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR",
 ];
 
-function blockText(content: unknown): string {
+export function blockText(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return content == null ? "" : JSON.stringify(content);
   return content
@@ -62,7 +62,7 @@ export class ClaudeRuntime implements Runtime {
       return out;
     }
     const env: Record<string, string> = {};
-    for (const k of PASS) if (process.env[k]) env[k] = process.env[k]!;
+    for (const k of PASS_ENV) if (process.env[k]) env[k] = process.env[k]!;
     env.CLAUDE_CODE_OAUTH_TOKEN = token;
     env.CLAUDE_CONFIG_DIR = req.configDir;
     env.CLAUDE_CODE_PROJECT_DIR_NAME = req.employeeId; // fixed transcript folder, not made from the path

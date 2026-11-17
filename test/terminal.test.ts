@@ -1,0 +1,94 @@
+// The terminal runtime, against a stand-in for the Claude Code program (test/fake-claude.mjs) in a real terminal.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { Store } from "../src/store/store.ts";
+import { Engine } from "../src/engine/engine.ts";
+import { FakeRuntime } from "../src/runtime/fake.ts";
+import { RouterRuntime } from "../src/runtime/router.ts";
+import { TerminalRuntime } from "../src/runtime/terminal.ts";
+import { ownerSay } from "../src/engine/mail.ts";
+import { answerPermission } from "../src/engine/permissions.ts";
+import type { Procs } from "../src/engine/proc.ts";
+
+const noProcs: Procs = { pidStarted: () => null, killGroup: () => false };
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const fake = path.join(path.dirname(fileURLToPath(import.meta.url)), "fake-claude.mjs");
+const until = async (ok: () => boolean, what: string, ms = 15_000) => {
+  const end = Date.now() + ms;
+  while (!ok()) { if (Date.now() > end) throw new Error(`timed out waiting for ${what}`); await sleep(25); }
+};
+
+test("an employee set to run as a terminal: turns, a permission question, an office tool, compact, and the owner typing into it", async () => {
+  process.env.CLAUDE_CODE_OAUTH_TOKEN ??= "test-token";
+  const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "office-term-")));
+  store.init();
+  const jan = store.addEmployee({ name: "Jan", role: "Manager", runtime: "terminal" });
+  const pam = store.addEmployee({ name: "Pam", role: "Builder", reportsTo: jan.id });
+  const sdk = new FakeRuntime();
+  const terminals = new TerminalRuntime({ bin: process.execPath, binArgs: [fake] });
+  const engine = new Engine(store, new RouterRuntime(sdk, terminals), { procs: noProcs, pollMs: 20 });
+  engine.start();
+  const texts = () => store.readRecord(jan.id, store.state(jan.id).sessionId).filter((e) => e.type === "text").map((e) => (e as { text: string }).text);
+  const turns = (n: number) => () => store.state(jan.id).turns >= n && !store.state(jan.id).lock;
+
+  // The terminal is opened without being asked, so the owner can look at it.
+  await until(() => terminals.has(jan.id), "the terminal to open");
+  assert.equal(terminals.has(pam.id), false, "an SDK employee has no terminal");
+
+  // A turn: the wake is typed in, the words come back from the transcript, the session is kept.
+  ownerSay(store, jan.id, "First job.\nOn two lines.");
+  await until(turns(1), "the first turn");
+  assert.match(texts().at(-1)!, /^echo: \[The Office\] Wake at/);
+  const session = store.state(jan.id).sessionId!;
+  assert.ok(fs.existsSync(store.transcript(jan.id, session)));
+  assert.equal(store.state(jan.id).contextTokens, 105);
+  assert.equal(sdk.calls.length, 0, "the SDK runtime was not used for a terminal employee");
+
+  // A permission prompt in the terminal becomes a question to the owner, and the answer goes back.
+  ownerSay(store, jan.id, "PERMISSION please.");
+  await until(() => store.permissionRequests().some((p) => p.status === "open"), "the permission question");
+  assert.equal(store.state(jan.id).waitingOn?.startsWith("perm-"), true);
+  answerPermission(store, store.permissionRequests()[0]!.id, true);
+  await until(turns(2), "the second turn");
+  assert.equal(texts().at(-1), "permission: allow");
+  assert.equal(store.state(jan.id).sessionId, session, "the same session");
+
+  // An office tool, served to the terminal by the bridge, runs inside the server.
+  ownerSay(store, jan.id, "Use a TOOL.");
+  await until(turns(3), "the third turn");
+  assert.match(texts().at(-1)!, /^tools: \d+$/);
+  assert.equal(store.tasks().some((t) => t.title === "From the terminal"), true);
+  const rec = store.readRecord(jan.id, session);
+  assert.ok(rec.some((e) => e.type === "tool_use" && e.name === "mcp__office__task_update"));
+  assert.ok(rec.some((e) => e.type === "tool_result" && !e.isError));
+
+  // Compact, asked for by the owner, is typed as the slash command.
+  store.setState(jan.id, { compactDue: true });
+  await until(() => Boolean(store.state(jan.id).lastCompactAt) && !store.state(jan.id).lock, "the compact");
+  assert.equal(store.state(jan.id).contextTokens, 400);
+  assert.ok(store.readRecord(jan.id, session).some((e) => e.type === "compacted" && e.postTokens === 400));
+
+  // The owner looks at the terminal and types into it: it is on the record as theirs.
+  let seen = "";
+  const view = terminals.attach(jan.id, (d) => { seen += d; })!;
+  assert.match(view.snapshot, /Fake Claude Code/);
+  terminals.input(jan.id, "hello from the keyboard\r");
+  await until(() => texts().at(-1) === "echo: hello from the keyboard", "the typed prompt's answer");
+  assert.match(seen, /echo: hello from the keyboard/);
+  const wakes = store.readRecord(jan.id, session).filter((e) => e.type === "wake");
+  assert.match((wakes.at(-1) as { text: string }).text, /Typed into the terminal by the owner[\s\S]*hello from the keyboard/);
+  assert.equal(store.state(jan.id).turns, 3, "what the owner types is not counted as a turn of the office");
+  view.detach();
+
+  // Set back to the SDK: the terminal is closed and the next turn goes to the SDK runtime, on the same session.
+  store.updateEmployee(jan.id, { runtime: "sdk" });
+  await until(() => !terminals.has(jan.id), "the terminal to close");
+  ownerSay(store, jan.id, "Now through the SDK.");
+  await until(() => sdk.calls.length === 1, "an SDK turn");
+  assert.equal(sdk.calls[0]!.resume, session);
+  await engine.stop();
+});

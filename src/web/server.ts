@@ -16,6 +16,7 @@ import { answerPermission } from "../engine/permissions.ts";
 import { addProject, isGit, projects, repoDir, retireWorkspace, treeDir } from "../engine/projects.ts";
 import { pidStarted } from "../engine/proc.ts";
 import { backup } from "../backup.ts";
+import type { TerminalRuntime } from "../runtime/terminal.ts";
 import type { Attachment, Employee, OfficeSettings, RecordEvent, Schedule } from "../types.ts";
 
 const COOKIE = "office_session";
@@ -54,6 +55,8 @@ export interface WebOptions {
   port?: number;
   /** Folder of the built browser pages. */
   staticDir?: string;
+  /** The live terminals, when the server runs them. The browser's terminal view talks to this. */
+  terminals?: TerminalRuntime;
 }
 
 export class WebServer {
@@ -75,9 +78,17 @@ export class WebServer {
     this.server = http.createServer((req, res) => void this.handle(req, res));
     this.wss = new WebSocketServer({ noServer: true });
     this.server.on("upgrade", (req, socket, head) => {
-      if (new URL(req.url ?? "/", "http://x").pathname !== "/ws" || !this.auth.check(this.cookie(req))) {
+      const url = new URL(req.url ?? "/", "http://x");
+      // A page on another site may open a socket with the owner's cookie; it cannot fake the page's own address.
+      const origin = req.headers.origin;
+      const sameSite = !origin || (() => { try { return new URL(origin).host === req.headers.host; } catch { return false; } })();
+      if (!["/ws", "/term"].includes(url.pathname) || !sameSite || !this.auth.check(this.cookie(req))) {
         socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
         socket.destroy();
+        return;
+      }
+      if (url.pathname === "/term") {
+        this.wss.handleUpgrade(req, socket, head, (ws) => this.serveTerminal(ws, url.searchParams.get("employee") ?? ""));
         return;
       }
       this.wss.handleUpgrade(req, socket, head, (ws) => {
@@ -87,6 +98,37 @@ export class WebServer {
       });
     });
     this.defineRoutes();
+  }
+
+  /**
+   * One browser's view of an employee's terminal. Server to browser: what the terminal prints, as text.
+   * Browser to server: {type:"input",data}, {type:"resize",cols,rows}.
+   */
+  private serveTerminal(ws: WebSocket, employeeId: string): void {
+    const terms = this.opts.terminals;
+    const send = (m: Record<string, unknown>) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m)); };
+    let view: ReturnType<TerminalRuntime["attach"]> = null;
+    let timer: NodeJS.Timeout | null = null;
+    const connect = () => {
+      if (view || !terms) return;
+      view = terms.attach(employeeId, (data) => send({ type: "data", data }));
+      if (view) send({ type: "open", snapshot: view.snapshot, cols: view.cols, rows: view.rows });
+    };
+    connect();
+    if (!view) {
+      send({ type: "closed", reason: terms ? "This employee has no terminal running. It needs to be active and set to run as a terminal." : "This server does not run terminals." });
+      timer = setInterval(connect, 1500); // it may be starting
+    }
+    ws.on("message", (raw) => {
+      let m: { type?: string; data?: string; cols?: number; rows?: number; redraw?: boolean };
+      try { m = JSON.parse(String(raw)); } catch { return; }
+      if (!terms || !view) return;
+      if (m.type === "input" && typeof m.data === "string" && m.data.length < 100_000) terms.input(employeeId, m.data);
+      else if (m.type === "resize" && Number.isFinite(m.cols) && Number.isFinite(m.rows)) terms.resize(employeeId, m.cols!, m.rows!, Boolean(m.redraw));
+    });
+    const end = () => { if (timer) clearInterval(timer); view?.detach(); view = null; };
+    ws.on("close", end);
+    ws.on("error", end);
   }
 
   /** Send one live event to every open browser. */
@@ -203,6 +245,8 @@ export class WebServer {
     const window = /\[1m\]/i.test(e.model) ? 1_000_000 : 200_000;
     return {
       ...e,
+      runtime: e.runtime ?? "sdk",
+      terminalOpen: Boolean(this.opts.terminals?.has(e.id)),
       live: e.status !== "active" ? e.status : st.lock ? (st.waitingOn ? "waiting on the owner" : "running") : st.waitingOn ? "waiting on the owner" : "idle",
       sessionId: st.sessionId, pastSessions: st.pastSessions,
       contextTokens: st.contextTokens, contextWindow: window,
@@ -319,6 +363,7 @@ export class WebServer {
       const e = store.addEmployee({
         name: String(body.name).trim(), role: String(body.role).trim(), instructions: String(body.instructions ?? ""),
         model: body.model || undefined, reportsTo: body.reportsTo || "owner", project: body.project || null,
+        runtime: body.runtime === "terminal" ? "terminal" : undefined,
       });
       return this.view(e);
     });
@@ -330,6 +375,10 @@ export class WebServer {
         if (typeof body[k] === "string") (change as Record<string, unknown>)[k] = body[k];
       }
       if ("project" in body) change.project = body.project || null;
+      if ("runtime" in body) {
+        if (body.runtime !== "sdk" && body.runtime !== "terminal") bad("runtime is sdk or terminal");
+        change.runtime = body.runtime;
+      }
       if (Array.isArray(body.allowedTools)) change.allowedTools = body.allowedTools.map(String);
       if (change.status && !["active", "paused", "stopped", "archived"].includes(change.status)) bad("bad status");
       const next = store.updateEmployee(e.id, change);

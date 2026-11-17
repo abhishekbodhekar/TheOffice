@@ -9,6 +9,10 @@ export type { AskRequest, Attachment, Employee, HireRequest, Message, OfficeSett
 /** An employee as `/api/floor` shows it: the saved fields plus live state. */
 export interface EmployeeView extends Employee {
   live: string;
+  /** How it runs: through the SDK, or as a live terminal the owner can watch and type into. */
+  runtime: "sdk" | "terminal";
+  /** Its terminal is running now. */
+  terminalOpen: boolean;
   sessionId: string | null;
   pastSessions: string[];
   contextTokens: number | null;

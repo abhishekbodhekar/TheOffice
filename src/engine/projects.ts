@@ -90,6 +90,23 @@ export function repairWorktrees(store: Store): void {
     if (!isGit(repo)) continue;
     const trees = store.p("projects", p, "trees");
     const list = fs.existsSync(trees) ? fs.readdirSync(trees).map((t) => path.join(trees, t)) : [];
+    // Git keeps two links per working copy, both as full paths: the copy's `.git` file names its entry
+    // inside the repository, and that entry names the copy. After a move both are wrong. `git worktree
+    // repair` mends that only in newer versions (2.39 on Debian 12 leaves the copy pointing at the old
+    // place), so both links are written here, and git's own repair is run after as a second pair of hands.
+    const gitDir = path.join(repo, ".git");
+    for (const tree of list) {
+      const link = path.join(tree, ".git");
+      let text: string;
+      try { if (!fs.statSync(link).isFile()) continue; text = fs.readFileSync(link, "utf8"); } catch { continue; }
+      const m = /^gitdir:\s*(.+?)\s*$/m.exec(text);
+      if (!m) continue;
+      const name = path.basename(m[1]!); // the entry's name inside .git/worktrees
+      const entry = path.join(gitDir, "worktrees", name);
+      if (!fs.existsSync(entry)) continue;
+      fs.writeFileSync(link, `gitdir: ${entry}\n`);
+      fs.writeFileSync(path.join(entry, "gitdir"), `${link}\n`);
+    }
     tryGit(repo, ["worktree", "repair", ...list]);
   }
 }

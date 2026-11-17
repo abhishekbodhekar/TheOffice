@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import { newId, nowIso } from "../store/files.ts";
 import type { Store } from "../store/store.ts";
-import type { Runtime, RuntimeEvent, TurnOutcome } from "../runtime/types.ts";
+import type { LooseEvent, Runtime, RuntimeEvent, SessionSpec, TurnOutcome } from "../runtime/types.ts";
 import type { Employee, Lock, RecordEvent } from "../types.ts";
 import { realProcs, type Procs } from "./proc.ts";
 import { RECOVERY_TEXT, floorLines, standingText, wakeBody, wakePrompt } from "./wake.ts";
@@ -42,6 +42,9 @@ export class Engine {
   private readonly running = new Map<string, Running>();
   private timer: NodeJS.Timeout | null = null;
   private stopping = false;
+  private keptAt = 0;
+  /** The turn id under which what the owner types into a terminal is recorded, by employee. */
+  private readonly typedTurn = new Map<string, { id: string; since: number }>();
   private readonly pollMs: number;
   private readonly procs: Procs;
   private readonly retryBaseMs: number;
@@ -56,6 +59,7 @@ export class Engine {
     this.procs = opts.procs ?? realProcs;
     this.retryBaseMs = opts.retryBaseMs ?? 30_000;
     this.onEvent = opts.onEvent;
+    this.runtime.onLoose = (id, e) => this.loose(id, e);
   }
 
   /** Clear locks left by an earlier server run and queue a recovery wake for each. Returns how many. */
@@ -100,6 +104,7 @@ export class Engine {
     const all = [...this.running.values()];
     for (const r of all) this.cut(r, "stop");
     await Promise.allSettled(all.map((r) => r.done));
+    await this.runtime.close?.();
     this.store.log("server-stop", { run: this.serverRunId, cut: all.length });
   }
 
@@ -134,6 +139,11 @@ export class Engine {
     const store = this.store;
     const set = store.settings();
     const now = Date.now();
+
+    if (this.runtime.keep && now - this.keptAt >= 4000) {
+      this.keptAt = now;
+      this.keepTerminals();
+    }
 
     for (const c of store.takeControls()) {
       if (!store.employee(c.employee)) continue;
@@ -243,6 +253,88 @@ export class Engine {
       .finally(() => { this.running.delete(emp.id); });
   }
 
+  /** Everything a runtime needs to open this employee's session, apart from the words of a turn. */
+  private spec(emp: Employee, resume: string | null, work = ensureWorkspace(this.store, emp), tools = [...officeTools(this.store, emp), ...teamTools(this.store, emp)]): SessionSpec {
+    const store = this.store;
+    return {
+      employeeId: emp.id,
+      runtime: emp.runtime ?? "sdk",
+      cwd: work.cwd,
+      extraDirs: work.cwd === store.employeeDir(emp.id) ? [] : [store.employeeDir(emp.id)],
+      permissions: store.settings().permissions,
+      askPermission: (tool, input, sig) => askPermission(store, emp, tool, input, sig),
+      configDir: store.claudeHome(),
+      resume,
+      model: emp.model,
+      allowedTools: [...new Set([...BASE_TOOLS, ...commandRules(store.settings().allowedCommands), ...tools.map((t) => toolId(t.name)), ...emp.allowedTools])],
+      tools,
+      standing: this.standing(emp),
+    };
+  }
+
+  /** Employees that run as a terminal have it open all the time, so the owner can look in and type. */
+  private keepTerminals(): void {
+    const specs: SessionSpec[] = [];
+    for (const emp of this.store.employees()) {
+      if (emp.status !== "active" || (emp.runtime ?? "sdk") !== "terminal") continue;
+      try { specs.push(this.spec(emp, this.running.has(emp.id) ? this.store.state(emp.id).sessionId : this.liveSession(emp.id))); }
+      catch (e) { this.store.log("terminal-problem", { employee: emp.id, error: String((e as Error)?.message ?? e).slice(0, 300) }); }
+    }
+    this.runtime.keep!(specs);
+  }
+
+  /** What happened in a live terminal outside a turn the office started: the owner typed there. */
+  private loose(id: string, e: LooseEvent): void {
+    const store = this.store;
+    if (!store.employee(id)) return;
+    const st = store.state(id);
+    const rec = (ev: RecordEvent) => { store.record(id, store.state(id).sessionId, ev); this.onEvent?.(id, ev); };
+    const turn = () => {
+      let t = this.typedTurn.get(id);
+      if (!t) { t = { id: newId("t"), since: Date.now() }; this.typedTurn.set(id, t); }
+      return { t: nowIso(), turn: t.id };
+    };
+    switch (e.type) {
+      case "session":
+        if (st.sessionId !== e.sessionId) {
+          if (!st.sessionId) store.adoptNewSessionRecord(id, e.sessionId);
+          store.setState(id, { sessionId: e.sessionId, ...(st.sessionId ? { pastSessions: [...st.pastSessions, st.sessionId] } : {}) });
+          store.log("terminal-session", { employee: id, session: e.sessionId });
+        }
+        break;
+      case "typed":
+        this.typedTurn.delete(id);
+        rec({ ...turn(), type: "wake", sources: ["owner"], items: [], text: `--- Typed into the terminal by the owner ---\n${e.text}`, attachments: [] });
+        store.log("terminal-typed", { employee: id });
+        break;
+      case "text": rec({ ...turn(), type: "text", text: e.text }); break;
+      case "tool_use": rec({ ...turn(), type: "tool_use", id: e.id, name: e.name, input: e.input }); break;
+      case "tool_result": {
+        const truncated = e.content.length > MAX_RESULT_CHARS;
+        rec({ ...turn(), type: "tool_result", id: e.id, content: truncated ? e.content.slice(0, MAX_RESULT_CHARS) : e.content, isError: e.isError, truncated });
+        break;
+      }
+      case "compacted":
+        rec({ ...turn(), type: "compacted", preTokens: e.preTokens, postTokens: e.postTokens });
+        store.setState(id, { lastCompactAt: nowIso(), ...(e.postTokens != null ? { contextTokens: e.postTokens } : {}) });
+        break;
+      case "idle": {
+        if (e.contextTokens != null) { store.setState(id, { contextTokens: e.contextTokens }); break; }
+        const t = this.typedTurn.get(id);
+        if (!t) break;
+        this.typedTurn.delete(id);
+        rec({ t: nowIso(), turn: t.id, type: "turn_ended", result: "", costUsd: 0, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: store.state(id).contextTokens, durationMs: Date.now() - t.since });
+        store.setState(id, { lastTurnAt: nowIso() });
+        break;
+      }
+      case "problem":
+        store.log("terminal-problem", { employee: id, error: e.text.slice(0, 300) });
+        break;
+      default:
+        break;
+    }
+  }
+
   /** A session whose transcript is gone cannot be resumed: forget it and keep the old id listed. */
   private liveSession(id: string): string | null {
     const st = this.store.state(id);
@@ -289,15 +381,11 @@ export class Engine {
     if (mode === "clear") rec({ ...stamp(), type: "wake", sources: ["office"], items: [], text: `--- Notice from The Office: clear ---\n${CLEAR_TEXT}`, attachments: [] });
     store.log(`${mode}-start`, { employee: id, turn: turnId });
 
+    const full = this.spec(emp, sessionId, work);
     const outcome = await this.runtime.runTurn({
-      employeeId: id, cwd: work.cwd, configDir: store.claudeHome(), resume: sessionId, model: emp.model,
-      extraDirs: work.cwd === store.employeeDir(id) ? [] : [store.employeeDir(id)],
-      permissions: store.settings().permissions,
-      askPermission: (tool, input, sig) => askPermission(store, emp, tool, input, sig),
+      // A live terminal keeps its tools, so that it is not started again for this one turn.
+      ...(full.runtime === "terminal" ? full : { ...full, allowedTools: mode === "compact" ? [] : BASE_TOOLS, tools: [] }),
       prompt: mode === "compact" ? `/compact ${KEEP_NOTE}` : `[The Office] Your folder: ${store.employeeDir(id)}\n\n${CLEAR_TEXT}`,
-      allowedTools: mode === "compact" ? [] : BASE_TOOLS,
-      tools: [],
-      standing: this.standing(emp),
       signal: entry.abort.signal,
     }, (e) => {
       entry.lastEventAt = Date.now();
@@ -414,18 +502,8 @@ export class Engine {
     };
 
     const outcome: TurnOutcome = await this.runtime.runTurn({
-      employeeId: id,
-      cwd: work.cwd,
-      extraDirs: work.cwd === store.employeeDir(id) ? [] : [store.employeeDir(id)],
-      permissions: store.settings().permissions,
-      askPermission: (tool, input, sig) => askPermission(store, emp, tool, input, sig),
-      configDir: store.claudeHome(),
+      ...this.spec(emp, sessionId, work, tools),
       prompt: wakePrompt(body, store.employeeDir(id), floor, nowIso(), work),
-      resume: sessionId,
-      model: emp.model,
-      allowedTools: [...new Set([...BASE_TOOLS, ...commandRules(set.allowedCommands), ...tools.map((t) => toolId(t.name)), ...emp.allowedTools])],
-      tools,
-      standing: this.standing(emp),
       signal: entry.abort.signal,
     }, emit);
 

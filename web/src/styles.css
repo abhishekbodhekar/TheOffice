@@ -487,3 +487,22 @@ td button { padding: 1px 8px; }
   .chat-role { display: none; }
   .ask-form.inline { flex-wrap: wrap; }
 }
+
+/* ---- the live terminal of an employee that runs as one ---- */
+.seg { display: inline-flex; }
+.seg button { border-radius: 0; margin-left: -1px; }
+.seg button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+.seg button:last-child { border-radius: 0 6px 6px 0; }
+.seg button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); position: relative; }
+.chat-mid.with-term .chat-scroll { flex: 1 1 0; min-width: 0; }
+.term-pane { flex: 1.25 1 0; min-width: 0; display: flex; flex-direction: column; background: #0f1115; border-left: 1px solid var(--line, #2a2d34); }
+.term-bar { display: flex; justify-content: space-between; gap: 12px; padding: 5px 10px; font-size: 12px; color: #c9ccd3; background: #171a20; white-space: nowrap; overflow: hidden; }
+.term-bar .muted { color: #8b909b; overflow: hidden; text-overflow: ellipsis; }
+.term-box { flex: 1; min-height: 0; padding: 6px 0 0 8px; overflow: hidden; }
+.term-box .xterm { height: 100%; }
+.chat-mid.view-term .chat-scroll, .chat-mid.view-term .to-bottom { display: none; }
+.chat-mid.view-talk .term-pane { display: none; }
+@media (max-width: 900px) {
+  .chat-mid.view-both { flex-direction: column; }
+  .chat-mid.view-both .term-pane { border-left: 0; border-top: 1px solid var(--line, #2a2d34); }
+}
