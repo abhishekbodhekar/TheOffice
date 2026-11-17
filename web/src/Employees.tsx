@@ -37,7 +37,6 @@ export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, 
   const [busy, setBusy] = useState(false);
   const set = <K extends keyof EmployeeValues>(k: K, value: EmployeeValues[K]) => setV((old) => ({ ...old, [k]: value }));
   const managers = floor.employees.filter((e) => e.id !== selfId && e.kind !== "temp");
-  const hasManager = floor.employees.some((e) => e.isFloorManager);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,6 +51,36 @@ export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, 
       setBusy(false);
     }
   };
+
+  if (v.isFloorManager) {
+    // The floor manager comes with the office and is fixed. Only its model is the owner's to change.
+    return (
+      <form className="form" onSubmit={submit}>
+        <p className="muted">{v.name} is the floor manager. It comes with the office: its name, role and instructions are fixed, and it cannot be deleted. You can change its model.</p>
+        <div className="form-grid">
+          <label>
+            Model
+            <input value={v.model} onChange={(e) => set("model", e.target.value)} list="models" required autoFocus />
+            <datalist id="models"><option value="haiku" /><option value="sonnet" /><option value="opus" /></datalist>
+          </label>
+        </div>
+        <label>
+          Role
+          <input value={v.role} readOnly disabled />
+        </label>
+        <label>
+          Instructions
+          <textarea className="big" rows={12} value={v.instructions} readOnly disabled />
+        </label>
+        <p className="muted small">A change reaches {v.name} on its next turn.</p>
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="form-actions">
+          <button className="primary" type="submit" disabled={busy}>{busy ? "Saving…" : saveLabel}</button>
+          <button type="button" onClick={onCancel}>Cancel</button>
+        </div>
+      </form>
+    );
+  }
 
   return (
     <form className="form" onSubmit={submit}>
@@ -101,13 +130,6 @@ export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, 
         Instructions
         <textarea className="big" rows={12} value={v.instructions} onChange={(e) => set("instructions", e.target.value)} placeholder="Anything this employee should always know or do." />
       </label>
-      {mode === "create" && (
-        <label className="tick">
-          <input type="checkbox" checked={v.isFloorManager} disabled={hasManager} onChange={(e) => set("isFloorManager", e.target.checked)} />
-          Floor manager {hasManager && <span className="muted">(there is one already)</span>}
-        </label>
-      )}
-      {mode === "edit" && v.isFloorManager && <p className="muted small">This employee is the floor manager.</p>}
       {mode === "edit" && <p className="muted small">Changes reach the employee on its next turn.</p>}
       {error && <p className="error" role="alert">{error}</p>}
       <div className="form-actions">
@@ -148,7 +170,7 @@ export function EmployeesPage({ floor, editing, refresh }: {
           onSave={async (v) => {
             const made = await api.post<EmployeeView>("/api/employees", {
               name: v.name, role: v.role, instructions: v.instructions, model: v.model.trim(), reportsTo: v.reportsTo,
-              project: v.project || null, isFloorManager: v.isFloorManager,
+              project: v.project || null,
             });
             await refresh();
             go(chatHash(made.id));
@@ -257,7 +279,7 @@ export function EmployeesPage({ floor, editing, refresh }: {
                   <td className="nowrap">{e.lastTurnAt ? when(e.lastTurnAt) : <span className="muted">never</span>}</td>
                   <td className="nowrap">
                     <a href={`#/employees/${encodeURIComponent(e.id)}`}>Edit</a>{" "}
-                    <button className="danger small" disabled={busy === e.id} onClick={() => void remove(e.id, e.name)}>Delete</button>
+                    {!e.isFloorManager && <button className="danger small" disabled={busy === e.id} onClick={() => void remove(e.id, e.name)}>Delete</button>}
                   </td>
                 </tr>
               ))}

@@ -23,7 +23,7 @@ they do today.
 |---|---|
 | Owner | The one human. Logs in to the browser. Above everyone. |
 | Employee | A lasting AI agent with a name, a role, its own folder and its own memory. |
-| Michael | The employee who runs the floor. Reports to the owner. Does not do the work. |
+| Michael | The floor manager: the employee who runs the floor. Reports to the owner. Does not do the work. There is exactly one. He comes with the office, with his role and instructions already written, and cannot be created, renamed, edited or deleted; the owner may change only his model (and pause or start him). |
 | Manager | Any employee that other employees report to. Not a separate type. |
 | Temp | A short-lived helper an employee starts for one job. It reports done and is removed. |
 | Turn | One run of an employee: it wakes, works with its tools, and stops. |
@@ -204,7 +204,7 @@ step 1.)
 
 1. Start The Office as a service on a Linux machine with no desktop.
 2. Log in from a browser on another machine.
-3. Create Michael, one manager and two employees who report to the manager.
+3. Michael is there from the start. Create one manager and two employees who report to the manager.
 4. Ask Michael for a small project. Michael hands it to the manager.
 5. The manager splits it, the two employees build it in their own working copies,
    and one of them starts a temp.

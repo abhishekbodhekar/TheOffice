@@ -44,7 +44,8 @@ const lastText = (id: string) => store.readRecord(id, store.state(id).sessionId)
 const who = (id: string) => (id === "owner" || id === "office" ? id : (store.employee(id)?.name ?? id));
 
 await office("init");
-const michael = await office("hire", "--name", "Michael", "--role", "Floor manager", "--model", "haiku", "--floor-manager");
+const michael = "michael"; // comes with the office
+await office("set", michael, "--model", "haiku");
 const stanley = await office("hire", "--name", "Stanley", "--role", "Manager of the writing team", "--model", "haiku", "--reports-to", michael);
 const pam = await office("hire", "--name", "Pam", "--role", "Writer on Stanley's team. Writes short copy into files in her own folder.", "--model", "haiku", "--reports-to", stanley);
 const log = fs.openSync(path.join(root, "..", `${path.basename(root)}-server.log`), "a");

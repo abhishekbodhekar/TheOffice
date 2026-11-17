@@ -18,10 +18,10 @@ import type { RecordEvent } from "./types.ts";
 
 const HELP = `office: run a lasting team of AI agents.
 
-  office init                               make the data folder
+  office init                               make the data folder, with Michael the floor manager in it
   office project add NAME [--git URL | --plain]   make a project: clone, new git repository, or plain folder
   office project list
-  office hire --name N --role "R" [--model M] [--reports-to ID] [--project P] [--instructions "T"] [--floor-manager]
+  office hire --name N --role "R" [--model M] [--reports-to ID] [--project P] [--instructions "T"]
   office hire --request HIRE_ID [--name N] [--model M]   create the employee a hire request asked for
   office decline HIRE_ID ["reason"]         turn a hire request down
   office asks                               everything waiting on the owner
@@ -60,7 +60,7 @@ function fail(msg: string): never {
 function parse(argv: string[]) {
   const flags: Record<string, string[]> = {};
   const rest: string[] = [];
-  const bool = new Set(["follow", "floor-manager", "help", "always", "plain", "replace"]);
+  const bool = new Set(["follow", "help", "always", "plain", "replace"]);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a.startsWith("--")) {
@@ -105,9 +105,11 @@ async function main() {
   }
   if (cmd === "init") {
     store.init();
-    return console.log(`Data folder ready: ${store.root}`);
+    const fm = store.ensureFloorManager();
+    return console.log(`Data folder ready: ${store.root}\n${fm.name}, the floor manager, is on the floor (${fm.id}, model ${fm.model}).`);
   }
   if (!store.isInitialised()) fail(`no office in ${store.root}; run "office init" first`);
+  store.ensureFloorManager(); // an office made before the floor manager came with it
   const need = (id: string | undefined) => {
     if (!id) fail("give an employee id");
     const e = store.employee(id) ?? store.employees().find((x) => x.name.toLowerCase() === id.toLowerCase());
@@ -128,7 +130,7 @@ async function main() {
       const e = store.addEmployee({
         name, role, model: one("model"), instructions: one("instructions"),
         reportsTo: one("reports-to") ? need(one("reports-to")).id : "owner",
-        isFloorManager: Boolean(flags["floor-manager"]), project: one("project") ?? null,
+        project: one("project") ?? null,
       });
       return console.log(e.id);
     }
@@ -179,6 +181,7 @@ async function main() {
     }
     case "delete": {
       const e = need(rest[0]);
+      if (e.isFloorManager) fail("the floor manager cannot be deleted");
       store.updateEmployee(e.id, { status: "archived" });
       store.addControl("interrupt", e.id);
       for (let i = 0; i < 100 && store.state(e.id).lock && readJson(store.p("server.lock"), null); i++) await new Promise((r) => setTimeout(r, 300));

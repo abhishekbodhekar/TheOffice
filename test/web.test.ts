@@ -67,11 +67,23 @@ test("the owner creates and shapes the team, talks to an employee with a file, a
     emit({ type: "text", text: `Hello from ${req.employeeId}` });
   });
   await o.login();
-  const michael = (await o.api("POST", "/api/employees", { name: "Michael", role: "Floor manager", isFloorManager: true })).body;
+  // Michael, the floor manager, comes with the office: one of him, fixed but for his model.
+  const michael = o.store.ensureFloorManager();
+  assert.equal(michael.id, "michael");
+  assert.equal(o.store.ensureFloorManager().id, "michael", "asked twice, still one");
+  assert.ok(michael.instructions.length > 200 && michael.role.startsWith("Floor manager"));
   assert.equal((await o.api("POST", "/api/employees", { name: "M2", role: "r", isFloorManager: true })).status, 400);
+  assert.equal((await o.api("PATCH", "/api/employees/michael", { model: "opus" })).body.model, "opus");
+  for (const change of [{ name: "Mike" }, { role: "x" }, { instructions: "x" }, { reportsTo: "owner" }, { project: null }, { status: "archived" }]) {
+    assert.equal((await o.api("PATCH", "/api/employees/michael", change)).status, 400, JSON.stringify(change));
+  }
+  assert.equal((await o.api("DELETE", "/api/employees/michael")).status, 400);
+  assert.equal(o.store.employee("michael")!.name, "Michael");
   const pam = (await o.api("POST", "/api/employees", { name: "Pam", role: "Writer", reportsTo: michael.id, model: "haiku" })).body;
   assert.equal(pam.reportsTo, michael.id);
-  assert.equal((await o.api("PATCH", `/api/employees/${michael.id}`, { reportsTo: pam.id })).status, 400, "no circles");
+  const kev = (await o.api("POST", "/api/employees", { name: "Kevin", role: "r", reportsTo: pam.id })).body;
+  assert.equal((await o.api("PATCH", `/api/employees/${pam.id}`, { reportsTo: kev.id })).status, 400, "no circles");
+  assert.equal((await o.api("DELETE", `/api/employees/${kev.id}`)).status, 200);
   assert.equal((await o.api("PATCH", `/api/employees/${pam.id}`, { role: "Senior writer" })).body.role, "Senior writer");
 
   const live: any[] = [];

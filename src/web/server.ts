@@ -315,11 +315,10 @@ export class WebServer {
 
     R("POST", "/api/employees", ({ body }) => {
       if (!String(body.name ?? "").trim() || !String(body.role ?? "").trim()) bad("a name and a role are needed");
-      if (body.isFloorManager && store.employees().some((e) => e.isFloorManager && e.status !== "archived")) bad("there is already a floor manager");
+      if (body.isFloorManager) bad("there is one floor manager, Michael; another cannot be created");
       const e = store.addEmployee({
         name: String(body.name).trim(), role: String(body.role).trim(), instructions: String(body.instructions ?? ""),
         model: body.model || undefined, reportsTo: body.reportsTo || "owner", project: body.project || null,
-        isFloorManager: Boolean(body.isFloorManager),
       });
       return this.view(e);
     });
@@ -342,6 +341,7 @@ export class WebServer {
     // Delete for good. The running turn is ended first; work in its working copy is committed and its branch kept.
     R("DELETE", "/api/employees/:id", async ({ params }) => {
       const e = this.emp(params[0]!);
+      if (e.isFloorManager) bad("the floor manager cannot be deleted");
       store.updateEmployee(e.id, { status: "archived" }); // no new turn starts while the old one ends
       await engine.endTurn(e.id);
       let branch: string | null = null;

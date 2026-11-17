@@ -176,7 +176,12 @@ test("reporting lines: the owner can move an employee, never into a circle; a st
   const { store, michael, stanley, pam } = office();
   store.updateEmployee(pam.id, { reportsTo: michael.id });
   assert.equal(store.employee(pam.id)!.reportsTo, michael.id);
-  assert.throws(() => store.updateEmployee(michael.id, { reportsTo: pam.id }), /circle/);
+  assert.throws(() => store.updateEmployee(michael.id, { reportsTo: pam.id }), /floor manager's reportsTo cannot be changed/);
+  store.updateEmployee(stanley.id, { reportsTo: pam.id === stanley.id ? michael.id : michael.id });
+  assert.throws(() => store.updateEmployee(michael.id, { name: "Mike" }), /cannot be changed/);
+  assert.throws(() => store.dropEmployee(michael.id), /cannot be deleted/);
+  assert.throws(() => store.addEmployee({ name: "Second", role: "r", isFloorManager: true }), /already a floor manager/);
+  assert.throws(() => store.updateEmployee(pam.id, { reportsTo: pam.id }), /circle/);
   assert.throws(() => store.updateEmployee(stanley.id, { reportsTo: stanley.id }), /circle/);
   assert.throws(() => store.updateEmployee(stanley.id, { reportsTo: "nobody" }), /names no employee/);
 

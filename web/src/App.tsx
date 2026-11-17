@@ -207,7 +207,7 @@ export function App() {
     main = (
       <div className="page">
         <h1>Nobody works here yet</h1>
-        <p>Create the first employee to start. Tick “floor manager” for the one you will talk to most.</p>
+        <p>Create the first employee to start.</p>
         <p><a className="button primary" href="#/employees/new">Create an employee</a></p>
       </div>
     );

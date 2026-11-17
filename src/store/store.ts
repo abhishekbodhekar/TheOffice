@@ -51,6 +51,25 @@ export interface FloorPause { until: string; reason: string; by?: "owner" }
 /** The `until` of a pause that only the owner ends. */
 export const NO_END = "9999-12-31T00:00:00.000Z";
 
+/** The floor manager: one per office, made with the office, always called Michael. */
+export const FLOOR_MANAGER_ID = "michael";
+const FLOOR_MANAGER = {
+  name: "Michael",
+  role: "Floor manager. Takes the owner's goals, hands the work to the right people, follows it up and reports back.",
+  instructions: [
+    "You are the owner's single point of contact for the whole floor.",
+    "",
+    "When the owner gives you a goal:",
+    "1. Make sure you understand the result wanted. If something essential is unclear, ask the owner once with ask_owner; do not guess, and do not ask about details you can decide yourself.",
+    "2. Split the goal into jobs and hand each one to the right lead or employee with a `request`. Say what the result is, what to use and read, and where the job ends.",
+    "3. Follow every job you handed out. Chase what has gone quiet, and settle conflicts between people or teams.",
+    "4. Check the result yourself before you call it done, then tell the owner in plain words: what was done, where it is, and what is still open.",
+    "",
+    "You do not write code or build things yourself. If nobody on the floor can do a job, ask the owner for a new employee with request_hire and say why.",
+    "Keep the owner's time: report results and real blockers, not every step.",
+  ].join("\n"),
+};
+
 export class Store {
   readonly root: string;
 
@@ -75,6 +94,13 @@ export class Store {
     }
     if (!fs.existsSync(this.p("office.json"))) writeJson(this.p("office.json"), DEFAULT_SETTINGS);
     if (!fs.existsSync(this.p("registry.json"))) writeJson(this.p("registry.json"), { employees: [] });
+  }
+
+  /** Every office has one floor manager, Michael. Make him if he is not there. */
+  ensureFloorManager(): Employee {
+    const have = this.employees().find((e) => e.isFloorManager);
+    if (have) return have;
+    return this.addEmployee({ ...FLOOR_MANAGER, id: FLOOR_MANAGER_ID, isFloorManager: true, reportsTo: "owner" }, "office");
   }
 
   settings(): OfficeSettings {
@@ -111,7 +137,7 @@ export class Store {
     const all = this.employees();
     const slug = input.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "employee";
     const emp: Employee = {
-      id: newId(slug),
+      id: input.id ?? newId(slug),
       name: input.name,
       role: input.role,
       instructions: input.instructions ?? "",
@@ -126,6 +152,8 @@ export class Store {
       ...(input.startedBy ? { startedBy: input.startedBy } : {}),
       ...(input.objective ? { objective: input.objective } : {}),
     };
+    if (all.some((e) => e.id === emp.id)) throw new Error(`there is already an employee with the id ${emp.id}`);
+    if (emp.isFloorManager && all.some((e) => e.isFloorManager)) throw new Error("there is already a floor manager");
     if (emp.project && !fs.existsSync(this.p("projects", emp.project))) throw new Error(`no such project: ${emp.project}`);
     if (emp.reportsTo !== "owner" && !all.some((e) => e.id === emp.reportsTo)) {
       throw new Error(`reportsTo names no employee: ${emp.reportsTo}`);
@@ -146,6 +174,12 @@ export class Store {
     const all = this.employees();
     const i = all.findIndex((e) => e.id === id);
     if (i < 0) throw new Error(`no such employee: ${id}`);
+    if (all[i]!.isFloorManager) {
+      // The floor manager is fixed. The owner may change its model, and pause or start it; nothing else.
+      const fixed = Object.keys(change).filter((k) => !["model", "status", "allowedTools"].includes(k));
+      if (fixed.length) throw new Error(`the floor manager's ${fixed.join(", ")} cannot be changed; only its model can`);
+      if (change.status === "archived") throw new Error("the floor manager cannot be archived");
+    } else if ((change as Partial<Employee>).isFloorManager) throw new Error("an employee cannot be made the floor manager");
     const next = { ...all[i]!, ...change };
     if (change.project && !fs.existsSync(this.p("projects", change.project))) throw new Error(`no such project: ${change.project}`);
     if (change.reportsTo !== undefined && change.reportsTo !== "owner") {
@@ -171,6 +205,7 @@ export class Store {
     const all = this.employees();
     const gone = all.find((e) => e.id === id);
     if (!gone) throw new Error(`no such employee: ${id}`);
+    if (gone.isFloorManager) throw new Error("the floor manager cannot be deleted");
     const rest = all.filter((e) => e.id !== id).map((e) => (e.reportsTo === id ? { ...e, reportsTo: gone.reportsTo } : e));
     writeJson(this.p("registry.json"), { employees: rest });
     for (const e of rest) if (all.find((a) => a.id === e.id)!.reportsTo === id) this.writeIdentity(e);
