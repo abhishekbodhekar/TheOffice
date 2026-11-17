@@ -206,9 +206,10 @@ Given to every session as in-process tools, so no extra program runs:
 | Tool | Who | What |
 |---|---|---|
 | `send_message` | all | Send one message. |
+| `task_list` | all | Read the shared task list. |
 | `task_update` | all | Add a task or change one's status, owner or note. |
 | `ask_owner` | all | Put a question, with optional choices, in front of the owner. Holds this employee until answered. |
-| `request_hire` | managers, Michael | Ask the owner for a new employee: role, reason, proposed `reportsTo`. |
+| `request_hire` | employees, not temps | Ask the owner for a new employee: role, reason, proposed `reportsTo`. It files a request and nothing more. (The spec lets any employee ask, so a lead with no reports yet can ask for its first.) |
 | `start_temp` | employees, not temps | Start a temp with an objective; optional copy of self. |
 | `roster` | managers, Michael | The current roster on demand. |
 | `request_compact` | managers, Michael | Ask the app to compact a report's context. |

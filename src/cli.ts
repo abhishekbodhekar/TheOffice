@@ -8,19 +8,26 @@ import { ClaudeRuntime } from "./runtime/claude.ts";
 import { newId, readJson, writeJson } from "./store/files.ts";
 import { pidStarted } from "./engine/proc.ts";
 import { ownerSay, sendMessage } from "./engine/mail.ts";
+import { answerAsk, approveHire, declineHire, rosterLine } from "./engine/team.ts";
 import type { RecordEvent } from "./types.ts";
 
 const HELP = `office: run a lasting team of AI agents.
 
   office init                               make the data folder
   office hire --name N --role "R" [--model M] [--reports-to ID] [--instructions "T"] [--floor-manager]
+  office hire --request HIRE_ID [--name N] [--model M]   create the employee a hire request asked for
+  office decline HIRE_ID ["reason"]         turn a hire request down
+  office asks                               everything waiting on the owner
+  office answer ASK_ID "text"               answer an employee's question
+  office tree                               the team by reporting line, with live state
+  office tasks                              the shared task list
   office list                               every employee with its state
   office say ID "text" [--attach FILE]...   give an employee work, as the owner
   office show ID [--session S] [--follow]   the employee's whole conversation
   office sessions ID                        its current and past sessions
   office feed [--to owner] [--work W]       every message between employees, oldest first
   office reply MESSAGE_ID "text" [--type inform]   answer mail an employee sent to the owner
-  office set ID --status active|paused|stopped|archived
+  office set ID [--status active|paused|stopped|archived] [--reports-to ID|owner] [--role R] [--instructions T] [--model M]
   office serve                              run the office (needs CLAUDE_CODE_OAUTH_TOKEN)
 
 The data folder is OFFICE_DATA, or --data DIR, or ./data.`;
@@ -80,6 +87,13 @@ async function main() {
 
   switch (cmd) {
     case "hire": {
+      if (one("request")) {
+        const e = approveHire(store, one("request")!, {
+          name: one("name"), role: one("role"), model: one("model"), instructions: one("instructions"),
+          reportsTo: one("reports-to") ? (one("reports-to") === "owner" ? "owner" : need(one("reports-to")).id) : undefined,
+        });
+        return console.log(e.id);
+      }
       const name = one("name"), role = one("role");
       if (!name || !role) fail("hire needs --name and --role");
       const e = store.addEmployee({
@@ -108,6 +122,43 @@ async function main() {
       });
       ownerSay(store, e.id, text || "(files attached)", attachments, id);
       return console.log(`Queued ${id} for ${e.name}.`);
+    }
+    case "decline": {
+      if (!rest[0]) fail("decline needs a hire request id");
+      declineHire(store, rest[0], rest.slice(1).join(" "));
+      return console.log("Declined; the asker was told.");
+    }
+    case "asks": {
+      const name = (x: string) => store.employee(x)?.name ?? x;
+      const hires = store.hireRequests().filter((h) => h.status === "open");
+      const asks = store.askRequests().filter((a) => a.status === "open");
+      for (const h of hires) console.log(`HIRE ${h.id}  from ${name(h.from)}\n  role: ${h.role}\n  reason: ${h.reason}\n  reports to: ${h.reportsTo === "owner" ? "owner" : name(h.reportsTo)}${h.name ? `\n  suggested name: ${h.name}` : ""}\n  -> office hire --request ${h.id} --name NAME   |   office decline ${h.id} "reason"\n`);
+      for (const a of asks) console.log(`QUESTION ${a.id}  from ${name(a.from)}\n  ${a.question}${a.choices.length ? `\n  choices: ${a.choices.join(" | ")}` : ""}\n  -> office answer ${a.id} "text"\n`);
+      const mail = store.messages().filter((m) => m.to === "owner");
+      if (mail.length) console.log(`MAIL to the owner: ${mail.length} message(s). See: office feed --to owner`);
+      if (!hires.length && !asks.length && !mail.length) console.log("Nothing is waiting on you.");
+      return;
+    }
+    case "answer": {
+      if (!rest[0] || !rest[1]) fail("answer needs a question id and the answer");
+      answerAsk(store, rest[0], rest.slice(1).join(" "));
+      return console.log("Answered; the employee will be woken.");
+    }
+    case "tree": {
+      const all = store.employees().filter((e) => e.status !== "archived");
+      const walk = (boss: string, depth: number) => {
+        for (const e of all.filter((x) => x.reportsTo === boss)) {
+          console.log(`${"  ".repeat(depth)}${rosterLine(store, e)}${e.isFloorManager ? " · FLOOR MANAGER" : ""}`);
+          walk(e.id, depth + 1);
+        }
+      };
+      console.log("owner");
+      walk("owner", 1);
+      return;
+    }
+    case "tasks": {
+      for (const t of store.tasks()) console.log(`${t.id}  ${t.status}  owner ${t.owner ? (store.employee(t.owner)?.name ?? t.owner) : "-"}  ${t.title}${t.note ? `\n    ${t.note}` : ""}`);
+      return;
     }
     case "feed": {
       const name = (x: string) => (x === "owner" || x === "office" ? x : (store.employee(x)?.name ?? x));
@@ -138,10 +189,17 @@ async function main() {
     case "set": {
       const e = need(rest[0]);
       const status = one("status");
-      if (!status || !["active", "paused", "stopped", "archived"].includes(status)) fail("set needs --status active|paused|stopped|archived");
-      store.updateEmployee(e.id, { status: status as never });
+      if (status && !["active", "paused", "stopped", "archived"].includes(status)) fail("--status is one of active|paused|stopped|archived");
+      const change: Record<string, unknown> = {};
+      if (status) change.status = status;
+      if (one("reports-to")) change.reportsTo = one("reports-to") === "owner" ? "owner" : need(one("reports-to")).id;
+      if (one("role")) change.role = one("role");
+      if (one("instructions")) change.instructions = one("instructions");
+      if (one("model")) change.model = one("model");
+      if (!Object.keys(change).length) fail("set needs something to change");
+      store.updateEmployee(e.id, change as never);
       if (status === "active") store.setState(e.id, { failures: 0, retryAt: null });
-      return console.log(`${e.name} is now ${status}.`);
+      return console.log(`${e.name} updated: ${Object.keys(change).join(", ")}.`);
     }
     case "show": {
       const e = need(rest[0]);

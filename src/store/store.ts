@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { appendLine, newId, nowIso, readJson, readLines, writeAtomic, writeJson } from "./files.ts";
 import type {
-  Attachment, Employee, EmployeeState, Message, OfficeSettings, QueueItem, RecordEvent, WakeSource,
+  AskRequest, Attachment, Employee, EmployeeState, HireRequest, Message, Task, OfficeSettings, QueueItem, RecordEvent, WakeSource,
 } from "../types.ts";
 
 export const FORMAT_VERSION = 1;
@@ -19,7 +19,7 @@ const DEFAULT_SETTINGS: OfficeSettings = {
 
 const EMPTY_STATE: EmployeeState = {
   sessionId: null, pastSessions: [], lock: null, contextTokens: null,
-  lastTurnAt: null, lastError: null, turns: 0, failures: 0, retryAt: null, redeliver: [],
+  lastTurnAt: null, lastError: null, turns: 0, failures: 0, retryAt: null, redeliver: [], waitingOn: null,
 };
 
 const KINDS: Record<string, string> = {
@@ -113,6 +113,14 @@ export class Store {
     const i = all.findIndex((e) => e.id === id);
     if (i < 0) throw new Error(`no such employee: ${id}`);
     const next = { ...all[i]!, ...change };
+    if (change.reportsTo !== undefined && change.reportsTo !== "owner") {
+      if (!all.some((e) => e.id === change.reportsTo)) throw new Error(`reportsTo names no employee: ${change.reportsTo}`);
+      // Walk up from the new manager: reaching this employee would make a circle.
+      for (let cur = change.reportsTo, n = 0; cur !== "owner" && n < 1000; n++) {
+        if (cur === id) throw new Error("that would make a circle in the reporting line");
+        cur = all.find((e) => e.id === cur)?.reportsTo ?? "owner";
+      }
+    }
     all[i] = next;
     writeJson(this.p("registry.json"), { employees: all });
     this.writeIdentity(next);
@@ -195,6 +203,29 @@ export class Store {
       .filter(Boolean)
       .sort((a, b) => a.time.localeCompare(b.time) || a.id.localeCompare(b.id));
   }
+
+  // ---- tasks and requests ----
+  tasks(): Task[] {
+    return readJson<{ tasks: Task[] }>(this.p("tasks.json"), { tasks: [] }).tasks;
+  }
+
+  saveTasks(tasks: Task[]): void {
+    writeJson(this.p("tasks.json"), { tasks });
+  }
+
+  private requests<T extends { time: string }>(kind: "hire" | "ask"): T[] {
+    let names: string[];
+    try { names = fs.readdirSync(this.p("requests", kind)); } catch { return []; }
+    return names.filter((n) => n.endsWith(".json"))
+      .map((n) => readJson<T>(this.p("requests", kind, n), null as never))
+      .filter(Boolean)
+      .sort((a, b) => a.time.localeCompare(b.time));
+  }
+
+  hireRequests(): HireRequest[] { return this.requests<HireRequest>("hire"); }
+  askRequests(): AskRequest[] { return this.requests<AskRequest>("ask"); }
+  saveHire(r: HireRequest): void { writeJson(this.p("requests", "hire", `${r.id}.json`), r); }
+  saveAsk(r: AskRequest): void { writeJson(this.p("requests", "ask", `${r.id}.json`), r); }
 
   // ---- attached files ----
   /** Copy a file into the employee's uploads and describe it. `messageId` groups one message's files. */

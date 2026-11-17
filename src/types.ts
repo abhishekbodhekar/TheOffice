@@ -47,6 +47,49 @@ export interface EmployeeState {
   retryAt: string | null;
   /** Queue items that may already have been seen by a turn that did not finish. */
   redeliver: string[];
+  /** Id of the question to the owner this employee is held on, if any. */
+  waitingOn: string | null;
+}
+
+export interface Task {
+  id: string;
+  title: string;
+  status: "todo" | "doing" | "blocked" | "done";
+  /** An employee id, or null. */
+  owner: string | null;
+  note: string;
+  createdBy: string;
+  createdAt: string;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+/** A question an employee put to the owner. */
+export interface AskRequest {
+  id: string;
+  from: string;
+  question: string;
+  choices: string[];
+  status: "open" | "answered";
+  time: string;
+  answer?: string;
+  answeredAt?: string;
+}
+
+/** An employee's request for a new colleague. Only the owner acts on it. */
+export interface HireRequest {
+  id: string;
+  from: string;
+  role: string;
+  reason: string;
+  name?: string;
+  reportsTo: string;
+  status: "open" | "approved" | "declined";
+  time: string;
+  /** The employee created from it, when approved. */
+  employee?: string;
+  answer?: string;
+  answeredAt?: string;
 }
 
 export type WakeSource = "owner" | "mail" | "schedule" | "recovery";

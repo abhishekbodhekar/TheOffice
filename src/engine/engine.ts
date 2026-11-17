@@ -7,6 +7,7 @@ import type { Employee, Lock, RecordEvent } from "../types.ts";
 import { realProcs, type Procs } from "./proc.ts";
 import { RECOVERY_TEXT, floorLines, standingText, wakeBody, wakePrompt } from "./wake.ts";
 import { officeTools } from "./mail.ts";
+import { leadText, reportsOf, roster, teamTools, tellManager } from "./team.ts";
 import { toolId } from "../runtime/types.ts";
 
 const BASE_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"];
@@ -99,6 +100,7 @@ export class Engine {
       if (!q.length) continue;
       const st = this.store.state(emp.id);
       if (st.lock) continue; // held by this run's own bookkeeping; never double run
+      if (st.waitingOn) continue; // held on a question to the owner; its mail waits
       if (st.retryAt && Date.parse(st.retryAt) > now) continue;
       ready.push({ emp, oldest: q[0]!.time, owner: q.some((i) => i.source === "owner") });
     }
@@ -119,7 +121,7 @@ export class Engine {
         const waiting = this.store.employees().some((e) => {
           if (e.status !== "active" || !this.store.queue(e.id).length) return false;
           const st = this.store.state(e.id);
-          return !(st.retryAt && Date.parse(st.retryAt) > Date.now());
+          return !st.waitingOn && !(st.retryAt && Date.parse(st.retryAt) > Date.now());
         });
         if (!waiting) return;
       }
@@ -178,7 +180,8 @@ export class Engine {
 
     const nameOf = (x: string) => (x === "owner" ? "the owner" : x === "office" ? "The Office" : (store.employee(x)?.name ?? x));
     const body = wakeBody(items, st.redeliver, nameOf);
-    const tools = officeTools(store, emp);
+    const tools = [...officeTools(store, emp), ...teamTools(store, emp)];
+    const floor = [floorLines(emp, store.employees()), roster(store, emp)].filter(Boolean).join("\n");
     rec({
       ...stamp(), type: "wake",
       sources: [...new Set(items.map((i) => i.source))],
@@ -223,12 +226,12 @@ export class Engine {
       employeeId: id,
       cwd: store.employeeDir(id),
       configDir: store.claudeHome(),
-      prompt: wakePrompt(body, store.employeeDir(id), floorLines(emp, store.employees()), nowIso()),
+      prompt: wakePrompt(body, store.employeeDir(id), floor, nowIso()),
       resume: sessionId,
       model: emp.model,
       allowedTools: [...new Set([...BASE_TOOLS, ...tools.map((t) => toolId(t.name)), ...emp.allowedTools])],
       tools,
-      standing: standingText(emp, boss),
+      standing: [standingText(emp, boss), leadText(emp, reportsOf(store, id).length > 0)].filter(Boolean).join("\n\n"),
       signal,
     }, emit);
 
@@ -269,6 +272,8 @@ export class Engine {
     store.log("turn-failed", { employee: id, turn: turnId, error: error.slice(0, 500), failures });
     if (failures >= MAX_FAILURES) {
       store.updateEmployee(id, { status: "stopped" });
+      tellManager(store, emp, `${emp.name} was stopped by the office`,
+        `${emp.name} (${emp.id}) failed ${failures} turns in a row and was stopped. Last error: ${error.slice(0, 300)}\nIts mail is kept. The owner can start it again.`);
       store.log("employee-stopped", { employee: id, reason: `${failures} failed turns in a row`, by: "office" });
     }
   }

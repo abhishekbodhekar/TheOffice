@@ -10,12 +10,15 @@ managed from a browser, and can be backed up and restored on another machine.
 
 ## Status
 
-Build steps 1 and 2 of 7 are done.
+Build steps 1 to 3 of 7 are done.
 
 - Step 1, the engine: employees, turns, the conversation record, attached files,
   resume, the lock, and crash recovery.
 - Step 2, mail: employees message each other with a tool, are woken by mail, and
   threads end without acknowledgement loops.
+- Step 3, the team: a floor manager, reporting lines, a live roster for each lead,
+  hire requests that only the owner can act on, questions to the owner, and a
+  shared task list.
 
 There is no browser yet; that is step 6.
 
@@ -33,6 +36,8 @@ bin/office serve &                        # the office itself
 bin/office say pam "Write a haiku into haiku.txt" --attach notes.pdf
 bin/office show pam --follow              # the whole conversation, live
 bin/office feed                           # every message between employees
+bin/office tree                           # the team by reporting line
+bin/office asks                           # hire requests and questions waiting on you
 ```
 
 Kill the `serve` process mid-job and start it again: the employee carries on in
@@ -45,5 +50,6 @@ npm test                                  # engine tests, no Claude calls
 npm run typecheck
 node scripts/live-step1.ts /tmp/empty-dir # real turns on the smallest model
 node scripts/live-step2.ts /tmp/empty-dir # two employees finish a job by mail
+node scripts/live-step3.ts /tmp/empty-dir # a three-level team, a hire request, a question
 scripts/linux-check.sh                    # the same, inside a Linux container
 ```
