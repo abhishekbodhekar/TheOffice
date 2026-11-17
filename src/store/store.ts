@@ -20,6 +20,7 @@ const DEFAULT_SETTINGS: OfficeSettings = {
     "git", "npm", "npx", "node", "pnpm", "yarn", "tsc", "python", "python3", "pip", "pytest", "make", "cargo", "go",
     "ls", "cat", "head", "tail", "grep", "rg", "find", "wc", "pwd", "echo", "diff", "sort", "uniq", "which", "mkdir", "touch", "date",
     "cd", "sed", "awk", "printf", "cp", "mv", "tr", "cut", "test", "true", "false", "basename", "dirname", "realpath", "stat", "du", "tee", "jq", "xargs", "env",
+    "od", "xxd", "hexdump", "file", "nl", "tree", "cmp", "column", "seq", "sha256sum", "shasum", "md5sum",
   ],
   tempsPerEmployee: 2,
   tempsFloor: 6,

@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Store } from "../src/store/store.ts";
+import { standInOwner } from "./live-owner.ts";
 
 const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src", "cli.ts");
 if (!process.argv[2]) throw new Error("give an empty data folder");
@@ -13,6 +14,7 @@ const root = path.resolve(process.argv[2]);
 if (fs.existsSync(root) && fs.readdirSync(root).length) throw new Error(`${root} is not empty`);
 const store = new Store(root);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const strayQuestions = standInOwner(store);
 let server: ChildProcess | undefined;
 process.on("exit", () => { try { server?.kill("SIGKILL"); } catch { /* gone */ } });
 

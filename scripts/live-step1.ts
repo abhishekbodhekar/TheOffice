@@ -7,6 +7,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { Store } from "../src/store/store.ts";
+import { standInOwner } from "./live-owner.ts";
 import { pidStarted } from "../src/engine/proc.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -17,6 +18,7 @@ if (fs.existsSync(root) && fs.readdirSync(root).length) throw new Error(`${root}
 const store = new Store(root);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const checks: Record<string, unknown> = {};
+standInOwner(store);
 let server: ChildProcess | undefined;
 
 function png(r: number, g: number, b: number, size = 96): Buffer {
