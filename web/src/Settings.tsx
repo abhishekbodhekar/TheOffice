@@ -1,6 +1,7 @@
 // The settings page: limits, the everyday command list, schedules, projects, the password, the Claude token state,
 // usage per employee, and the shared task list (read-only).
 import { useCallback, useEffect, useState } from "react";
+import { ModelPicker } from "./ModelPicker.tsx";
 import {
   api, cost, errorText, fullTime, tokens, when,
   type BackupMade, type BackupsView, type Floor, type OfficeSettings, type SettingsView, type TaskRow, type UsageView,
@@ -130,8 +131,7 @@ function Limits({ view, onSaved }: { view: SettingsView; onSaved: () => Promise<
         <div className="form-grid">
           <label>
             Default model
-            <input value={model} onChange={(e) => { setModel(e.target.value); setSaved(false); }} list="models-default" />
-            <datalist id="models-default"><option value="haiku" /><option value="sonnet" /><option value="opus" /></datalist>
+            <ModelPicker value={model} onChange={(m) => { setModel(m); setSaved(false); }} />
             <span className="help">Used for a new employee when no model is given.</span>
           </label>
         </div>

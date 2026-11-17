@@ -1,6 +1,7 @@
 // The employees page: the list, the form to create or edit one, and the folded list of archived employees.
 // The form is also used by the Asks page to approve a hire request.
 import { useState } from "react";
+import { ModelPicker } from "./ModelPicker.tsx";
 import { api, errorText, when, type EmployeeView, type Floor } from "./api.ts";
 import { chatHash, go } from "./App.tsx";
 import { StateDot } from "./Tree.tsx";
@@ -60,8 +61,7 @@ export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, 
         <div className="form-grid">
           <label>
             Model
-            <input value={v.model} onChange={(e) => set("model", e.target.value)} list="models" required autoFocus />
-            <datalist id="models"><option value="haiku" /><option value="sonnet" /><option value="opus" /></datalist>
+            <ModelPicker value={v.model} onChange={(m) => set("model", m)} autoFocus />
           </label>
         </div>
         <label>
@@ -95,8 +95,7 @@ export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, 
         </label>
         <label>
           Model
-          <input value={v.model} onChange={(e) => set("model", e.target.value)} list="models" placeholder="leave empty for the default" />
-          <datalist id="models"><option value="haiku" /><option value="sonnet" /><option value="opus" /></datalist>
+          <ModelPicker value={v.model} onChange={(m) => set("model", m)} allowDefault={mode === "create"} />
         </label>
         <label>
           Reports to
