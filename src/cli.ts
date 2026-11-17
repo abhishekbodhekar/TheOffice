@@ -2,7 +2,7 @@
 // The office command. Steps 1 to 5 of the build are driven from here.
 import fs from "node:fs";
 import path from "node:path";
-import { Store } from "./store/store.ts";
+import { NO_END, Store } from "./store/store.ts";
 import { Engine } from "./engine/engine.ts";
 import { ClaudeRuntime } from "./runtime/claude.ts";
 import { newId, readJson, readLines, writeJson } from "./store/files.ts";
@@ -12,7 +12,7 @@ import { WebServer } from "./web/server.ts";
 import { backup, restore } from "./backup.ts";
 import { ownerSay, sendMessage } from "./engine/mail.ts";
 import { answerAsk, approveHire, declineHire, rosterLine } from "./engine/team.ts";
-import { addProject, isGit, projects, repoDir } from "./engine/projects.ts";
+import { addProject, isGit, projects, repoDir, retireWorkspace } from "./engine/projects.ts";
 import { answerPermission } from "./engine/permissions.ts";
 import type { RecordEvent } from "./types.ts";
 
@@ -28,6 +28,8 @@ const HELP = `office: run a lasting team of AI agents.
   office answer ASK_ID "text"               answer an employee's question
   office allow PERM_ID [--always]           allow a tool call an employee is waiting on
   office deny PERM_ID ["reason"]            deny it
+  office delete ID                          remove an employee for good (its branch is kept when it holds work)
+  office pause ["reason"] | office resume   stop handing out turns on the whole floor, and start again
   office interrupt ID                       cut an employee's running turn
   office compact ID                         shrink its context before its next turn
   office clear ID                           end its session and start a fresh one from its handoff notes
@@ -174,6 +176,23 @@ async function main() {
       console.log(`${c.employees} employees, ${c.messages} messages, ${c.tasks} tasks, ${c.sessions} sessions.${r.manifest.interrupted.length ? ` Cut for the backup: ${r.manifest.interrupted.join(", ")}.` : ""}`);
       return;
     }
+    case "delete": {
+      const e = need(rest[0]);
+      store.updateEmployee(e.id, { status: "archived" });
+      store.addControl("interrupt", e.id);
+      for (let i = 0; i < 100 && store.state(e.id).lock && readJson(store.p("server.lock"), null); i++) await new Promise((r) => setTimeout(r, 300));
+      const branch = retireWorkspace(store, e);
+      store.dropEmployee(e.id);
+      return console.log(`${e.name} (${e.id}) is deleted.${branch ? ` Its work is kept on the git branch ${branch} of project ${e.project}.` : ""}`);
+    }
+    case "pause":
+      store.setPause({ until: NO_END, reason: rest[0] || "paused by the owner", by: "owner" });
+      store.log("floor-paused", { by: "owner" });
+      return console.log("The floor is paused: running turns end, no new turn starts. `office resume` starts it again.");
+    case "resume":
+      store.setPause(null);
+      store.log("floor-resumed", { by: "owner" });
+      return console.log("The floor runs again.");
     case "interrupt":
     case "compact":
     case "clear": {

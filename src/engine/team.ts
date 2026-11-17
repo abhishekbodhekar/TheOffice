@@ -71,7 +71,7 @@ export function answerAsk(store: Store, askId: string, answer: string): AskReque
 }
 
 /** The owner creates the employee a request asked for. Only the owner's command calls this. */
-export function approveHire(store: Store, hireId: string, change: { name?: string; role?: string; model?: string; reportsTo?: string; instructions?: string } = {}): Employee {
+export function approveHire(store: Store, hireId: string, change: { name?: string; role?: string; model?: string; reportsTo?: string; instructions?: string; project?: string } = {}): Employee {
   const req = store.hireRequests().find((h) => h.id === hireId);
   if (!req) throw new Error(`no such hire request: ${hireId}`);
   if (req.status !== "open") throw new Error(`hire request ${hireId} is already ${req.status}`);
@@ -81,6 +81,7 @@ export function approveHire(store: Store, hireId: string, change: { name?: strin
     model: change.model,
     instructions: change.instructions,
     reportsTo: change.reportsTo ?? req.reportsTo,
+    project: change.project ?? null,
   });
   store.saveHire({ ...req, status: "approved", employee: emp.id, answeredAt: nowIso() });
   const boss = emp.reportsTo === "owner" ? "the owner" : (store.employee(emp.reportsTo)?.name ?? emp.reportsTo);

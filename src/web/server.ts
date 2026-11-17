@@ -1,19 +1,21 @@
 // The web server: login, the data routes the browser pages call, file upload and download, and one WebSocket for live events.
-// Every route is listed in `routes` below; docs/api.md describes them for whoever writes a page.
+// Every route is defined in `defineRoutes` below.
 import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { WebSocketServer, type WebSocket } from "ws";
-import type { Store } from "../store/store.ts";
+import { NO_END, type Store } from "../store/store.ts";
 import type { Engine } from "../engine/engine.ts";
 import { readLines, newId, nowIso } from "../store/files.ts";
 import { Auth } from "./auth.ts";
 import { ownerSay, sendMessage } from "../engine/mail.ts";
 import { answerAsk, approveHire, declineHire } from "../engine/team.ts";
 import { answerPermission } from "../engine/permissions.ts";
-import { addProject, isGit, projects, repoDir, treeDir } from "../engine/projects.ts";
+import { addProject, isGit, projects, repoDir, retireWorkspace, treeDir } from "../engine/projects.ts";
+import { pidStarted } from "../engine/proc.ts";
+import { backup } from "../backup.ts";
 import type { Attachment, Employee, OfficeSettings, RecordEvent, Schedule } from "../types.ts";
 
 const COOKIE = "office_session";
@@ -63,6 +65,7 @@ export class WebServer {
   private readonly store: Store;
   private readonly engine: Engine;
   private readonly opts: WebOptions;
+  private backingUp = false;
 
   constructor(store: Store, engine: Engine, opts: WebOptions = {}) {
     this.store = store;
@@ -210,7 +213,9 @@ export class WebServer {
 
   private openAsks() {
     const name = (id: string) => this.store.employee(id)?.name ?? id;
+    const seen = this.store.ownerSeen();
     return {
+      unreadMail: this.store.messages().filter((m) => m.to === "owner" && m.time > seen).length,
       hires: this.store.hireRequests().filter((h) => h.status === "open").map((h) => ({ ...h, fromName: name(h.from), reportsToName: h.reportsTo === "owner" ? "owner" : name(h.reportsTo) })),
       asks: this.store.askRequests().filter((a) => a.status === "open").map((a) => ({ ...a, fromName: name(a.from) })),
       permissions: this.store.permissionRequests().filter((p) => p.status === "open").map((p) => ({ ...p, fromName: name(p.from) })),
@@ -261,8 +266,8 @@ export class WebServer {
       const asks = this.openAsks();
       return {
         employees: store.employees().filter((e) => e.status !== "archived").map((e) => this.view(e)),
-        archived: store.employees().filter((e) => e.status === "archived").map((e) => ({ id: e.id, name: e.name, kind: e.kind })),
-        waitingOnOwner: asks.hires.length + asks.asks.length + asks.permissions.length,
+        archived: store.employees().filter((e) => e.status === "archived").map((e) => this.view(e)),
+        waitingOnOwner: asks.hires.length + asks.asks.length + asks.permissions.length + asks.unreadMail,
         pause: store.pause(),
         tokenSet: Boolean(process.env.CLAUDE_CODE_OAUTH_TOKEN),
         projects: projects(store).map((p) => ({ name: p, git: isGit(repoDir(store, p)) })),
@@ -334,6 +339,62 @@ export class WebServer {
       return this.view(next);
     });
 
+    // Delete for good. The running turn is ended first; work in its working copy is committed and its branch kept.
+    R("DELETE", "/api/employees/:id", async ({ params }) => {
+      const e = this.emp(params[0]!);
+      store.updateEmployee(e.id, { status: "archived" }); // no new turn starts while the old one ends
+      await engine.endTurn(e.id);
+      let branch: string | null = null;
+      try { branch = retireWorkspace(store, e); } catch (err) { store.log("delete-cleanup-failed", { employee: e.id, error: String(err) }); }
+      store.dropEmployee(e.id);
+      return { deleted: e.id, branch };
+    });
+
+    // The whole floor: no new turn starts while it is paused. Running turns end on their own, or are cut with `cut`.
+    R("POST", "/api/floor/pause", ({ body }) => {
+      store.setPause({ until: NO_END, reason: String(body.reason ?? "").trim() || "paused by the owner", by: "owner" });
+      store.log("floor-paused", { by: "owner" });
+      const cut = body.cut ? engine.runningIds().filter((id) => engine.interrupt(id)) : [];
+      return { pause: store.pause(), cut };
+    });
+    R("POST", "/api/floor/resume", () => {
+      const was = store.pause();
+      store.setPause(null);
+      if (was) store.log("floor-resumed", { after: was.reason, by: "owner" });
+      engine.tick();
+      return { pause: null };
+    });
+
+    // Backups: make one now, list them, download one.
+    R("GET", "/api/backups", () => {
+      const dir = store.p("backups");
+      const names = fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => n.endsWith(".tar.gz")) : [];
+      return { backups: names.map((n) => { const st = fs.statSync(path.join(dir, n)); return { name: n, bytes: st.size, time: st.mtime.toISOString() }; }).sort((a, b) => b.time.localeCompare(a.time)), busy: this.backingUp };
+    });
+    R("POST", "/api/backups", async ({ body }) => {
+      if (this.backingUp) throw new HttpError(409, "a backup is already being made");
+      this.backingUp = true;
+      try {
+        const wait = Number(body.waitSeconds);
+        const r = await backup(store, { pidStarted, waitMs: Number.isFinite(wait) && wait >= 0 ? wait * 1000 : undefined });
+        return { name: path.basename(r.file), bytes: fs.statSync(r.file).size, counts: r.manifest.counts, interrupted: r.manifest.interrupted, leftOut: r.manifest.leftOut.length };
+      } finally { this.backingUp = false; }
+    });
+    R("GET", "/api/backups/:name", ({ params, res }) => {
+      const name = params[0]!;
+      const file = store.p("backups", name);
+      if (!/^[\w.-]+\.tar\.gz$/.test(name) || !fs.existsSync(file)) throw new HttpError(404, "no such backup");
+      res.writeHead(200, { "content-type": "application/gzip", "content-length": fs.statSync(file).size, "content-disposition": `attachment; filename="${name}"` });
+      fs.createReadStream(file).pipe(res);
+    });
+    R("DELETE", "/api/backups/:name", ({ params }) => {
+      const name = params[0]!;
+      if (!/^[\w.-]+\.tar\.gz$/.test(name) || !fs.existsSync(store.p("backups", name))) throw new HttpError(404, "no such backup");
+      fs.rmSync(store.p("backups", name));
+      store.log("backup-deleted", { file: name });
+    });
+    R("POST", "/api/mail/seen", () => { store.setOwnerSeen(nowIso()); store.log("mail-seen", {}); });
+
     R("POST", "/api/employees/:id/interrupt", ({ params }) => ({ interrupted: engine.interrupt(this.emp(params[0]!).id) }));
     R("POST", "/api/employees/:id/compact", ({ params }) => { store.setState(this.emp(params[0]!).id, { compactDue: true }); engine.tick(); });
     R("POST", "/api/employees/:id/clear", ({ params }) => { store.setState(this.emp(params[0]!).id, { clearDue: true }); engine.tick(); });
@@ -353,8 +414,8 @@ export class WebServer {
       const e = approveHire(store, params[0]!, {
         name: body.name || undefined, role: body.role || undefined, model: body.model || undefined,
         reportsTo: body.reportsTo || undefined, instructions: body.instructions || undefined,
+        project: body.project ? String(body.project) : undefined,
       });
-      if (body.project) store.updateEmployee(e.id, { project: String(body.project) });
       engine.tick();
       return this.view(store.employee(e.id)!);
     });

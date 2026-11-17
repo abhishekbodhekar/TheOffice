@@ -195,3 +195,56 @@ test("stepping in and settings: interrupt, stop, schedules, projects, settings a
   assert.ok((await (await fetch(o.base + "/")).text()).includes("The Office"));
   await o.stop();
 });
+
+test("delete an employee, pause and resume the floor, and make, list and download a backup from the browser", async () => {
+  const o = await office(async (req) => { if (/long/.test(req.prompt)) await new Promise<void>((r) => req.signal.addEventListener("abort", () => r())); });
+  await o.login();
+  const boss = (await o.api("POST", "/api/employees", { name: "Michael", role: "Manager" })).body;
+  const pam = (await o.api("POST", "/api/employees", { name: "Pam", role: "Builder", reportsTo: boss.id })).body;
+  const jim = (await o.api("POST", "/api/employees", { name: "Jim", role: "Builder", reportsTo: pam.id })).body;
+  await o.api("POST", "/api/schedules", { employee: pam.id, everyMinutes: 60, text: "Report." });
+
+  // Pause: a message waits; resume: it runs.
+  assert.equal((await o.api("POST", "/api/floor/pause", {})).body.pause.by, "owner");
+  await o.api("POST", `/api/employees/${jim.id}/say`, { text: "A short job." });
+  await sleep(80);
+  assert.equal(o.store.state(jim.id).turns, 0, "nothing starts while the floor is paused");
+  assert.equal((await o.api("GET", "/api/floor")).body.pause.reason, "paused by the owner");
+  await o.api("POST", "/api/floor/resume");
+  while (o.store.state(jim.id).turns < 1) await sleep(10);
+
+  // Delete Pam in the middle of a turn: the turn ends, her folder goes, Jim now reports to Michael.
+  await o.api("POST", `/api/employees/${pam.id}/say`, { text: "A long job." });
+  while (!o.store.state(pam.id).lock) await sleep(10);
+  const del = await o.api("DELETE", `/api/employees/${pam.id}`);
+  assert.equal(del.status, 200);
+  assert.equal(del.body.deleted, pam.id);
+  assert.ok(!fs.existsSync(o.store.employeeDir(pam.id)));
+  assert.equal(o.store.employee(pam.id), undefined);
+  assert.equal(o.store.employee(jim.id)!.reportsTo, boss.id);
+  assert.equal(o.store.schedules().length, 0);
+  assert.equal((await o.api("DELETE", `/api/employees/${pam.id}`)).status, 404);
+  await sleep(50);
+  assert.ok(!fs.existsSync(o.store.employeeDir(pam.id)), "an ended turn does not bring the folder back");
+
+  // Backup now, list, download.
+  const made = (await o.api("POST", "/api/backups", {})).body;
+  assert.match(made.name, /^office-.*\.tar\.gz$/);
+  assert.equal(made.counts.employees, 2);
+  const list = (await o.api("GET", "/api/backups")).body.backups;
+  assert.equal(list.length, 1);
+  const got = await fetch(`${o.base}/api/backups/${made.name}`, { headers: { cookie: o.cookieOf() } });
+  assert.equal(got.status, 200);
+  assert.equal((await got.arrayBuffer()).byteLength, made.bytes);
+  assert.equal((await o.api("GET", "/api/backups/..%2Fauth.json")).status, 404);
+  assert.equal((await o.api("DELETE", `/api/backups/${made.name}`)).status, 200);
+
+  // Mail to the owner counts as waiting until it is seen.
+  const { sendMessage } = await import("../src/engine/mail.ts");
+  const sent = sendMessage(o.store, jim.id, { to: "owner", type: "inform", subject: "Done", body: "It is done.", work: "job" });
+  assert.ok(sent.ok, JSON.stringify(sent));
+  assert.equal((await o.api("GET", "/api/floor")).body.waitingOnOwner, 1);
+  await o.api("POST", "/api/mail/seen");
+  assert.equal((await o.api("GET", "/api/floor")).body.waitingOnOwner, 0);
+  await o.stop();
+});

@@ -1,0 +1,550 @@
+// The settings page: limits, the everyday command list, schedules, projects, the password, the Claude token state,
+// usage per employee, and the shared task list (read-only).
+import { useCallback, useEffect, useState } from "react";
+import {
+  api, cost, errorText, fullTime, tokens, when,
+  type BackupMade, type BackupsView, type Floor, type OfficeSettings, type SettingsView, type TaskRow, type UsageView,
+} from "./api.ts";
+
+// ---- limits ----
+
+/** The settings that are plain numbers. */
+type NumberKey = { [K in keyof OfficeSettings]-?: OfficeSettings[K] extends number ? K : never }[keyof OfficeSettings];
+interface Field { key: NumberKey; label: string; help?: string; unit?: "minutes" | "megabytes" }
+
+const GROUPS: { title: string; fields: Field[] }[] = [
+  { title: "Running", fields: [
+    { key: "runSlots", label: "Run slots", help: "Most turns that may run at the same time." },
+    { key: "maxUploadBytes", label: "Largest attached file (MB)", unit: "megabytes" },
+  ] },
+  { title: "Guardrails", fields: [
+    { key: "loopLimit", label: "Same tool call in a row", help: "This many identical calls in a row trips the guardrail." },
+    { key: "errorLimit", label: "Failed tool calls in a row" },
+    { key: "outputTokensPerMinute", label: "Output tokens in one minute" },
+    { key: "stallMs", label: "Silent turn is cut after (minutes)", unit: "minutes", help: "A running turn with nothing happening for this long is stopped." },
+  ] },
+  { title: "Temps", fields: [
+    { key: "tempsPerEmployee", label: "Temps per employee", help: "Most temps one employee may have at once." },
+    { key: "tempsFloor", label: "Temps on the whole floor" },
+  ] },
+  { title: "Compacting", fields: [
+    { key: "compactAt200k", label: "Compact at (tokens, 200k window)", help: "Compact when a turn ends with the context at or over this." },
+    { key: "compactAt1m", label: "Compact at (tokens, 1M window)" },
+    { key: "compactEveryMs", label: "At most one compact every (minutes)", unit: "minutes" },
+  ] },
+  { title: "Permission questions", fields: [
+    { key: "permissionTimeoutMs", label: "Time limit (minutes)", unit: "minutes", help: "A permission question left unanswered this long is denied." },
+  ] },
+];
+
+const FACTOR = { minutes: 60_000, megabytes: 1024 * 1024 } as const;
+
+function toBox(value: number, unit?: Field["unit"]): string {
+  return unit ? String(Math.round((value / FACTOR[unit]) * 100) / 100) : String(value);
+}
+
+function Limits({ view, onSaved }: { view: SettingsView; onSaved: () => Promise<void> }) {
+  const start = () => {
+    const boxes: Record<string, string> = {};
+    for (const g of GROUPS) for (const f of g.fields) boxes[f.key] = toBox(view.settings[f.key], f.unit);
+    return boxes;
+  };
+  const [boxes, setBoxes] = useState<Record<string, string>>(start);
+  const [model, setModel] = useState(view.settings.defaultModel);
+  const [commands, setCommands] = useState(view.settings.allowedCommands.join("\n"));
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setSaved(false);
+    const body: Record<string, unknown> = {};
+    for (const g of GROUPS) {
+      for (const f of g.fields) {
+        // Only what was changed is sent, so a value shown rounded (minutes) is not saved back rounded.
+        if (boxes[f.key] === toBox(view.settings[f.key], f.unit)) continue;
+        const n = Number(boxes[f.key]);
+        if (!Number.isFinite(n) || n <= 0) { setError(`“${f.label}” must be a number above 0.`); return; }
+        body[f.key] = f.unit ? Math.round(n * FACTOR[f.unit]) : n;
+      }
+    }
+    if (!model.trim()) { setError("The default model cannot be empty."); return; }
+    if (model.trim() !== view.settings.defaultModel) body.defaultModel = model.trim();
+    const list = commands.split("\n").map((c) => c.trim()).filter(Boolean);
+    if (list.join("\n") !== view.settings.allowedCommands.join("\n")) body.allowedCommands = list;
+    setBusy(true);
+    try {
+      await api.put("/api/settings", body);
+      await onSaved();
+      setSaved(true);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form className="form" onSubmit={save}>
+      {GROUPS.map((g) => (
+        <fieldset key={g.title}>
+          <legend>{g.title}</legend>
+          <div className="form-grid">
+            {g.fields.map((f) => (
+              <label key={f.key}>
+                {f.label}
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={boxes[f.key] ?? ""}
+                  onChange={(e) => { setBoxes((b) => ({ ...b, [f.key]: e.target.value })); setSaved(false); }}
+                />
+                {f.help && <span className="help">{f.help}</span>}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      ))}
+      <fieldset>
+        <legend>Defaults</legend>
+        <div className="form-grid">
+          <label>
+            Default model
+            <input value={model} onChange={(e) => { setModel(e.target.value); setSaved(false); }} list="models-default" />
+            <datalist id="models-default"><option value="haiku" /><option value="sonnet" /><option value="opus" /></datalist>
+            <span className="help">Used for a new employee when no model is given.</span>
+          </label>
+        </div>
+        <label>
+          Everyday commands (one per line)
+          <textarea className="mono" rows={8} value={commands} onChange={(e) => { setCommands(e.target.value); setSaved(false); }} spellCheck={false} />
+          <span className="help">Commands every employee may run without asking. Names only, such as git or npm.</span>
+        </label>
+      </fieldset>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="form-actions">
+        <button className="primary" type="submit" disabled={busy}>{busy ? "Saving…" : "Save settings"}</button>
+        {saved && <span className="ok" role="status">Saved.</span>}
+      </div>
+    </form>
+  );
+}
+
+// ---- schedules ----
+
+function Schedules({ view, floor, reload }: { view: SettingsView; floor: Floor; reload: () => Promise<void> }) {
+  const [employee, setEmployee] = useState("");
+  const [every, setEvery] = useState("60");
+  const [text, setText] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const nameOf = (id: string) => floor.employees.find((e) => e.id === id)?.name ?? floor.archived.find((e) => e.id === id)?.name ?? id;
+  const chosen = employee || floor.employees[0]?.id || "";
+
+  const run = async (fn: () => Promise<unknown>, after?: () => void) => {
+    setBusy(true);
+    setError("");
+    try {
+      await fn();
+      after?.();
+      await reload();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      {view.schedules.length === 0 ? <p className="muted">No schedules.</p> : (
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>Employee</th><th>Every</th><th>Text</th><th>Last sent</th><th /></tr></thead>
+            <tbody>
+              {view.schedules.map((s) => (
+                <tr key={s.id}>
+                  <td>{nameOf(s.employee)}</td>
+                  <td className="nowrap">{s.everyMinutes} min</td>
+                  <td className="wrap">{s.text}</td>
+                  <td className="nowrap" title={fullTime(view.scheduleState[s.id])}>{view.scheduleState[s.id] ? when(view.scheduleState[s.id]) : <span className="muted">not yet</span>}</td>
+                  <td>
+                    <button
+                      disabled={busy}
+                      onClick={() => {
+                        if (window.confirm(`Delete this schedule for ${nameOf(s.employee)}?`)) void run(() => api.del(`/api/schedules/${encodeURIComponent(s.id)}`));
+                      }}
+                    >Delete</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <form
+        className="form add"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void run(() => api.post("/api/schedules", { employee: chosen, everyMinutes: Number(every), text: text.trim() }), () => setText(""));
+        }}
+      >
+        <div className="form-grid">
+          <label>
+            Employee
+            <select value={chosen} onChange={(e) => setEmployee(e.target.value)} required>
+              {floor.employees.length === 0 && <option value="">No employees</option>}
+              {floor.employees.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
+            </select>
+          </label>
+          <label>
+            Every (minutes)
+            <input type="number" min="1" step="1" value={every} onChange={(e) => setEvery(e.target.value)} required />
+          </label>
+        </div>
+        <label>
+          Text sent each time
+          <textarea rows={2} value={text} onChange={(e) => setText(e.target.value)} required placeholder="For example: Check on your team and tell me what is stuck." />
+        </label>
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="form-actions"><button type="submit" disabled={busy || !chosen}>Add schedule</button></div>
+      </form>
+    </>
+  );
+}
+
+// ---- projects ----
+
+function Projects({ floor, refresh }: { floor: Floor; refresh: () => Promise<void> }) {
+  const [name, setName] = useState("");
+  const [kind, setKind] = useState<"git" | "plain">("git");
+  const [url, setUrl] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const add = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await api.post("/api/projects", { name: name.trim(), git: kind === "git" && url.trim() ? url.trim() : undefined, plain: kind === "plain" });
+      setName("");
+      setUrl("");
+      await refresh();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      {floor.projects.length === 0 ? <p className="muted">No projects.</p> : (
+        <ul className="plain-list">
+          {floor.projects.map((p) => <li key={p.name}><span>{p.name}</span><span className="muted small">{p.git ? "git" : "plain folder"}</span></li>)}
+        </ul>
+      )}
+      <form className="form add" onSubmit={add}>
+        <div className="form-grid">
+          <label>
+            Name
+            <input value={name} onChange={(e) => setName(e.target.value)} required placeholder="lower-case letters, digits, dot, dash" />
+          </label>
+          <label>
+            Kind
+            <select value={kind} onChange={(e) => setKind(e.target.value === "plain" ? "plain" : "git")}>
+              <option value="git">Git (each employee gets its own working copy)</option>
+              <option value="plain">Plain folder (shared, no git)</option>
+            </select>
+          </label>
+          {kind === "git" && (
+            <label>
+              Git URL (optional)
+              <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="leave empty to start a new, empty one" />
+            </label>
+          )}
+        </div>
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="form-actions"><button type="submit" disabled={busy}>{busy ? "Adding…" : "Add project"}</button></div>
+      </form>
+    </>
+  );
+}
+
+// ---- password ----
+
+function Password({ username }: { username: string }) {
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [again, setAgain] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const change = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    if (next !== again) { setError("The two new passwords are not the same."); return; }
+    setBusy(true);
+    try {
+      await api.post("/api/password", { current, next });
+      // The server ends every login when the password changes; go back to the login page.
+      window.location.reload();
+    } catch (err) {
+      setError(errorText(err));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form className="form" onSubmit={change}>
+      <p className="muted small">You are logged in as {username}. After a change you log in again with the new password.</p>
+      <div className="form-grid">
+        <label>
+          Current password
+          <input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" required />
+        </label>
+        <label>
+          New password
+          <input type="password" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" required />
+        </label>
+        <label>
+          New password again
+          <input type="password" value={again} onChange={(e) => setAgain(e.target.value)} autoComplete="new-password" required />
+        </label>
+      </div>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="form-actions"><button type="submit" disabled={busy}>Change password</button></div>
+    </form>
+  );
+}
+
+// ---- the floor and backups ----
+
+function FloorSwitch({ floor, refresh }: { floor: Floor; refresh: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const act = async (path: string, body?: unknown) => {
+    setBusy(true);
+    setError("");
+    try { await api.post(path, body); await refresh(); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  };
+  return (
+    <>
+      {floor.pause
+        ? <p><span className="dot paused" aria-hidden="true" /> The floor is paused{floor.pause.by === "owner" ? " by you" : ` until ${when(floor.pause.until)}`}: {floor.pause.reason}.</p>
+        : <p><span className="dot idle" aria-hidden="true" /> The floor is running. {floor.running.length} turn{floor.running.length === 1 ? "" : "s"} in progress.</p>}
+      <p className="muted small">While the floor is paused no employee starts a turn. Mail and your messages wait and are delivered when you resume.</p>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="form-actions">
+        {floor.pause
+          ? <button className="primary" disabled={busy} onClick={() => void act("/api/floor/resume")}>Resume the floor</button>
+          : (
+            <>
+              <button disabled={busy} onClick={() => void act("/api/floor/pause", {})}>Pause the floor</button>
+              <button
+                className="danger"
+                disabled={busy}
+                onClick={() => { if (window.confirm("Pause the floor and cut every running turn now? Each employee picks its work up again when you resume.")) void act("/api/floor/pause", { cut: true }); }}
+              >Pause and cut running turns</button>
+            </>
+          )}
+      </div>
+    </>
+  );
+}
+
+function Backups() {
+  const [view, setView] = useState<BackupsView | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+  const load = useCallback(async () => {
+    try { setView(await api.get<BackupsView>("/api/backups")); } catch (e) { setError(`Could not list the backups: ${errorText(e)}`); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  const make = async () => {
+    setBusy(true);
+    setError("");
+    setNote("");
+    try {
+      const r = await api.post<BackupMade>("/api/backups", {});
+      setNote(`Backup made: ${r.counts.employees} employees, ${r.counts.messages} messages, ${r.counts.sessions} sessions, ${size(r.bytes)}.${r.interrupted.length ? ` ${r.interrupted.length} running turn(s) were cut for it and carry on by themselves.` : ""}`);
+      await load();
+    } catch (e) {
+      setError(`The backup failed: ${errorText(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <p className="muted small">
+        One file holds the whole office: employees, memories, conversations, mail, tasks and project files. Download it and keep it
+        on another machine. To restore: <code>office restore FILE</code> on the new machine. The Claude login token is never in a backup.
+        Running turns get up to two minutes to end, then are cut and carry on afterwards.
+      </p>
+      <div className="form-actions"><button className="primary" disabled={busy} onClick={() => void make()}>{busy ? "Making the backup…" : "Back up now"}</button></div>
+      {note && <p role="status">{note}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+      {view && (view.backups.length === 0 ? <p className="muted">No backups yet.</p> : (
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>File</th><th>Made</th><th className="num">Size</th><th /></tr></thead>
+            <tbody>
+              {view.backups.map((b) => (
+                <tr key={b.name}>
+                  <td>{b.name}</td>
+                  <td className="nowrap" title={fullTime(b.time)}>{when(b.time)}</td>
+                  <td className="num">{size(b.bytes)}</td>
+                  <td className="nowrap">
+                    <a className="button" href={`/api/backups/${encodeURIComponent(b.name)}`} download={b.name}>Download</a>{" "}
+                    <button
+                      className="danger small"
+                      onClick={() => {
+                        if (!window.confirm(`Delete the backup ${b.name} from the server?`)) return;
+                        api.del(`/api/backups/${encodeURIComponent(b.name)}`).then(load, (e) => setError(errorText(e)));
+                      }}
+                    >Delete</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ))}
+    </>
+  );
+}
+
+const size = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB` : bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} kB`);
+
+// ---- the page ----
+
+export function SettingsPage({ floor, tick, refresh }: { floor: Floor; tick: number; refresh: () => Promise<void> }) {
+  const [view, setView] = useState<SettingsView | null>(null);
+  const [usage, setUsage] = useState<UsageView | null>(null);
+  const [tasks, setTasks] = useState<TaskRow[] | null>(null);
+  const [error, setError] = useState("");
+
+  const loadSettings = useCallback(async () => {
+    try {
+      setView(await api.get<SettingsView>("/api/settings"));
+      setError("");
+    } catch (e) {
+      setError(`Could not load the settings: ${errorText(e)}`);
+    }
+  }, []);
+
+  useEffect(() => { void loadSettings(); }, [loadSettings, tick]);
+
+  useEffect(() => {
+    let live = true;
+    Promise.all([api.get<UsageView>("/api/usage"), api.get<{ tasks: TaskRow[] }>("/api/tasks")]).then(
+      ([u, t]) => { if (live) { setUsage(u); setTasks(t.tasks); } },
+      (e) => { if (live) setError(`Could not load usage and tasks: ${errorText(e)}`); },
+    );
+    return () => { live = false; };
+  }, [tick]);
+
+  const usageRows = Object.entries(usage?.byEmployee ?? {});
+  const total = usageRows.reduce((sum, [, u]) => sum + u.costUsd, 0);
+
+  return (
+    <div className="page wide">
+      <h1>Settings</h1>
+      {error && <p className="error" role="alert">{error}</p>}
+
+      <section>
+        <h2>Claude login token</h2>
+        {floor.tokenSet
+          ? <p><span className="dot idle" aria-hidden="true" /> The token is set on the server.</p>
+          : <p><span className="dot stopped" aria-hidden="true" /> The token is missing. Set CLAUDE_CODE_OAUTH_TOKEN on the server and start it again; until then no employee can work.</p>}
+      </section>
+
+      <section>
+        <h2>The floor</h2>
+        <FloorSwitch floor={floor} refresh={refresh} />
+      </section>
+
+      <section>
+        <h2>Backups</h2>
+        <Backups />
+      </section>
+
+      <section>
+        <h2>Limits</h2>
+        {/* The form keeps what is being typed; it starts again only when the page is opened. */}
+        {view ? <Limits view={view} onSaved={loadSettings} /> : <p className="muted">Loading…</p>}
+      </section>
+
+      <section>
+        <h2>Schedules</h2>
+        <p className="muted small">A schedule sends the same text to an employee every so many minutes.</p>
+        {view ? <Schedules view={view} floor={floor} reload={loadSettings} /> : <p className="muted">Loading…</p>}
+      </section>
+
+      <section>
+        <h2>Projects</h2>
+        <Projects floor={floor} refresh={refresh} />
+      </section>
+
+      <section>
+        <h2>Password</h2>
+        {view ? <Password username={view.username} /> : <p className="muted">Loading…</p>}
+      </section>
+
+      <section>
+        <h2>Usage</h2>
+        {usage && <p className="muted small">{usage.note}</p>}
+        {usage === null ? <p className="muted">Loading…</p> : usageRows.length === 0 ? <p className="muted">No turns have run yet.</p> : (
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Employee</th><th className="num">Turns</th><th className="num">Input tokens</th><th className="num">Output tokens</th><th className="num">Cached tokens</th><th className="num">Estimated cost</th></tr></thead>
+              <tbody>
+                {usageRows.map(([id, u]) => (
+                  <tr key={id}>
+                    <td>{u.name}</td>
+                    <td className="num">{u.turns}</td>
+                    <td className="num">{tokens(u.input)}</td>
+                    <td className="num">{tokens(u.output)}</td>
+                    <td className="num">{tokens(u.cached)}</td>
+                    <td className="num">{cost(u.costUsd)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot><tr><td colSpan={5}>Total</td><td className="num">{cost(total)}</td></tr></tfoot>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section>
+        <h2>Shared task list</h2>
+        <p className="muted small">The employees keep this list themselves. It is shown here to read only.</p>
+        {tasks === null ? <p className="muted">Loading…</p> : tasks.length === 0 ? <p className="muted">No tasks.</p> : (
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Id</th><th>Title</th><th>Status</th><th>Owner</th><th>Note</th><th>Updated</th></tr></thead>
+              <tbody>
+                {tasks.map((t) => (
+                  <tr key={t.id}>
+                    <td className="nowrap muted">{t.id}</td>
+                    <td className="wrap">{t.title}</td>
+                    <td className="nowrap"><span className={`type task-${t.status}`}>{t.status}</span></td>
+                    <td>{t.ownerName ?? <span className="muted">nobody</span>}</td>
+                    <td className="wrap">{t.note}</td>
+                    <td className="nowrap" title={fullTime(t.updatedAt)}>{when(t.updatedAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

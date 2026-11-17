@@ -1,0 +1,290 @@
+// The employees page: the list, the form to create or edit one, and the folded list of archived employees.
+// The form is also used by the Asks page to approve a hire request.
+import { useState } from "react";
+import { api, errorText, when, type EmployeeView, type Floor } from "./api.ts";
+import { chatHash, go } from "./App.tsx";
+import { StateDot } from "./Tree.tsx";
+
+export interface EmployeeValues {
+  name: string;
+  role: string;
+  instructions: string;
+  model: string;
+  reportsTo: string;
+  project: string;
+  isFloorManager: boolean;
+  status: string;
+}
+
+export const EMPTY_EMPLOYEE: EmployeeValues = {
+  name: "", role: "", instructions: "", model: "", reportsTo: "owner", project: "", isFloorManager: false, status: "active",
+};
+
+export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, onCancel }: {
+  /** "create" a new one, "edit" an existing one, or "hire" (approve a hire request). */
+  mode: "create" | "edit" | "hire";
+  initial: EmployeeValues;
+  /** The employee being edited, so it is not offered as its own manager. */
+  selfId?: string;
+  floor: Floor;
+  saveLabel: string;
+  /** Does the save. Whatever it throws is shown on the form. */
+  onSave: (v: EmployeeValues) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [v, setV] = useState<EmployeeValues>(initial);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const set = <K extends keyof EmployeeValues>(k: K, value: EmployeeValues[K]) => setV((old) => ({ ...old, [k]: value }));
+  const managers = floor.employees.filter((e) => e.id !== selfId && e.kind !== "temp");
+  const hasManager = floor.employees.some((e) => e.isFloorManager);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (mode === "edit" && v.status === "archived" && initial.status !== "archived"
+      && !window.confirm(`Archive ${v.name}? It leaves the floor and takes no more turns. You can bring it back from the archived list.`)) return;
+    setBusy(true);
+    setError("");
+    try {
+      await onSave(v);
+    } catch (err) {
+      setError(errorText(err));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form className="form" onSubmit={submit}>
+      <div className="form-grid">
+        <label>
+          Name
+          <input value={v.name} onChange={(e) => set("name", e.target.value)} required autoFocus />
+        </label>
+        <label>
+          Role
+          <input value={v.role} onChange={(e) => set("role", e.target.value)} required placeholder="What this employee does, in a few words" />
+        </label>
+        <label>
+          Model
+          <input value={v.model} onChange={(e) => set("model", e.target.value)} list="models" placeholder="leave empty for the default" />
+          <datalist id="models"><option value="haiku" /><option value="sonnet" /><option value="opus" /></datalist>
+        </label>
+        <label>
+          Reports to
+          <select value={v.reportsTo} onChange={(e) => set("reportsTo", e.target.value)}>
+            <option value="owner">Owner (you)</option>
+            {managers.map((m) => <option key={m.id} value={m.id}>{m.name}{m.isFloorManager ? " (floor manager)" : ""}</option>)}
+            {v.reportsTo !== "owner" && !managers.some((m) => m.id === v.reportsTo) && <option value={v.reportsTo}>{v.reportsTo} (not on the floor)</option>}
+          </select>
+        </label>
+        <label>
+          Project
+          <select value={v.project} onChange={(e) => set("project", e.target.value)}>
+            <option value="">None</option>
+            {floor.projects.map((p) => <option key={p.name} value={p.name}>{p.name}{p.git ? "" : " (plain folder)"}</option>)}
+            {v.project && !floor.projects.some((p) => p.name === v.project) && <option value={v.project}>{v.project}</option>}
+          </select>
+        </label>
+        {mode === "edit" && (
+          <label>
+            Status
+            <select value={v.status} onChange={(e) => set("status", e.target.value)}>
+              <option value="active">Active</option>
+              <option value="paused">Paused</option>
+              <option value="stopped">Stopped</option>
+              <option value="archived">Archived</option>
+            </select>
+          </label>
+        )}
+      </div>
+      <label>
+        Instructions
+        <textarea className="big" rows={12} value={v.instructions} onChange={(e) => set("instructions", e.target.value)} placeholder="Anything this employee should always know or do." />
+      </label>
+      {mode === "create" && (
+        <label className="tick">
+          <input type="checkbox" checked={v.isFloorManager} disabled={hasManager} onChange={(e) => set("isFloorManager", e.target.checked)} />
+          Floor manager {hasManager && <span className="muted">(there is one already)</span>}
+        </label>
+      )}
+      {mode === "edit" && v.isFloorManager && <p className="muted small">This employee is the floor manager.</p>}
+      {mode === "edit" && <p className="muted small">Changes reach the employee on its next turn.</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="form-actions">
+        <button className="primary" type="submit" disabled={busy}>{busy ? "Saving…" : saveLabel}</button>
+        <button type="button" onClick={onCancel} disabled={busy}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+function valuesOf(e: EmployeeView): EmployeeValues {
+  return {
+    name: e.name, role: e.role, instructions: e.instructions, model: e.model, reportsTo: e.reportsTo,
+    project: e.project ?? "", isFloorManager: e.isFloorManager, status: e.status,
+  };
+}
+
+export function EmployeesPage({ floor, editing, refresh }: {
+  floor: Floor;
+  /** From the address: "new", an employee id, or null for the list. */
+  editing: string | null;
+  refresh: () => Promise<void>;
+}) {
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState("");
+  const nameOf = (id: string) => (id === "owner" ? "Owner" : floor.employees.find((e) => e.id === id)?.name ?? id);
+
+  if (editing === "new") {
+    return (
+      <div className="page">
+        <h1>New employee</h1>
+        <EmployeeForm
+          mode="create"
+          initial={EMPTY_EMPLOYEE}
+          floor={floor}
+          saveLabel="Create"
+          onCancel={() => go("#/employees")}
+          onSave={async (v) => {
+            const made = await api.post<EmployeeView>("/api/employees", {
+              name: v.name, role: v.role, instructions: v.instructions, model: v.model.trim(), reportsTo: v.reportsTo,
+              project: v.project || null, isFloorManager: v.isFloorManager,
+            });
+            await refresh();
+            go(chatHash(made.id));
+          }}
+        />
+      </div>
+    );
+  }
+
+  if (editing) {
+    const e = floor.employees.find((x) => x.id === editing);
+    if (!e) {
+      return (
+        <div className="page">
+          <p>There is no employee “{editing}” on the floor. It may be archived.</p>
+          <p><a href="#/employees">Back to the list</a></p>
+        </div>
+      );
+    }
+    const before = valuesOf(e);
+    return (
+      <div className="page">
+        <h1>Edit {e.name}</h1>
+        <EmployeeForm
+          key={e.id}
+          mode="edit"
+          initial={before}
+          selfId={e.id}
+          floor={floor}
+          saveLabel="Save"
+          onCancel={() => go("#/employees")}
+          onSave={async (v) => {
+            // Send only what changed, so nothing else is touched.
+            const change: Record<string, unknown> = {};
+            if (v.name.trim() !== before.name) change.name = v.name.trim();
+            if (v.role.trim() !== before.role) change.role = v.role.trim();
+            if (v.instructions !== before.instructions) change.instructions = v.instructions;
+            if (v.model.trim() && v.model.trim() !== before.model) change.model = v.model.trim();
+            if (v.reportsTo !== before.reportsTo) change.reportsTo = v.reportsTo;
+            if (v.project !== before.project) change.project = v.project || null;
+            if (v.status !== before.status) change.status = v.status;
+            if (Object.keys(change).length) await api.patch(`/api/employees/${encodeURIComponent(e.id)}`, change);
+            await refresh();
+            go("#/employees");
+          }}
+        />
+      </div>
+    );
+  }
+
+  const remove = async (id: string, name: string) => {
+    if (!window.confirm(`Delete ${name} for good? Its memory, notes and whole conversation are removed and cannot be brought back. Commits in its working copy are kept on its git branch. To keep everything, archive it instead.`)) return;
+    setBusy(id);
+    setError("");
+    try {
+      const r = await api.del<{ deleted: string; branch: string | null }>(`/api/employees/${encodeURIComponent(id)}`);
+      await refresh();
+      if (r.branch) window.alert(`${name} is deleted. Its work is kept on the git branch ${r.branch}.`);
+    } catch (e) {
+      setError(`Could not delete ${name}: ${errorText(e)}`);
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const bringBack = async (id: string, name: string) => {
+    setBusy(id);
+    setError("");
+    try {
+      await api.patch(`/api/employees/${encodeURIComponent(id)}`, { status: "active" });
+      await refresh();
+    } catch (e) {
+      setError(`Could not bring ${name} back: ${errorText(e)}`);
+    } finally {
+      setBusy("");
+    }
+  };
+
+  return (
+    <div className="page wide">
+      <div className="page-head">
+        <h1>Employees</h1>
+        <a className="button primary" href="#/employees/new">New employee</a>
+      </div>
+      {error && <p className="error" role="alert">{error}</p>}
+      {floor.employees.length === 0 ? <p className="muted">No employees yet.</p> : (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Name</th><th>Role</th><th>State</th><th>Reports to</th><th>Model</th><th>Project</th><th>Turns</th><th>Last turn</th><th /></tr>
+            </thead>
+            <tbody>
+              {floor.employees.map((e) => (
+                <tr key={e.id}>
+                  <td>
+                    <a href={chatHash(e.id)}>{e.name}</a>
+                    {e.isFloorManager && <span className="tag">manager</span>}
+                    {e.kind === "temp" && <span className="tag">temp</span>}
+                  </td>
+                  <td>{e.role}</td>
+                  <td className="nowrap"><StateDot live={e.live} /> {e.live}</td>
+                  <td>{nameOf(e.reportsTo)}</td>
+                  <td>{e.model}</td>
+                  <td>{e.project ?? <span className="muted">none</span>}</td>
+                  <td className="num">{e.turns}</td>
+                  <td className="nowrap">{e.lastTurnAt ? when(e.lastTurnAt) : <span className="muted">never</span>}</td>
+                  <td className="nowrap">
+                    <a href={`#/employees/${encodeURIComponent(e.id)}`}>Edit</a>{" "}
+                    <button className="danger small" disabled={busy === e.id} onClick={() => void remove(e.id, e.name)}>Delete</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <details className="fold">
+        <summary>Archived ({floor.archived.length})</summary>
+        {floor.archived.length === 0 ? <p className="muted">Nobody is archived.</p> : (
+          <ul className="plain-list">
+            {floor.archived.map((a) => (
+              <li key={a.id}>
+                <span>
+                  <a href={chatHash(a.id)}>{a.name}</a>{a.kind === "temp" && <span className="tag">temp</span>}{" "}
+                  <span className="muted small">{a.role} · {a.turns} turn{a.turns === 1 ? "" : "s"}{a.lastTurnAt ? ` · last ${when(a.lastTurnAt)}` : ""}</span>
+                </span>
+                <span className="nowrap">
+                  <button disabled={busy === a.id} onClick={() => void bringBack(a.id, a.name)}>Bring back</button>{" "}
+                  <button className="danger small" disabled={busy === a.id} onClick={() => void remove(a.id, a.name)}>Delete</button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </details>
+    </div>
+  );
+}

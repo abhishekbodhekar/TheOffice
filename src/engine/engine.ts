@@ -115,6 +115,14 @@ export class Engine {
     return true;
   }
 
+  /** Cut an employee's running turn and wait until it has fully ended. */
+  async endTurn(employeeId: string): Promise<void> {
+    const r = this.running.get(employeeId);
+    if (!r) return;
+    this.cut(r, "owner");
+    await r.done.catch(() => {});
+  }
+
   private cut(r: Running, why: Cut): void {
     r.cut ??= why;
     r.abort.abort();
@@ -478,7 +486,7 @@ export class Engine {
       const until = new Date(resetsAt ? resetsAt + 30_000 : Date.now() + 15 * 60_000).toISOString();
       rec({ ...stamp(), type: "turn_failed", error: `the Claude plan's usage limit was reached; the floor is paused until ${until}`, interrupted: true });
       store.setState(id, { lock: null, lastTurnAt: nowIso(), redeliver: again });
-      store.setPause({ until, reason: "the Claude plan's usage limit was reached" });
+      if (store.pause()?.by !== "owner") store.setPause({ until, reason: "the Claude plan's usage limit was reached" }); // the owner's pause stands
       store.log("floor-paused", { until, employee: id });
       return;
     }

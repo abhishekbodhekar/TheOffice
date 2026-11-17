@@ -1,0 +1,264 @@
+// The frame of the app: login check, the top bar, the team column, banners, and which page shows in the main area.
+// It owns the two things every page needs fresh (the floor and what waits on the owner) and refetches them
+// when the server says something changed.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, errorText, setLoggedOutHandler, when, type Asks, type Floor } from "./api.ts";
+import { onLive, startLive, stopLive } from "./live.ts";
+import { Tree } from "./Tree.tsx";
+import { Chat } from "./Chat.tsx";
+import { Feed } from "./Feed.tsx";
+import { AsksPage } from "./Asks.tsx";
+import { EmployeesPage } from "./Employees.tsx";
+import { SettingsPage } from "./Settings.tsx";
+
+// ---- the address after the # says which page shows, so a reload shows the same thing ----
+
+export interface Route {
+  page: "chat" | "feed" | "asks" | "employees" | "settings";
+  /** The parts after the page name, e.g. an employee id and a session id. */
+  parts: string[];
+  query: URLSearchParams;
+}
+
+function readRoute(): Route {
+  const raw = location.hash.replace(/^#\/?/, "");
+  const [pathPart = "", queryPart = ""] = raw.split("?");
+  const parts = pathPart.split("/").filter(Boolean).map((p) => { try { return decodeURIComponent(p); } catch { return p; } });
+  const first = parts[0];
+  const page = first === "feed" || first === "asks" || first === "employees" || first === "settings" ? first : "chat";
+  return { page, parts: parts.slice(1), query: new URLSearchParams(queryPart) };
+}
+
+export function go(hash: string): void {
+  location.hash = hash;
+}
+
+export function chatHash(employee: string, session?: string | null): string {
+  return `#/chat/${encodeURIComponent(employee)}${session ? `/${encodeURIComponent(session)}` : ""}`;
+}
+
+// ---- login ----
+
+function Login({ onDone }: { onDone: () => void }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [ownerSet, setOwnerSet] = useState(true);
+
+  useEffect(() => {
+    api.get<{ ownerSet: boolean }>("/api/me").then((m) => setOwnerSet(m.ownerSet)).catch(() => {});
+  }, []);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await api.post("/api/login", { username, password });
+      onDone();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="login">
+      <form className="login-box" onSubmit={submit}>
+        <h1>The Office</h1>
+        {!ownerSet && <p className="note warn">No owner login is set up yet. Start the server once with OFFICE_USER and OFFICE_PASSWORD set.</p>}
+        <label>
+          Username
+          <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoFocus required />
+        </label>
+        <label>
+          Password
+          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
+        </label>
+        {error && <p className="error" role="alert">{error}</p>}
+        <button className="primary" type="submit" disabled={busy}>{busy ? "Logging in…" : "Log in"}</button>
+      </form>
+    </div>
+  );
+}
+
+// ---- the app ----
+
+export function App() {
+  const [auth, setAuth] = useState<"checking" | "out" | "in">("checking");
+  const [floor, setFloor] = useState<Floor | null>(null);
+  const [asks, setAsks] = useState<Asks | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [connected, setConnected] = useState(false);
+  /** Goes up by one each time the server says something changed; pages refetch their own data when it does. */
+  const [tick, setTick] = useState(0);
+  const [route, setRoute] = useState<Route>(readRoute);
+  const [drawer, setDrawer] = useState(false);
+  const [actionError, setActionError] = useState("");
+  const timer = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    const onHash = () => { setRoute(readRoute()); setDrawer(false); };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  useEffect(() => {
+    setLoggedOutHandler(() => setAuth("out"));
+    api.get<{ loggedIn: boolean }>("/api/me")
+      .then((m) => setAuth(m.loggedIn ? "in" : "out"))
+      .catch(() => setAuth("out"));
+  }, []);
+
+  const refresh = useCallback(async () => {
+    try {
+      const [f, a] = await Promise.all([api.get<Floor>("/api/floor"), api.get<Asks>("/api/asks")]);
+      setFloor(f);
+      setAsks(a);
+      setLoadError("");
+    } catch (e) {
+      setLoadError(errorText(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (auth !== "in") return;
+    const refetch = () => { void refresh(); setTick((t) => t + 1); };
+    const off = onLive((m) => {
+      if (m.type === "open") { setConnected(true); refetch(); }
+      else if (m.type === "closed") setConnected(false);
+      else if (m.type === "changed" && timer.current === undefined) {
+        // Many changes close together make one refetch, about 300 ms after the first.
+        timer.current = window.setTimeout(() => { timer.current = undefined; refetch(); }, 300);
+      }
+    });
+    void refresh();
+    startLive();
+    return () => {
+      off();
+      stopLive();
+      window.clearTimeout(timer.current);
+      timer.current = undefined;
+      setConnected(false);
+    };
+  }, [auth, refresh]);
+
+  const logout = async () => {
+    setActionError("");
+    try {
+      await api.post("/api/logout");
+      setFloor(null);
+      setAsks(null);
+      setAuth("out");
+    } catch (e) {
+      setActionError(`Could not log out: ${errorText(e)}`);
+    }
+  };
+
+  if (auth === "checking") return <div className="center muted">Loading…</div>;
+  if (auth === "out") return <Login onDone={() => setAuth("in")} />;
+
+  const employees = floor?.employees ?? [];
+  const chosen = route.page === "chat"
+    ? (route.parts[0] ?? employees.find((e) => e.isFloorManager)?.id ?? employees[0]?.id ?? null)
+    : null;
+  const chosenEmployee = chosen ? [...employees, ...(floor?.archived ?? [])].find((e) => e.id === chosen) ?? null : null;
+  const waiting = floor?.waitingOnOwner ?? 0;
+
+  const link = (page: Route["page"], label: string, badge?: number) => (
+    <a href={page === "chat" ? "#/" : `#/${page}`} className={route.page === page ? "on" : ""}>
+      {label}
+      {badge ? <span className="badge" aria-label={`${badge} waiting`}>{badge}</span> : null}
+    </a>
+  );
+
+  let main: React.ReactNode;
+  if (!floor || !asks) {
+    main = <div className="page"><p className="muted">{loadError ? "" : "Loading…"}</p></div>;
+  } else if (route.page === "feed") {
+    main = <Feed floor={floor} tick={tick} query={route.query} />;
+  } else if (route.page === "asks") {
+    main = <AsksPage floor={floor} asks={asks} refresh={refresh} />;
+  } else if (route.page === "employees") {
+    main = <EmployeesPage floor={floor} editing={route.parts[0] ?? null} refresh={refresh} />;
+  } else if (route.page === "settings") {
+    main = <SettingsPage floor={floor} tick={tick} refresh={refresh} />;
+  } else if (chosenEmployee) {
+    const session = route.parts[1] ?? null;
+    main = (
+      <Chat
+        key={`${chosenEmployee.id}|${session ?? ""}`}
+        employee={chosenEmployee}
+        session={session && session !== chosenEmployee.sessionId ? session : null}
+        floor={floor}
+        refresh={refresh}
+      />
+    );
+  } else if (chosen) {
+    main = (
+      <div className="page">
+        <p>There is no employee “{chosen}” on the floor. It may be archived.</p>
+        <p><a href="#/employees">See all employees</a></p>
+      </div>
+    );
+  } else {
+    main = (
+      <div className="page">
+        <h1>Nobody works here yet</h1>
+        <p>Create the first employee to start. Tick “floor manager” for the one you will talk to most.</p>
+        <p><a className="button primary" href="#/employees/new">Create an employee</a></p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <button className="menu-btn" onClick={() => setDrawer((d) => !d)} aria-expanded={drawer} aria-controls="team">Team</button>
+        <a className="brand" href="#/">The Office</a>
+        <nav>
+          {link("chat", "Floor")}
+          {link("feed", "Feed")}
+          {link("asks", "Asks", waiting)}
+          {link("employees", "Employees")}
+          {link("settings", "Settings")}
+        </nav>
+        <span className={`conn ${connected ? "ok" : "off"}`} title={connected ? "Live updates are on" : "Trying to reconnect to the server"}>
+          {connected ? "Live" : "Reconnecting…"}
+        </span>
+        <button onClick={logout}>Log out</button>
+      </header>
+
+      {loadError && <div className="banner bad" role="alert">Could not load the floor: {loadError}</div>}
+      {actionError && <div className="banner bad" role="alert">{actionError}</div>}
+      {floor?.pause && (
+        <div className="banner warn" role="status">
+          {floor.pause.by === "owner"
+            ? <>You paused the floor{floor.pause.reason && floor.pause.reason !== "paused by the owner" ? `: ${floor.pause.reason}` : "."} No turns start until you resume it.</>
+            : <>The floor is paused until {when(floor.pause.until)}{floor.pause.reason ? `: ${floor.pause.reason}` : "."} No turns start until then.</>}
+          {" "}
+          <button
+            onClick={() => {
+              api.post("/api/floor/resume").then(refresh, (e) => setActionError(`Could not resume the floor: ${errorText(e)}`));
+            }}
+          >Resume now</button>
+        </div>
+      )}
+      {floor && !floor.tokenSet && (
+        <div className="banner warn" role="status">
+          The Claude login token is not set on the server, so employees cannot work. Set CLAUDE_CODE_OAUTH_TOKEN and start the server again.
+        </div>
+      )}
+
+      <div className="body">
+        <aside id="team" className={`team${drawer ? " open" : ""}`}>
+          {floor ? <Tree floor={floor} selected={chosen} /> : <p className="muted pad">Loading…</p>}
+        </aside>
+        {drawer && <div className="scrim" onClick={() => setDrawer(false)} />}
+        <main>{main}</main>
+      </div>
+    </div>
+  );
+}

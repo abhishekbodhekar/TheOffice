@@ -46,6 +46,10 @@ const KINDS: Record<string, string> = {
   ".html": "text/html", ".log": "text/plain",
 };
 
+export interface FloorPause { until: string; reason: string; by?: "owner" }
+/** The `until` of a pause that only the owner ends. */
+export const NO_END = "9999-12-31T00:00:00.000Z";
+
 export class Store {
   readonly root: string;
 
@@ -158,6 +162,29 @@ export class Store {
     return next;
   }
 
+  /**
+   * Take an employee off the books for good: its folder, its sessions and its schedules go.
+   * Whoever reported to it now reports to its manager. Messages it sent stay in the feed.
+   */
+  dropEmployee(id: string): Employee {
+    const all = this.employees();
+    const gone = all.find((e) => e.id === id);
+    if (!gone) throw new Error(`no such employee: ${id}`);
+    const rest = all.filter((e) => e.id !== id).map((e) => (e.reportsTo === id ? { ...e, reportsTo: gone.reportsTo } : e));
+    writeJson(this.p("registry.json"), { employees: rest });
+    for (const e of rest) if (all.find((a) => a.id === e.id)!.reportsTo === id) this.writeIdentity(e);
+    this.saveSchedules(this.schedules().filter((s) => s.employee !== id));
+    // Nothing of it may keep waiting on the owner.
+    const at = nowIso();
+    for (const h of this.hireRequests()) if (h.from === id && h.status === "open") this.saveHire({ ...h, status: "declined", answer: "the employee who asked was deleted", answeredAt: at });
+    for (const a of this.askRequests()) if (a.from === id && a.status === "open") this.saveAsk({ ...a, status: "answered", answer: "(the employee who asked was deleted)", answeredAt: at });
+    for (const p of this.permissionRequests()) if (p.from === id && p.status === "open") this.savePermission({ ...p, status: "expired", answeredAt: at });
+    fs.rmSync(this.employeeDir(id), { recursive: true, force: true });
+    fs.rmSync(this.p("claude-home", "projects", id), { recursive: true, force: true });
+    this.log("employee-deleted", { employee: id, name: gone.name, by: "owner" });
+    return gone;
+  }
+
   private writeIdentity(e: Employee): void {
     const boss = e.reportsTo === "owner" ? "the owner" : (this.employee(e.reportsTo)?.name ?? e.reportsTo);
     const text = [
@@ -235,14 +262,23 @@ export class Store {
   }
 
   // ---- floor pause, schedules, owner commands ----
-  /** Set when the Claude plan's usage limit is reached: no turn starts before `until`. */
-  pause(): { until: string; reason: string } | null {
-    return readJson<{ until: string; reason: string } | null>(this.p("pause.json"), null);
+  /** No turn starts before `until`. Set when the Claude plan's usage limit is reached, or by the owner (`by: "owner"`, no end). */
+  pause(): FloorPause | null {
+    return readJson<FloorPause | null>(this.p("pause.json"), null);
   }
 
-  setPause(p: { until: string; reason: string } | null): void {
+  setPause(p: FloorPause | null): void {
     if (p) writeJson(this.p("pause.json"), p);
     else fs.rmSync(this.p("pause.json"), { force: true });
+  }
+
+  /** The time up to which the owner has seen the mail sent to them. */
+  ownerSeen(): string {
+    return readJson<{ until: string }>(this.p("owner-seen.json"), { until: "" }).until;
+  }
+
+  setOwnerSeen(until: string): void {
+    writeJson(this.p("owner-seen.json"), { until });
   }
 
   schedules(): Schedule[] {
