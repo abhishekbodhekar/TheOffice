@@ -185,6 +185,8 @@ export interface Usage {
   cacheWrite: number;
 }
 
+export type PermissionLevel = "ask" | "auto" | "all";
+
 export interface OfficeSettings {
   formatVersion: number;
   /** Most turns that may run at once. */
@@ -192,6 +194,12 @@ export interface OfficeSettings {
   /** Largest attached file, in bytes. */
   maxUploadBytes: number;
   defaultModel: string;
+  /**
+   * How tool calls are checked. "ask": everyday commands run, the rest is a question to the owner.
+   * "auto": Claude Code's own classifier decides each call and asks the owner only when it cannot.
+   * "all": nothing is checked or asked (Claude Code's bypass mode).
+   */
+  permissions: PermissionLevel;
   /** How long a permission question waits for the owner before it is denied. */
   permissionTimeoutMs: number;
   /** Everyday commands every employee may run without asking. */

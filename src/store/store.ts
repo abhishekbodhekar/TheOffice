@@ -15,6 +15,7 @@ const DEFAULT_SETTINGS: OfficeSettings = {
   runSlots: 6,
   maxUploadBytes: 50 * 1024 * 1024,
   defaultModel: "sonnet",
+  permissions: "ask",
   permissionTimeoutMs: 10 * 60_000,
   allowedCommands: [
     "git", "npm", "npx", "node", "pnpm", "yarn", "tsc", "python", "python3", "pip", "pytest", "make", "cargo", "go",

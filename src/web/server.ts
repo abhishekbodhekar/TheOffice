@@ -27,7 +27,7 @@ const TYPES: Record<string, string> = {
 };
 /** Settings the owner may change from the browser. */
 const SETTING_KEYS: (keyof OfficeSettings)[] = [
-  "runSlots", "maxUploadBytes", "defaultModel", "permissionTimeoutMs", "allowedCommands", "tempsPerEmployee", "tempsFloor",
+  "runSlots", "maxUploadBytes", "defaultModel", "permissions", "permissionTimeoutMs", "allowedCommands", "tempsPerEmployee", "tempsFloor",
   "loopLimit", "errorLimit", "outputTokensPerMinute", "stallMs", "compactAt200k", "compactAt1m", "compactEveryMs",
 ];
 
@@ -445,6 +445,10 @@ export class WebServer {
           if (!Array.isArray(body[k]) || body[k].some((c: unknown) => typeof c !== "string" || !/^[\w./-]+$/.test(c))) bad("allowedCommands is a list of command names");
           cur[k] = body[k];
         } else if (k === "defaultModel") cur[k] = String(body[k]);
+        else if (k === "permissions") {
+          if (!["ask", "auto", "all"].includes(body[k])) bad("permissions is one of ask, auto, all");
+          cur[k] = body[k];
+        }
         else {
           const n = Number(body[k]);
           if (!Number.isFinite(n) || n < 1) bad(`${k} must be a number of 1 or more`);

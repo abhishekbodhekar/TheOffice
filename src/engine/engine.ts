@@ -292,6 +292,7 @@ export class Engine {
     const outcome = await this.runtime.runTurn({
       employeeId: id, cwd: work.cwd, configDir: store.claudeHome(), resume: sessionId, model: emp.model,
       extraDirs: work.cwd === store.employeeDir(id) ? [] : [store.employeeDir(id)],
+      permissions: store.settings().permissions,
       askPermission: (tool, input, sig) => askPermission(store, emp, tool, input, sig),
       prompt: mode === "compact" ? `/compact ${KEEP_NOTE}` : `[The Office] Your folder: ${store.employeeDir(id)}\n\n${CLEAR_TEXT}`,
       allowedTools: mode === "compact" ? [] : BASE_TOOLS,
@@ -416,6 +417,7 @@ export class Engine {
       employeeId: id,
       cwd: work.cwd,
       extraDirs: work.cwd === store.employeeDir(id) ? [] : [store.employeeDir(id)],
+      permissions: store.settings().permissions,
       askPermission: (tool, input, sig) => askPermission(store, emp, tool, input, sig),
       configDir: store.claudeHome(),
       prompt: wakePrompt(body, store.employeeDir(id), floor, nowIso(), work),

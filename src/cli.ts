@@ -30,6 +30,7 @@ const HELP = `office: run a lasting team of AI agents.
   office deny PERM_ID ["reason"]            deny it
   office delete ID                          remove an employee for good (its branch is kept when it holds work)
   office pause ["reason"] | office resume   stop handing out turns on the whole floor, and start again
+  office permissions [ask|auto|all]         how tool calls are checked: ask the owner, Claude Code's classifier, or no checks
   office interrupt ID                       cut an employee's running turn
   office compact ID                         shrink its context before its next turn
   office clear ID                           end its session and start a fresh one from its handoff notes
@@ -184,6 +185,13 @@ async function main() {
       const branch = retireWorkspace(store, e);
       store.dropEmployee(e.id);
       return console.log(`${e.name} (${e.id}) is deleted.${branch ? ` Its work is kept on the git branch ${branch} of project ${e.project}.` : ""}`);
+    }
+    case "permissions": {
+      if (!rest[0]) return console.log(store.settings().permissions);
+      if (!["ask", "auto", "all"].includes(rest[0])) fail("permissions is one of ask, auto, all");
+      store.saveSettings({ ...store.settings(), permissions: rest[0] as "ask" | "auto" | "all" });
+      store.log("settings-changed", { by: "owner", permissions: rest[0] });
+      return console.log(`Permissions are now "${rest[0]}". Each employee follows it from its next turn.`);
     }
     case "pause":
       store.setPause({ until: NO_END, reason: rest[0] || "paused by the owner", by: "owner" });

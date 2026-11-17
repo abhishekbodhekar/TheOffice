@@ -27,8 +27,10 @@ this file needs the owner's word.
     checked against the official documents or a test before the design relies on it.
 11. **Core complete before extras.** A feature in scope is built whole, with its
     failure paths and tests. A feature out of scope is not half built.
-12. **Never bypass permissions.** No session runs with permission checks switched
-    off. What the rules do not allow goes to the owner as a question.
+12. **Permissions are the owner's switch.** The default asks the owner about what
+    the rules do not allow. Only the owner may loosen it, in Settings, to Claude
+    Code's classifier ("auto") or to no checks at all ("all"). No code path and no
+    employee changes the level.
 13. **The runtime is replaceable.** Everything that touches the Agent SDK sits
     behind one adapter. The rest of the code knows employees, turns and messages.
 14. **Ideas may be borrowed, code may not.** The design follows what was learned from

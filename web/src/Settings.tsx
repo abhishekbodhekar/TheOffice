@@ -51,6 +51,7 @@ function Limits({ view, onSaved }: { view: SettingsView; onSaved: () => Promise<
   };
   const [boxes, setBoxes] = useState<Record<string, string>>(start);
   const [model, setModel] = useState(view.settings.defaultModel);
+  const [level, setLevel] = useState(view.settings.permissions);
   const [commands, setCommands] = useState(view.settings.allowedCommands.join("\n"));
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
@@ -72,6 +73,10 @@ function Limits({ view, onSaved }: { view: SettingsView; onSaved: () => Promise<
     }
     if (!model.trim()) { setError("The default model cannot be empty."); return; }
     if (model.trim() !== view.settings.defaultModel) body.defaultModel = model.trim();
+    if (level !== view.settings.permissions) {
+      if (level === "all" && !window.confirm("Run every employee with no permission checks? They can then run any command the server's user can, without asking you.")) return;
+      body.permissions = level;
+    }
     const list = commands.split("\n").map((c) => c.trim()).filter(Boolean);
     if (list.join("\n") !== view.settings.allowedCommands.join("\n")) body.allowedCommands = list;
     setBusy(true);
@@ -108,6 +113,18 @@ function Limits({ view, onSaved }: { view: SettingsView; onSaved: () => Promise<
           </div>
         </fieldset>
       ))}
+      <fieldset>
+        <legend>Permissions</legend>
+        <label>
+          How tool calls are checked
+          <select value={level} onChange={(e) => { setLevel(e.target.value as typeof level); setSaved(false); }}>
+            <option value="ask">Ask me: everyday commands run, anything else is a question to me</option>
+            <option value="auto">Auto: Claude Code's own classifier decides, and asks me only when unsure</option>
+            <option value="all">All: no checks and no questions</option>
+          </select>
+          <span className="help">Applies to every employee from its next turn. With “All”, an employee can run any command the server's user can.</span>
+        </label>
+      </fieldset>
       <fieldset>
         <legend>Defaults</legend>
         <div className="form-grid">

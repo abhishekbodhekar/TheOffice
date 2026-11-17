@@ -81,7 +81,9 @@ export class ClaudeRuntime implements Runtime {
           cwd: req.cwd,
           env,
           model: req.model,
-          permissionMode: "acceptEdits",
+          // The owner chooses the level in Settings. "all" is Claude Code's bypass mode: nothing is asked.
+          ...(req.permissions === "all" ? { permissionMode: "bypassPermissions" as const, allowDangerouslySkipPermissions: true }
+            : { permissionMode: req.permissions === "auto" ? "auto" as const : "acceptEdits" as const }),
           allowedTools: req.allowedTools,
           settingSources: [],
           systemPrompt: { type: "preset", preset: "claude_code", append: req.standing },
@@ -90,7 +92,7 @@ export class ClaudeRuntime implements Runtime {
           ...(req.resume ? { resume: req.resume } : {}),
           ...(req.tools.length ? { mcpServers: { office: toolServer(req.tools) } } : {}),
           additionalDirectories: req.extraDirs,
-          // What the rules do not allow goes to the owner. Checks are never switched off.
+          // What the rules (or, in "auto", the classifier) do not settle goes to the owner.
           canUseTool: async (toolName, input, o) => {
             const d = await req.askPermission(toolName, input, o.signal);
             return d.allow ? { behavior: "allow" as const, updatedInput: input } : { behavior: "deny" as const, message: d.message };
