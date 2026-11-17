@@ -260,3 +260,25 @@ test("delete an employee, pause and resume the floor, and make, list and downloa
   assert.equal((await o.api("GET", "/api/floor")).body.waitingOnOwner, 0);
   await o.stop();
 });
+
+test("permissions per employee: its own level, changed mid-way, and back to the office setting", async () => {
+  const o = await office();
+  await o.login();
+  const made = (await o.api("POST", "/api/employees", { name: "Asha", role: "Builder" })).body;
+  const level = async () => {
+    const before = o.rt.calls.length;
+    await o.api("POST", `/api/employees/${made.id}/say`, { text: "go" });
+    for (let i = 0; i < 200 && o.rt.calls.length === before; i++) await sleep(10);
+    return o.rt.calls.at(-1)!.permissions;
+  };
+  assert.equal(await level(), "ask", "the office setting");
+  assert.equal((await o.api("PATCH", `/api/employees/${made.id}`, { permissions: "auto" })).status, 200);
+  assert.equal(await level(), "auto", "its own level from the next turn");
+  assert.equal((await o.api("PATCH", `/api/employees/${made.id}`, { permissions: "nonsense" })).status, 400);
+  await o.api("PATCH", `/api/employees/${made.id}`, { permissions: "office" });
+  assert.equal(o.store.employee(made.id)!.permissions, undefined);
+  assert.equal(await level(), "ask");
+  o.store.ensureFloorManager();
+  assert.equal((await o.api("PATCH", "/api/employees/michael", { permissions: "all" })).status, 200, "the floor manager's level can be changed");
+  await o.stop();
+});

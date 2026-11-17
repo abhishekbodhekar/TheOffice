@@ -15,11 +15,27 @@ export interface EmployeeValues {
   project: string;
   isFloorManager: boolean;
   runtime: "sdk" | "terminal";
+  /** "" is the office setting. */
+  permissions: "" | "ask" | "auto" | "all";
   status: string;
 }
 
+function PermissionsPicker({ value, onChange }: { value: EmployeeValues["permissions"]; onChange: (v: EmployeeValues["permissions"]) => void }) {
+  return (
+    <label>
+      Permissions
+      <select value={value} onChange={(e) => onChange(e.target.value as EmployeeValues["permissions"])}>
+        <option value="">Same as the office setting</option>
+        <option value="ask">Ask: risky tool calls become a question to you</option>
+        <option value="auto">Auto: Claude Code's own checker decides</option>
+        <option value="all">All: no checks</option>
+      </select>
+    </label>
+  );
+}
+
 export const EMPTY_EMPLOYEE: EmployeeValues = {
-  name: "", role: "", instructions: "", model: "", reportsTo: "owner", project: "", isFloorManager: false, runtime: "sdk", status: "active",
+  name: "", role: "", instructions: "", model: "", reportsTo: "owner", project: "", isFloorManager: false, runtime: "sdk", permissions: "", status: "active",
 };
 
 export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, onCancel }: {
@@ -58,7 +74,7 @@ export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, 
     // The floor manager comes with the office and is fixed. Only its model is the owner's to change.
     return (
       <form className="form" onSubmit={submit}>
-        <p className="muted">{v.name} is the floor manager. It comes with the office: its name, role and instructions are fixed, and it cannot be deleted. You can change its model and how it runs.</p>
+        <p className="muted">{v.name} is the floor manager. It comes with the office: its name, role and instructions are fixed, and it cannot be deleted. You can change its model, how it runs and its permissions.</p>
         <div className="form-grid">
           <label>
             Model
@@ -71,6 +87,7 @@ export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, 
             <option value="terminal">Terminal (a live Claude Code terminal you can watch and type into)</option>
           </select>
         </label>
+          <PermissionsPicker value={v.permissions} onChange={(p) => set("permissions", p)} />
         </div>
         <label>
           Role
@@ -112,6 +129,7 @@ export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, 
             <option value="terminal">Terminal (a live Claude Code terminal you can watch and type into)</option>
           </select>
         </label>
+          <PermissionsPicker value={v.permissions} onChange={(p) => set("permissions", p)} />
         <label>
           Reports to
           <select value={v.reportsTo} onChange={(e) => set("reportsTo", e.target.value)}>
@@ -157,7 +175,7 @@ export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, 
 function valuesOf(e: EmployeeView): EmployeeValues {
   return {
     name: e.name, role: e.role, instructions: e.instructions, model: e.model, reportsTo: e.reportsTo,
-    project: e.project ?? "", isFloorManager: e.isFloorManager, runtime: e.runtime ?? "sdk", status: e.status,
+    project: e.project ?? "", isFloorManager: e.isFloorManager, runtime: e.runtime ?? "sdk", permissions: e.permissions ?? "", status: e.status,
   };
 }
 
@@ -184,7 +202,7 @@ export function EmployeesPage({ floor, editing, refresh }: {
           onSave={async (v) => {
             const made = await api.post<EmployeeView>("/api/employees", {
               name: v.name, role: v.role, instructions: v.instructions, model: v.model.trim(), reportsTo: v.reportsTo,
-              project: v.project || null, runtime: v.runtime,
+              project: v.project || null, runtime: v.runtime, permissions: v.permissions || undefined,
             });
             await refresh();
             go(chatHash(made.id));
@@ -227,6 +245,7 @@ export function EmployeesPage({ floor, editing, refresh }: {
             if (v.project !== before.project) change.project = v.project || null;
             if (v.status !== before.status) change.status = v.status;
             if (v.runtime !== before.runtime) change.runtime = v.runtime;
+            if (v.permissions !== before.permissions) change.permissions = v.permissions || "office";
             if (Object.keys(change).length) await api.patch(`/api/employees/${encodeURIComponent(e.id)}`, change);
             await refresh();
             go("#/employees");
@@ -285,6 +304,7 @@ export function EmployeesPage({ floor, editing, refresh }: {
                     {e.isFloorManager && <span className="tag">manager</span>}
                     {e.kind === "temp" && <span className="tag">temp</span>}
                     {e.runtime === "terminal" && <span className="tag">terminal</span>}
+                    {e.permissions && <span className="tag">{e.permissions}</span>}
                   </td>
                   <td>{e.role}</td>
                   <td className="nowrap"><StateDot live={e.live} /> {e.live}</td>

@@ -364,6 +364,7 @@ export class WebServer {
         name: String(body.name).trim(), role: String(body.role).trim(), instructions: String(body.instructions ?? ""),
         model: body.model || undefined, reportsTo: body.reportsTo || "owner", project: body.project || null,
         runtime: body.runtime === "terminal" ? "terminal" : undefined,
+        permissions: ["ask", "auto", "all"].includes(body.permissions) ? body.permissions : undefined,
       });
       return this.view(e);
     });
@@ -378,6 +379,11 @@ export class WebServer {
       if ("runtime" in body) {
         if (body.runtime !== "sdk" && body.runtime !== "terminal") bad("runtime is sdk or terminal");
         change.runtime = body.runtime;
+      }
+      if ("permissions" in body) {
+        // "office" (or nothing) goes back to the office setting.
+        if (body.permissions && !["ask", "auto", "all", "office"].includes(body.permissions)) bad("permissions is one of ask, auto, all, office");
+        change.permissions = body.permissions && body.permissions !== "office" ? body.permissions : undefined;
       }
       if (Array.isArray(body.allowedTools)) change.allowedTools = body.allowedTools.map(String);
       if (change.status && !["active", "paused", "stopped", "archived"].includes(change.status)) bad("bad status");

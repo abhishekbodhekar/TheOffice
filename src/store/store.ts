@@ -150,6 +150,7 @@ export class Store {
       status: "active",
       createdAt: nowIso(),
       ...(input.runtime === "terminal" ? { runtime: "terminal" as const } : {}),
+      ...(input.permissions ? { permissions: input.permissions } : {}),
       ...(input.startedBy ? { startedBy: input.startedBy } : {}),
       ...(input.objective ? { objective: input.objective } : {}),
     };
@@ -177,8 +178,8 @@ export class Store {
     if (i < 0) throw new Error(`no such employee: ${id}`);
     if (all[i]!.isFloorManager) {
       // The floor manager is fixed. The owner may change its model, and pause or start it; nothing else.
-      const fixed = Object.keys(change).filter((k) => !["model", "runtime", "status", "allowedTools"].includes(k));
-      if (fixed.length) throw new Error(`the floor manager's ${fixed.join(", ")} cannot be changed; only its model and how it runs can`);
+      const fixed = Object.keys(change).filter((k) => !["model", "runtime", "permissions", "status", "allowedTools"].includes(k));
+      if (fixed.length) throw new Error(`the floor manager's ${fixed.join(", ")} cannot be changed; only its model, how it runs and its permissions can`);
       if (change.status === "archived") throw new Error("the floor manager cannot be archived");
     } else if ((change as Partial<Employee>).isFloorManager) throw new Error("an employee cannot be made the floor manager");
     const next = { ...all[i]!, ...change };

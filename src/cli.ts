@@ -23,7 +23,7 @@ const HELP = `office: run a lasting team of AI agents.
   office init                               make the data folder, with Michael the floor manager in it
   office project add NAME [--git URL | --plain]   make a project: clone, new git repository, or plain folder
   office project list
-  office hire --name N --role "R" [--model M] [--reports-to ID] [--project P] [--instructions "T"] [--runtime sdk|terminal]
+  office hire --name N --role "R" [--model M] [--reports-to ID] [--project P] [--instructions "T"] [--runtime sdk|terminal] [--permissions ask|auto|all]
   office hire --request HIRE_ID [--name N] [--model M]   create the employee a hire request asked for
   office decline HIRE_ID ["reason"]         turn a hire request down
   office asks                               everything waiting on the owner
@@ -49,10 +49,16 @@ const HELP = `office: run a lasting team of AI agents.
   office sessions ID                        its current and past sessions
   office feed [--to owner] [--work W]       every message between employees, oldest first
   office reply MESSAGE_ID "text" [--type inform]   answer mail an employee sent to the owner
-  office set ID [--status active|paused|stopped|archived] [--reports-to ID|owner] [--role R] [--instructions T] [--model M] [--project P] [--runtime sdk|terminal]
+  office set ID [--status active|paused|stopped|archived] [--reports-to ID|owner] [--role R] [--instructions T] [--model M] [--project P] [--runtime sdk|terminal] [--permissions ask|auto|all|office]
   office serve                              run the office (needs CLAUDE_CODE_OAUTH_TOKEN)
 
 The data folder is OFFICE_DATA, or --data DIR, or ./data.`;
+
+function levelOf(v: string | undefined): "ask" | "auto" | "all" | undefined {
+  if (v === undefined || v === "office") return undefined;
+  if (v !== "ask" && v !== "auto" && v !== "all") fail("--permissions is one of ask, auto, all, office");
+  return v;
+}
 
 function runtimeOf(v: string | undefined): "sdk" | "terminal" | undefined {
   if (v === undefined) return undefined;
@@ -138,7 +144,7 @@ async function main() {
       const e = store.addEmployee({
         name, role, model: one("model"), instructions: one("instructions"),
         reportsTo: one("reports-to") ? need(one("reports-to")).id : "owner",
-        project: one("project") ?? null, runtime: runtimeOf(one("runtime")),
+        project: one("project") ?? null, runtime: runtimeOf(one("runtime")), permissions: levelOf(one("permissions")),
       });
       return console.log(e.id);
     }
@@ -332,6 +338,7 @@ async function main() {
       if (one("instructions")) change.instructions = one("instructions");
       if (one("model")) change.model = one("model");
       if (one("runtime")) change.runtime = runtimeOf(one("runtime"));
+      if (one("permissions")) change.permissions = levelOf(one("permissions"));
       if (one("project")) change.project = one("project") === "none" ? null : one("project");
       if (!Object.keys(change).length) fail("set needs something to change");
       store.updateEmployee(e.id, change as never);

@@ -12,6 +12,8 @@ export interface Employee {
   isFloorManager: boolean;
   /** How it runs: through the Agent SDK (the default), or as a live Claude Code terminal the owner can watch and type into. */
   runtime?: "sdk" | "terminal";
+  /** How this employee's tool calls are checked. Unset: the office setting. The owner may change it at any time; it holds from the next turn. */
+  permissions?: PermissionLevel;
   model: string;
   project: string | null;
   /** Extra tools this employee may use without asking. */

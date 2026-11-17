@@ -261,7 +261,8 @@ export class Engine {
       runtime: emp.runtime ?? "sdk",
       cwd: work.cwd,
       extraDirs: work.cwd === store.employeeDir(emp.id) ? [] : [store.employeeDir(emp.id)],
-      permissions: store.settings().permissions,
+      // Its own level if the owner set one; a temp follows whoever started it; otherwise the office setting.
+      permissions: emp.permissions ?? (emp.startedBy ? store.employee(emp.startedBy)?.permissions : undefined) ?? store.settings().permissions,
       askPermission: (tool, input, sig) => askPermission(store, emp, tool, input, sig),
       configDir: store.claudeHome(),
       resume,
