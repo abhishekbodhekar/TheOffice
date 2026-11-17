@@ -172,7 +172,7 @@ export class Engine {
       }
       if (st.waitingOn) continue; // held on a question to the owner; its mail waits
       const q = store.queue(emp.id);
-      if (!q.length) continue;
+      if (q.every((i) => i.quiet)) continue; // nothing, or only notices that wait for the next wake
       if (st.retryAt && Date.parse(st.retryAt) > now) continue;
       ready.push({ emp, mode: "work", oldest: q[0]!.time, owner: q.some((i) => i.source === "owner") });
     }
@@ -215,7 +215,7 @@ export class Engine {
           if (e.status !== "active") return false;
           const st = this.store.state(e.id);
           if (st.compactDue || st.clearDue) return true;
-          if (!this.store.queue(e.id).length) return false;
+          if (this.store.queue(e.id).every((i) => i.quiet)) return false;
           return !st.waitingOn && !(st.retryAt && Date.parse(st.retryAt) > Date.now());
         });
         if (!waiting) return;

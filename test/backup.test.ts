@@ -53,7 +53,7 @@ test("a backup restored at a different path brings back every employee, message,
   const { file, manifest } = await backup(store, { pidStarted: () => null });
   assert.ok(file.startsWith(store.p("backups")));
   assert.equal(manifest.counts.employees, 2);
-  assert.equal(manifest.counts.sessions, 2);
+  assert.equal(manifest.counts.sessions, 1); // Pam only: the notice to her manager does not start a turn
   assert.ok(manifest.counts.messages >= 2);
   assert.ok(manifest.leftOut.some((x) => x.endsWith("node_modules/")), "build folders are left out and named");
   assert.ok(!Object.keys(manifest.files).some((f) => f.startsWith("backups/") || f.includes("node_modules")));

@@ -209,12 +209,13 @@ export class Store {
   }
 
   // ---- queue (the inbox folder) ----
-  enqueue(id: string, item: { source: WakeSource; from: string; text: string; attachments?: Attachment[]; id?: string; message?: Message }): QueueItem {
+  enqueue(id: string, item: { source: WakeSource; from: string; text: string; attachments?: Attachment[]; id?: string; message?: Message; quiet?: boolean }): QueueItem {
     if (!this.employee(id)) throw new Error(`no such employee: ${id}`);
     const q: QueueItem = {
       id: item.id ?? newId("m"), source: item.source, from: item.from, text: item.text,
       attachments: item.attachments ?? [], time: nowIso(),
       ...(item.message ? { message: item.message } : {}),
+      ...(item.quiet ? { quiet: true } : {}),
     };
     writeJson(path.join(this.employeeDir(id), "inbox", `${q.id}.json`), q);
     this.log("queued", { employee: id, item: q.id, source: q.source, from: q.from });

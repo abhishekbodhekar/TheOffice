@@ -16,6 +16,8 @@ export interface SendInput {
   body: string;
   work?: string;
   replyTo?: string;
+  /** The office's own notices only: the receiver is not woken for it; it reads it at its next wake. */
+  quiet?: boolean;
 }
 
 export type SendResult = { ok: true; message: Message } | { ok: false; reason: string };
@@ -95,20 +97,23 @@ export function sendMessage(store: Store, fromId: string, input: SendInput): Sen
   };
   store.saveMessage(message);
   if (dest.id !== "owner") {
-    store.enqueue(dest.id, { id, source: "mail", from: fromId, text: body, message });
+    store.enqueue(dest.id, { id, source: "mail", from: fromId, text: body, message, quiet: fromId === "office" && Boolean(input.quiet) });
   }
   store.log("message", { id, from: fromId, to: dest.id, type, subject, work, thread: message.thread, hops });
   return { ok: true, message };
 }
 
-/** The owner speaks to an employee. If that employee has a manager, the manager is told. */
+/**
+ * The owner speaks to an employee. If that employee has a manager, the manager is told, quietly:
+ * the notice does not cost the manager a turn; it is in front of it at its next wake.
+ */
 export function ownerSay(store: Store, employeeId: string, text: string, attachments: Attachment[] = [], id = newId("m")): string {
   const emp = store.employee(employeeId);
   if (!emp) throw new Error(`no such employee: ${employeeId}`);
   store.enqueue(emp.id, { id, source: "owner", from: "owner", text, attachments });
   if (emp.reportsTo !== "owner" && store.employee(emp.reportsTo)) {
     sendMessage(store, "office", {
-      to: emp.reportsTo, type: "note", work: "owner-direct",
+      to: emp.reportsTo, type: "note", work: "owner-direct", quiet: true,
       subject: `The owner gave ${emp.name} work directly`,
       body: `The owner wrote to ${emp.name} (${emp.id}):\n\n${text}${attachments.length ? `\n\n(${attachments.length} file(s) attached)` : ""}\n\nThis is for your information. No reply is needed.`,
     });

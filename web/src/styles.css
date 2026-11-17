@@ -398,7 +398,10 @@ td button { padding: 1px 8px; }
 
 .said { padding: 3px 0; }
 .rich { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.prose { white-space: pre-wrap; overflow-wrap: anywhere; }
+.prose { display: flex; flex-direction: column; gap: 6px; overflow-wrap: anywhere; }
+.prose-text { white-space: pre-wrap; }
+.prose-head { font-weight: 650; margin-top: 4px; }
+.prose ul, .prose ol { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 2px; }
 .code-block, .mono-box {
   margin: 0;
   padding: 8px 10px;

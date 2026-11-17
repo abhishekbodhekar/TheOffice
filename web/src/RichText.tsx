@@ -1,4 +1,4 @@
-// Shows an employee's words: line breaks kept, `inline code`, **bold**, fenced code blocks, and nothing more.
+// Shows an employee's words: line breaks kept, `inline code`, **bold**, lists, # headings, fenced code blocks, and nothing more.
 // A path inside the data folder, or a backticked file name, becomes a link when the server says the file exists.
 import { useEffect, useState } from "react";
 import { api, fileUrl } from "./api.ts";
@@ -131,13 +131,62 @@ function inline(text: string, employee: string, dataRoot: string, key: string): 
   return out;
 }
 
+type Piece =
+  | { kind: "text"; text: string }
+  | { kind: "list"; ordered: boolean; items: string[] }
+  | { kind: "head"; text: string };
+
+const ITEM = /^\s{0,8}(?:[-*•]|(\d{1,3})[.)])\s+(.*)$/;
+
+/** Split prose into plain runs, lists (lines that start with -, * or 1.) and headings (# lines). */
+function pieces(text: string): Piece[] {
+  const out: Piece[] = [];
+  let run: string[] = [];
+  const flush = () => {
+    const joined = run.join("\n").replace(/^\n+|\n+$/g, "");
+    if (joined) out.push({ kind: "text", text: joined });
+    run = [];
+  };
+  for (const line of text.split("\n")) {
+    const item = ITEM.exec(line);
+    const head = /^#{1,6}\s+(.+)$/.exec(line);
+    const last = out[out.length - 1];
+    if (item) {
+      const ordered = item[1] !== undefined;
+      if (!run.length && last?.kind === "list" && last.ordered === ordered) last.items.push(item[2] ?? "");
+      else { flush(); out.push({ kind: "list", ordered, items: [item[2] ?? ""] }); }
+    } else if (head) {
+      flush();
+      out.push({ kind: "head", text: head[1] ?? "" });
+    } else if (/^\s{2,}\S/.test(line) && !run.length && last?.kind === "list") {
+      last.items[last.items.length - 1] += ` ${line.trim()}`; // a wrapped line of the item above
+    } else run.push(line);
+  }
+  flush();
+  return out;
+}
+
+function Prose({ text, employee, dataRoot, id }: { text: string; employee: string; dataRoot: string; id: string }) {
+  return (
+    <div className="prose">
+      {pieces(text).map((p, i) => {
+        const key = `${id}-${i}`;
+        if (p.kind === "head") return <div key={key} className="prose-head">{inline(p.text, employee, dataRoot, key)}</div>;
+        if (p.kind === "text") return <div key={key} className="prose-text">{inline(p.text, employee, dataRoot, key)}</div>;
+        const items = p.items.map((it, j) => <li key={j}>{inline(it, employee, dataRoot, `${key}-${j}`)}</li>);
+        return p.ordered ? <ol key={key}>{items}</ol> : <ul key={key}>{items}</ul>;
+      })}
+    </div>
+  );
+}
+
 export function RichText({ text, employee, dataRoot }: { text: string; employee: string; dataRoot: string }) {
   return (
     <div className="rich">
       {splitBlocks(text).map((b, i) =>
         b.kind === "code"
           ? <pre key={i} className="code-block" data-lang={b.lang || undefined}>{b.text}</pre>
-          : <div key={i} className="prose">{inline(b.text, employee, dataRoot, String(i))}</div>,
+          : <Prose key={i} text={b.text} employee={employee} dataRoot={dataRoot} id={String(i)} />,
       )}
     </div>
   );

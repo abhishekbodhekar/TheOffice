@@ -139,3 +139,27 @@ test("the wake names who is on the floor; the standing text holds no path, time 
   assert.ok(!call.standing.includes(store.root));
   assert.ok(!call.standing.includes("Jim"));
 });
+
+test("the note to a manager about the owner's direct work does not cost the manager a turn; it is read at its next wake", async () => {
+  const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "office-quiet-")));
+  store.init();
+  const jan = store.addEmployee({ name: "Jan", role: "Manager" });
+  const pam = store.addEmployee({ name: "Pam", role: "Builder", reportsTo: jan.id });
+  const rt = new FakeRuntime();
+  const engine = new Engine(store, rt, { procs: { pidStarted: () => null, killGroup: () => false } });
+  ownerSay(store, pam.id, "Paint the fence.");
+  await engine.settle();
+  assert.equal(store.state(pam.id).turns, 1);
+  assert.equal(store.state(jan.id).turns, 0, "the manager is not woken for the notice");
+  assert.equal(store.queue(jan.id).length, 1, "the notice waits in the manager's inbox");
+  sendMessage(store, pam.id, { to: jan.id, type: "inform", subject: "Fence painted", body: "Done.", work: "fence" });
+  await engine.settle();
+  const call = rt.calls.find((c) => c.employeeId === jan.id)!;
+  assert.match(call.prompt, /The owner gave Pam work directly[\s\S]*Paint the fence\./);
+  assert.match(call.prompt, /Fence painted/);
+  assert.equal(store.queue(jan.id).length, 0);
+  // A note an employee sends still wakes its receiver at once.
+  sendMessage(store, pam.id, { to: jan.id, type: "note", subject: "FYI", body: "The paint is dry.", work: "fence" });
+  await engine.settle();
+  assert.equal(store.state(jan.id).turns, 2);
+});

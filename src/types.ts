@@ -163,6 +163,8 @@ export interface QueueItem {
   text: string;
   attachments: Attachment[];
   time: string;
+  /** Does not start a turn by itself: it is read at the employee's next wake, whatever causes that. */
+  quiet?: boolean;
 }
 
 /** One line of an employee's conversation record. */
