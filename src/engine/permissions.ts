@@ -20,42 +20,73 @@ export function ruleFor(tool: string, input: Record<string, unknown>, allowed: s
   return tool;
 }
 
-/** Commands that only read. A chain made of nothing else is let through without a question. */
-const READ_ONLY = new Set([
-  "cd", "ls", "cat", "head", "tail", "grep", "rg", "wc", "pwd", "echo", "printf", "diff", "sort", "uniq", "which", "date",
-  "tr", "cut", "test", "true", "false", "basename", "dirname", "realpath", "stat", "du", "jq", "od", "xxd", "hexdump", "file",
-  "nl", "tree", "cmp", "column", "seq", "sha256sum", "shasum", "md5sum", "find", "sed", "git",
-]);
-const GIT_READS = new Set(["status", "log", "diff", "show", "rev-parse", "ls-files", "blame", "describe", "shortlog"]);
+const SHELL_WORDS = new Set(["for", "fi", "done", "export", "exit", "return", "local", "read", "shift", ":", "set", "unset", "wait"]);
+const LEADERS = /^(if|then|else|elif|do|while|until|!|time)\s+/;
+/** Commands that run the command named in their arguments. */
+const RUNNERS = new Set(["xargs", "env", "nohup", "timeout"]);
 
 /**
- * True when a shell line can only read: every command in the chain is a read-only one, nothing is written
- * to a file, and no other command is started from inside it. Claude Code asks about such chains even when
- * each command alone is allowed; the owner should not be woken for them.
+ * True when every command in a shell line is on the everyday list. Claude Code lets a single listed command
+ * through, but asks about the same commands chained, grouped or written with a heredoc; that question tells
+ * the owner nothing new, so such a line is allowed here. One command off the list, or anything this cannot
+ * read with confidence, and the owner is asked as before.
  */
-export function readsOnly(command: string): boolean {
-  if (command.length > 2000 || /[`\\]|\$\(|<\(|>\(/.test(command)) return false;
-  // Throwing output away is not writing.
-  const line = command.replace(/\d?>&\d|\d?>\s*\/dev\/null|&>\s*\/dev\/null/g, " ");
-  if (/[<>]/.test(line.replace(/'[^']*'|"[^"]*"/g, ""))) return false;
-  // Quoted text can hold a separator; take it out before splitting, keep a mark so words stay words.
-  const bare = line.replace(/'[^']*'|"[^"]*"/g, "Q");
-  if (/['"]/.test(bare)) return false; // an open quote
-  const parts = bare.split(/&&|\|\||[;|\n&]/).map((p) => p.trim()).filter(Boolean);
-  if (!parts.length) return false;
-  return parts.every((part) => {
-    const words = part.split(/\s+/);
-    const cmd = words[0]!;
-    if (!READ_ONLY.has(cmd)) return false;
-    if (cmd === "find") return !words.some((w) => /^-(exec|execdir|ok|okdir|delete|fprint|fprintf|fls)$/.test(w));
-    if (cmd === "sed") return words.includes("-n") && !words.some((w) => /^-[a-z]*i/.test(w) || w === "--in-place");
-    if (cmd === "git") {
-      const sub = words.slice(1).find((w) => !w.startsWith("-") && w !== "Q");
-      const afterC = words[1] === "-C" ? words[3] : sub;
-      return GIT_READS.has(afterC ?? "") || ((afterC === "branch") && words.slice(words.indexOf("branch") + 1).every((w) => /^(-a|-v|-vv|--show-current|--list|-r)$/.test(w)));
+export function everyday(command: string, allowed: string[]): boolean {
+  if (!command.trim() || command.length > 20_000) return false;
+  const ok = new Set(allowed);
+  // 1. Heredoc bodies are data, not commands.
+  const lines = command.replace(/\\\n/g, " ").split("\n");
+  const kept: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const tag = /<<-?\s*(['"]?)(\w+)\1/.exec(line);
+    if (!tag) { kept.push(line); continue; }
+    kept.push(line.replace(/<<-?\s*(['"]?)\w+\1/, " "));
+    const quoted = Boolean(tag[1]);
+    let j = i + 1;
+    while (j < lines.length && lines[j]!.trim() !== tag[2]) {
+      if (!quoted && /\$\(|`/.test(lines[j]!)) return false; // an unquoted heredoc runs what is inside $( )
+      j++;
     }
-    return true;
-  });
+    if (j >= lines.length) return false; // the heredoc never ends
+    i = j;
+  }
+  let text = kept.join("\n");
+  // 2. Quoted text is data too, unless double quotes hold a command to run.
+  text = text.replace(/'[^']*'/g, " Q ");
+  let bad = false;
+  text = text.replace(/"(?:[^"\\]|\\.)*"/g, (q) => { if (/\$\(|`/.test(q)) bad = true; return " Q "; });
+  if (bad || /['"\\]/.test(text)) return false;
+  // 3. A command inside $( ), backticks or a group is one more command to check.
+  text = text.replace(/\$\(|<\(|>\(|`/g, " ; ").replace(/[(){}]/g, " ");
+  // 4. Where output goes does not change which commands run.
+  text = text.replace(/\d*>>?\s*&?\s*[^\s;|&]+|&>\s*[^\s;|&]+|<\s*[^\s;|&]+/g, " ");
+  for (const raw of text.split(/&&|\|\||[;|&\n]/)) {
+    let part = raw.trim();
+    while (LEADERS.test(part)) part = part.replace(LEADERS, "");
+    const words = part.split(/\s+/).filter(Boolean);
+    while (words.length && /^\w+=/.test(words[0]!)) words.shift(); // NAME=value before a command
+    const cmd = words[0];
+    if (!cmd || SHELL_WORDS.has(cmd)) continue;
+    if (!ok.has(cmd)) return false;
+    if (RUNNERS.has(cmd)) {
+      const inner = words.slice(1).find((w) => !w.startsWith("-") && !/^\w+=/.test(w) && !/^\d+[smh]?$/.test(w));
+      if (inner && !ok.has(inner)) return false;
+    }
+    if (cmd === "find") {
+      if (words.includes("-delete")) return false;
+      for (let k = 0; k < words.length; k++) {
+        if (/^-(exec|execdir|ok|okdir)$/.test(words[k]!) && !ok.has(words[k + 1] ?? "")) return false;
+      }
+    }
+  }
+  return true;
+}
+
+/** The commands an employee may run without a question: the everyday list plus what the owner allowed it for good. */
+export function allowedFor(store: Store, emp: Employee): string[] {
+  const own = emp.allowedTools.map((t) => /^Bash\(([\w./-]+):\*\)$/.exec(t)?.[1]).filter((c): c is string => Boolean(c));
+  return [...store.settings().allowedCommands, ...own];
 }
 
 export type Decision = { allow: true } | { allow: false; message: string };
@@ -64,8 +95,8 @@ export type Decision = { allow: true } | { allow: false; message: string };
 export async function askPermission(
   store: Store, emp: Employee, tool: string, input: Record<string, unknown>, signal: AbortSignal, pollMs = 500,
 ): Promise<Decision> {
-  if (tool === "Bash" && typeof input.command === "string" && readsOnly(input.command)) {
-    store.log("permission-auto", { employee: emp.id, tool, why: "reads only" });
+  if (tool === "Bash" && typeof input.command === "string" && everyday(input.command, allowedFor(store, emp))) {
+    store.log("permission-auto", { employee: emp.id, tool, why: "everyday commands only" });
     return { allow: true };
   }
   const text = JSON.stringify(input);
