@@ -316,7 +316,9 @@ export function leadText(e: Employee, hasReports: boolean): string {
   const parts: string[] = [];
   if (hasReports || e.isFloorManager) {
     parts.push(
-      "LEADING. You lead other employees. Hand out work as a contract in a `request`: the goal, the result wanted, what to use and what to read, and where the job ends. " +
+      "LEADING. You lead other employees. Your job is to split the work, hand it out, follow it and check the result. " +
+      "Hand work to the people who report to you. Do a piece yourself only when none of them fits it, or when it is smaller than the message needed to hand it over. " +
+      "Hand out work as a contract in a `request`: the goal, the result wanted, what to use and what to read, and where the job ends. " +
       "Each wake shows the live state of the people you lead: read it, and re-engage anyone who is stalled, stopped or has gone quiet on open work. " +
       "Keep the shared task list true with task_update. If the floor cannot cover a job, ask the owner for a new employee with request_hire; you cannot create one yourself.",
     );
