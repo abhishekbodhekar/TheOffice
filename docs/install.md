@@ -11,12 +11,15 @@ cd TheOffice
 It installs Node.js when it is missing or too old, builds the browser pages, asks for the
 Claude token (`claude setup-token`) and the owner's password, and makes the office.
 
-- **Ubuntu/Debian:** the code goes to `/opt/the-office`, the data to `/var/lib/the-office`, the
-  settings to `/etc/the-office/office.env`, and a systemd service runs it as the user `office`.
-- **macOS:** it runs from the clone as you, the data in `~/office-data`, the settings in
-  `~/.the-office/office.env`. It offers a login service that keeps it running
-  (`--service` or `--no-service` to skip the question).
-- **Update:** `git pull`, then `./install.sh` again. Nothing is asked twice and the data is kept.
+- **In your home (macOS always, Ubuntu/Debian by default):** it runs from the clone as you, the
+  data in `~/office-data`, the settings in `~/.the-office/office.env`. A service keeps it running:
+  at login on macOS, at boot on Linux (systemd, which needs sudo once). `--service` or
+  `--no-service` skips the question.
+- **System folders (Ubuntu/Debian, `./install.sh --system`, or answer 2 when asked):** the code goes
+  to `/opt/the-office`, the data to `/var/lib/the-office`, the settings to
+  `/etc/the-office/office.env`, and a systemd service runs it as the user `office`. Choose this
+  when employees should not be able to reach the files of your own account.
+- **Update:** `git pull`, then `./install.sh` again. Nothing is asked twice, the data is kept, and it stays installed the way it was.
 - **Remove the service:** `./install.sh --uninstall`. Data, settings and code stay.
 - Without a terminal (a script, a container) give the values in the environment:
   `CLAUDE_CODE_OAUTH_TOKEN`, `OFFICE_PASSWORD`, and optionally `OFFICE_USER`, `OFFICE_PORT`, `OFFICE_HOST`.

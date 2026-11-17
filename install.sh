@@ -3,13 +3,17 @@
 #
 #   ./install.sh                 install, or update after a `git pull`
 #   ./install.sh --no-service    install only; you start the server yourself
-#   ./install.sh --service       macOS: also start it at login, without asking
+#   ./install.sh --service       also keep it running as a service, without asking
+#   ./install.sh --system        Ubuntu/Debian: install into system folders, run by its own user
+#   ./install.sh --home          Ubuntu/Debian: install in your home folder (the default), without asking
 #   ./install.sh --uninstall     remove the service (the data folder is never touched)
 #
-# Ubuntu/Debian: installs to /opt/the-office as a systemd service run by the user "office",
-#   data in /var/lib/the-office, settings in /etc/the-office/office.env. Uses sudo.
-# macOS: runs from this folder as you, data in ~/office-data, settings in ~/.the-office/office.env,
-#   and, if you want, a login service (launchd) that keeps it running.
+# In your home (macOS always; Ubuntu/Debian by default): runs from this folder as you, data in
+#   ~/office-data, settings in ~/.the-office/office.env, and a service that keeps it running
+#   (launchd at login on macOS; systemd at boot on Linux, which needs sudo once).
+# System folders (Ubuntu/Debian with --system): code in /opt/the-office, data in /var/lib/the-office,
+#   settings in /etc/the-office/office.env, a systemd service run by the user "office". Uses sudo.
+#   Employees then cannot reach your own account's files.
 #
 # It asks for the Claude token and the owner's password when they are not set yet. Both can also be
 # given in the environment (CLAUDE_CODE_OAUTH_TOKEN, OFFICE_USER, OFFICE_PASSWORD, OFFICE_PORT,
@@ -21,12 +25,15 @@ NODE_NEED_MAJOR=22
 NODE_NEED_MINOR=18
 SERVICE=ask
 UNINSTALL=0
+WHERE=ask
 for a in "$@"; do
   case "$a" in
     --service) SERVICE=yes ;;
     --no-service) SERVICE=no ;;
     --uninstall) UNINSTALL=1 ;;
-    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --system) WHERE=system ;;
+    --home) WHERE=home ;;
+    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $a (try --help)" >&2; exit 2 ;;
   esac
 done
@@ -197,38 +204,144 @@ EOF
 }
 
 # ------------------------------------------------------------------ Ubuntu / Debian
-linux() {
-  command -v apt-get >/dev/null || die "this script knows Ubuntu and Debian (apt). On another Linux follow docs/install.md."
-  if [ "$(id -u)" != 0 ]; then
-    command -v sudo >/dev/null || die "run this as root, or install sudo"
-    exec sudo --preserve-env=CLAUDE_CODE_OAUTH_TOKEN,OFFICE_USER,OFFICE_PASSWORD,OFFICE_PORT,OFFICE_HOST,OFFICE_DATA bash "$0" "$@"
-  fi
-  SUDO=""
-  local dir=/opt/the-office data="${OFFICE_DATA:-/var/lib/the-office}" envfile=/etc/the-office/office.env unit=/etc/systemd/system/the-office.service
-  local systemd=0; [ -d /run/systemd/system ] && systemd=1
+UNIT=/etc/systemd/system/the-office.service
 
-  if [ "$UNINSTALL" = 1 ]; then
-    if [ "$systemd" = 1 ]; then systemctl disable --now the-office 2>/dev/null || true; fi
-    rm -f "$unit"; [ "$systemd" = 1 ] && systemctl daemon-reload
-    say "The service is removed. The data in $data, the settings in $envfile and the code in $dir are untouched."
-    return
-  fi
-
+# git, curl, tar and Node.js. $ROOT is "sudo" or nothing.
+linux_needs() {
   say "Checking what is needed"
-  export DEBIAN_FRONTEND=noninteractive
   local missing=""
   for p in git curl tar; do command -v "$p" >/dev/null || missing="$missing $p"; done
   if [ -n "$missing" ] || [ ! -e /etc/ssl/certs/ca-certificates.crt ]; then
     note "Installing:$missing ca-certificates"
-    apt-get update -qq && apt-get install -y -qq --no-install-recommends git curl tar ca-certificates >/dev/null 2>&1
+    $ROOT apt-get update -qq >/dev/null 2>&1 && $ROOT env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git curl tar ca-certificates >/dev/null 2>&1 \
+      || die "could not install$missing with apt"
   fi
   if ! node_ok; then
     note "Installing Node.js $NODE_NEED_MAJOR from NodeSource"
-    curl -fsSL "https://deb.nodesource.com/setup_${NODE_NEED_MAJOR}.x" | bash - >/dev/null 2>&1
-    apt-get install -y -qq nodejs >/dev/null 2>&1
-    node_ok || die "Node.js is still older than $NODE_NEED_MAJOR.$NODE_NEED_MINOR"
+    curl -fsSL "https://deb.nodesource.com/setup_${NODE_NEED_MAJOR}.x" | $ROOT bash - >/dev/null 2>&1
+    $ROOT env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nodejs >/dev/null 2>&1 || true
+    hash -r
+    node_ok || die "Node.js $NODE_NEED_MAJOR.$NODE_NEED_MINOR or later could not be installed"
   fi
   note "Node.js $(node -v), git $(git --version | awk '{print $3}')"
+}
+
+linux() {
+  command -v apt-get >/dev/null || die "this script knows Ubuntu and Debian (apt). On another Linux follow docs/install.md."
+  ROOT=""
+  if [ "$(id -u)" != 0 ]; then command -v sudo >/dev/null && ROOT="sudo" || ROOT="false"; fi
+  local systemd=0; [ -d /run/systemd/system ] && systemd=1
+
+  if [ "$UNINSTALL" = 1 ]; then
+    [ "$ROOT" = false ] && die "removing the service needs root or sudo"
+    if [ "$systemd" = 1 ]; then $ROOT systemctl disable --now the-office 2>/dev/null || true; fi
+    $ROOT rm -f "$UNIT"; [ "$systemd" = 1 ] && $ROOT systemctl daemon-reload
+    say "The service is removed. Data, settings and code are untouched."
+    return
+  fi
+
+  # An update keeps the way it was installed; a first install asks, and a home install is the default.
+  if [ "$WHERE" = ask ]; then
+    if [ -f "$UNIT" ] && grep -q '^User=office$' "$UNIT"; then WHERE=system
+    elif [ -f "$UNIT" ] || [ -f "${OFFICE_ENV_FILE:-$HOME/.the-office/office.env}" ]; then WHERE=home
+    elif [ -f /etc/the-office/office.env ]; then WHERE=system
+    else
+      WHERE=home
+      if [ -t 0 ]; then
+        note "Where should The Office live?"
+        note "  1) In your home folder, running as you ($(id -un)). Simple; employees can reach what you can."
+        note "  2) In system folders (/opt, /var/lib, /etc), running as its own user. Employees cannot reach your files."
+        read -r -p "   Choose [1]: " reply
+        [ "$reply" = 2 ] && WHERE=system
+      fi
+    fi
+  fi
+  if [ "$WHERE" = system ]; then linux_system "$systemd" "$@"; else linux_home "$systemd"; fi
+}
+
+# In the home folder of whoever runs this, from this clone.
+linux_home() {
+  local systemd="$1" me; me="$(id -un)"
+  local data="${OFFICE_DATA:-$HOME/office-data}" envfile="${OFFICE_ENV_FILE:-$HOME/.the-office/office.env}"
+  [ "$ROOT" = false ] && ! { node_ok && command -v git >/dev/null && command -v curl >/dev/null; } && die "Node.js, git or curl is missing and there is no sudo to install it"
+  linux_needs
+  SUDO=""
+  build "$HERE"
+
+  say "Settings"
+  local fresh=1; [ -f "$data/auth.json" ] && fresh=0
+  ask_secrets "$envfile" "$fresh"
+  write_env "$envfile" "$data"
+  note "Saved to $envfile"
+  [ -n "$TOKEN" ] || note "No Claude token yet: add it to that file before employees can work."
+  if [ -f "$data/office.json" ]; then note "Using the office already in $data"
+  else OFFICE_DATA="$data" "$HERE/bin/office" init | sed 's/^/   /'; fi
+
+  local why=""
+  if [ "$SERVICE" = no ]; then why="You chose no service."
+  elif [ "$systemd" = 0 ]; then why="This machine has no systemd, so no service was set up."
+  elif [ "$ROOT" = false ]; then why="There is no sudo, so no service was set up."
+  elif [ "$SERVICE" = ask ] && [ -t 0 ] && [ ! -f "$UNIT" ]; then
+    read -r -p "   Keep The Office running and start it when the machine starts? (needs sudo) [Y/n] " reply
+    case "$reply" in n|N|no) why="You chose no service." ;; esac
+  fi
+  if [ -n "$why" ]; then
+    say "Done"
+    note "$why"
+    note "Start:    $HERE/bin/office serve     (leave that window open)"
+    note "Open:     http://$HOST:$PORT"
+    note "Commands: $HERE/bin/office tree"
+    note "Update later: git pull, then ./install.sh again."
+    return
+  fi
+
+  say "Service (runs as $me)"
+  local tmp; tmp="$(mktemp)"
+  cat > "$tmp" <<EOF
+# The Office, installed in $me's home by install.sh.
+[Unit]
+Description=The Office: a lasting team of AI agents
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=$me
+WorkingDirectory=$HERE
+Environment="OFFICE_ENV_FILE=$envfile"
+Environment="PATH=$(dirname "$(command -v node)"):/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+ExecStart="$HERE/bin/office" serve
+Restart=always
+RestartSec=5
+KillMode=control-group
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  $ROOT install -m 644 "$tmp" "$UNIT"; rm -f "$tmp"
+  $ROOT systemctl daemon-reload
+  $ROOT systemctl enable the-office >/dev/null 2>&1
+  $ROOT systemctl restart the-office
+  if wait_up; then note "Running, and it starts with the machine."; else note "It did not answer yet. See: journalctl -u the-office -n 50"; fi
+  say "Done"
+  note "Open:     http://$HOST:$PORT   (from this machine; set OFFICE_HOST in $envfile to reach it from others)"
+  note "Restart:  sudo systemctl restart the-office"
+  note "Log:      journalctl -u the-office -f"
+  note "Commands: $HERE/bin/office tree"
+  note "Update later: git pull, then ./install.sh again."
+}
+
+# In system folders, run by the user "office".
+linux_system() {
+  local systemd="$1"; shift
+  if [ "$(id -u)" != 0 ]; then
+    [ "$ROOT" = sudo ] || die "a system install needs root or sudo"
+    exec sudo --preserve-env=CLAUDE_CODE_OAUTH_TOKEN,OFFICE_USER,OFFICE_PASSWORD,OFFICE_PORT,OFFICE_HOST,OFFICE_DATA bash "$0" --system "$@"
+  fi
+  SUDO=""; ROOT=""
+  local dir=/opt/the-office data="${OFFICE_DATA:-/var/lib/the-office}" envfile=/etc/the-office/office.env unit="$UNIT"
+  linux_needs
 
   if [ "$HERE" != "$dir" ]; then
     say "Copying the code to $dir"
