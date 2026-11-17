@@ -27,7 +27,7 @@ export interface EngineOptions {
 /** What a turn is for: the employee's work, a compact of its context, or the last turn before a clear. */
 type Mode = "work" | "compact" | "clear";
 /** Why a running turn was cut. */
-type Cut = "stop" | "owner" | "stall" | "guard";
+type Cut = "stop" | "owner" | "stall" | "guard" | "backup";
 
 interface Running {
   abort: AbortController;
@@ -130,6 +130,7 @@ export class Engine {
     for (const c of store.takeControls()) {
       if (!store.employee(c.employee)) continue;
       if (c.type === "interrupt") this.interrupt(c.employee);
+      else if (c.type === "cut-for-backup") { const r = this.running.get(c.employee); if (r) this.cut(r, "backup"); }
       else if (c.type === "compact") store.setState(c.employee, { compactDue: true });
       else if (c.type === "clear") store.setState(c.employee, { clearDue: true });
       store.log("owner-command", { type: c.type, employee: c.employee, by: "owner" });
@@ -142,6 +143,8 @@ export class Engine {
       if (store.state(id).waitingOn?.startsWith("perm-")) { r.lastEventAt = now; continue; } // waiting on the owner is not a stall
       this.cut(r, "stall");
     }
+
+    if (fs.existsSync(store.p("hold.json"))) return; // a backup is being made: no new turns until it is done
 
     const pause = store.pause();
     if (pause) {
@@ -425,6 +428,15 @@ export class Engine {
       // The server is stopping. Keep the lock: the next start sees it and sends a recovery wake.
       rec({ ...stamp(), type: "turn_failed", error: "interrupted: the server stopped", interrupted: true });
       store.log("turn-cut", { employee: id, turn: turnId });
+      return;
+    }
+
+    if (entry.cut === "backup") {
+      // Cut so that a backup could be made. Same as a crash for the employee: a recovery notice, and its mail again.
+      rec({ ...stamp(), type: "turn_failed", error: "interrupted: a backup was being made", interrupted: true });
+      store.setState(id, { lock: null, lastTurnAt: nowIso(), redeliver: again });
+      store.enqueue(id, { source: "recovery", from: "office", text: RECOVERY_TEXT });
+      store.log("turn-cut", { employee: id, turn: turnId, why: "backup" });
       return;
     }
 

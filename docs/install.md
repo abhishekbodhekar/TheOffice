@@ -1,0 +1,69 @@
+# Install on a Linux server
+
+Needs: Linux with systemd, Node.js 22.18 or later, git, tar.
+
+## First install
+
+```sh
+sudo useradd --system --create-home --home-dir /var/lib/the-office office
+sudo git clone https://github.com/abhishekbodhekar/TheOffice.git /opt/the-office
+cd /opt/the-office
+sudo npm ci
+sudo npm run build:web                      # builds the browser pages into web/dist
+
+sudo mkdir -p /etc/the-office
+sudo cp deploy/office.env.example /etc/the-office/office.env
+sudo chmod 600 /etc/the-office/office.env
+sudo nano /etc/the-office/office.env        # set the token and the owner's password
+
+sudo -u office env OFFICE_DATA=/var/lib/the-office /opt/the-office/bin/office init
+sudo cp deploy/the-office.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now the-office
+sudo systemctl status the-office
+```
+
+Open `http://<server>:4700` from a machine that can reach it. The server listens
+on `OFFICE_HOST`; keep it on a private network, or put a reverse proxy with HTTPS
+in front.
+
+If employees push to a git remote, give the `office` user an SSH key or a token.
+That access belongs to the server, not to the data folder.
+
+## Day to day
+
+```sh
+sudo systemctl restart the-office           # employees mid-turn carry on after a recovery notice
+journalctl -u the-office -f                 # the server's own log
+sudo -u office env OFFICE_DATA=/var/lib/the-office /opt/the-office/bin/office tree
+```
+
+## Back up
+
+```sh
+sudo -u office env OFFICE_DATA=/var/lib/the-office /opt/the-office/bin/office backup
+```
+
+Safe while the service runs: new turns are held, running turns get up to two
+minutes to end (`--wait SECONDS` changes that), the rest are cut and told so, and
+the floor carries on when the file is written. The file lands in
+`<data>/backups/` unless `--out FILE` names another place. Copy it off the machine.
+
+A backup holds everything in the data folder except other backups and build
+folders inside projects (`node_modules` and the like; the list is
+`backupLeaveOut` in `office.json`). It never holds the Claude token.
+
+## Move to another machine
+
+On the new machine: do the first install up to and including the `office.env`
+step, but do not run `office init`. Then:
+
+```sh
+sudo -u office env OFFICE_DATA=/var/lib/the-office /opt/the-office/bin/office restore /path/to/office-<time>.tar.gz
+sudo systemctl enable --now the-office
+```
+
+`restore` prints a report and saves it as `<data>/restore-report.json`: what
+came back, anything missing or changed, which employees were cut for the backup,
+and what to do next. The data folder may be at a different path than before.
+The owner's password comes with the backup; browsers have to log in again.

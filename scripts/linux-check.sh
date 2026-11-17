@@ -16,4 +16,5 @@ docker run --rm -e CLAUDE_CODE_OAUTH_TOKEN -v "$REPO":/src:ro node:22-bookworm-s
   node scripts/live-step3.ts /tmp/office-linux3
   node scripts/live-step4.ts /tmp/office-linux4
   node scripts/live-step5.ts /tmp/office-linux5
+  node scripts/live-step7.ts /tmp/office-linux7
 '

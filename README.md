@@ -24,6 +24,9 @@ Build steps 1 to 5 of 7 are done.
 - Step 5, the guard: run slots, loop, error and spend rules, stalls, a pause at the
   plan's usage limit, schedules, auto-compact, and the owner's interrupt, compact
   and clear.
+- Step 7, move: `office backup`, `office restore` with a report, and the Linux
+  service files. See `docs/install.md`.
+- Step 6, the browser: the web server is done; the pages are being built.
 
 There is no browser yet; that is step 6.
 
@@ -58,5 +61,6 @@ node scripts/live-step2.ts /tmp/empty-dir # two employees finish a job by mail
 node scripts/live-step3.ts /tmp/empty-dir # a three-level team, a hire request, a question
 node scripts/live-step4.ts /tmp/empty-dir # two employees and a temp on one repository; permissions
 node scripts/live-step5.ts /tmp/empty-dir # compact, interrupt, clear and a schedule
+node scripts/live-step7.ts /tmp/empty-dir # backup mid-job, restore at another path, carry on
 scripts/linux-check.sh                    # the same, inside a Linux container
 ```

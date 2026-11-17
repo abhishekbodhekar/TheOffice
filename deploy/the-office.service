@@ -1,0 +1,24 @@
+# systemd unit for The Office. Copy to /etc/systemd/system/the-office.service, then:
+#   sudo systemctl daemon-reload && sudo systemctl enable --now the-office
+[Unit]
+Description=The Office: a lasting team of AI agents
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=office
+Group=office
+WorkingDirectory=/opt/the-office
+# Settings and the Claude login token live here, outside the data folder. Mode 600, owned by root.
+EnvironmentFile=/etc/the-office/office.env
+ExecStart=/opt/the-office/bin/office serve
+Restart=always
+RestartSec=5
+# Stop every child with the server. Employees mid-turn get a recovery notice on the next start.
+KillMode=control-group
+TimeoutStopSec=30
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

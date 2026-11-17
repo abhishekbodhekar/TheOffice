@@ -73,7 +73,7 @@ export interface Schedule {
 /** A command from the owner's command line to the running server. */
 export interface Control {
   id: string;
-  type: "interrupt" | "compact" | "clear";
+  type: "interrupt" | "compact" | "clear" | "cut-for-backup";
   employee: string;
 }
 
@@ -210,6 +210,8 @@ export interface OfficeSettings {
   compactAt1m: number;
   /** At most one compact per employee in this time. */
   compactEveryMs: number;
+  /** Build folders inside projects that a backup leaves out. */
+  backupLeaveOut?: string[];
 }
 
 /** A tool call the rules did not allow, put to the owner. */

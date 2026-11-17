@@ -294,7 +294,7 @@ down). The browser holds no state of its own: a reload shows the same thing.
 ## 12. Login and safety
 
 - One owner. Username and first password are set on first start from the service's
-  settings. The password is stored only as an Argon2id hash.
+  settings. The password is stored only as a salted scrypt hash.
 - A login gives a session cookie that expires. Logout ends it.
 - Five wrong passwords lock login for a few minutes.
 - The server listens on an address the owner sets. It is meant for a private
@@ -309,12 +309,14 @@ down). The browser holds no state of its own: a reload shows the same thing.
    which were interrupted.
 3. Write a manifest: app version, format version, time, counts of employees,
    messages, tasks and sessions, and a checksum of every file.
-4. Pack the data folder into one file, leaving out `backups/` and a list of
-   build folders the owner can edit (such as `node_modules`).
+4. Pack the data folder into one file, leaving out `backups/`, a list of build
+   folders inside projects that the owner can edit (such as `node_modules`), and
+   everything in Claude Code's own folder except the transcripts.
 5. Start handing out turns again.
 
 `office restore <file>`:
-1. Refuse if the data folder is not empty, unless told to replace it.
+1. Refuse if the data folder is not empty, unless told to replace it. On replace
+   the old folder is kept beside the new one, never deleted.
 2. Unpack. Check every checksum against the manifest.
 3. Repair git worktrees.
 4. Compare the counts with the manifest. Check every employee's current transcript
@@ -370,5 +372,8 @@ complete and proven before any screen is drawn.
 | A harmless chained command (`sed`, `cd`) became a question to the owner | Seen in the step 4 live run | The everyday command list in `office.json` was widened; the owner can edit it. |
 | A server behind a network proxy | The session is passed the machine's proxy and certificate settings and nothing else from the shell | Done. |
 | Triggering a compact through the SDK | Proven, 17 November 2026: a turn whose prompt is `/compact` plus the keep note took a context from 24,157 to 3,386 tokens in the same session, and the employee still knew its facts (`scripts/live-step5.ts`) | Done. |
-| Backup size with large repositories | Open | The leave-out list; pushing work to the remote keeps unpushed work small. |
+| Backup size with large repositories | Build folders inside projects are left out (`backupLeaveOut` in `office.json`) and named in the manifest | Pushing work to the remote keeps unpushed work small. |
+| Claude Code keeps short-lived, per-process files in its own folder | Seen in the step 7 live run: a key file vanished while the backup was packing | A backup takes only the transcripts (`claude-home/projects/`) from that folder. Resume after a restore was proven with exactly that. |
+| The systemd unit | Written (`deploy/the-office.service`) but not run: the test container has no systemd | The first install on the real server. |
+| The password hash | scrypt from Node's own library, not Argon2id as first planned: Argon2id needs a compiled add-on, or Node 24 | Accepted. Both are slow, salted password hashes. |
 | Eight to ten turns at once on eight cores | Untested | Measured in step 5; the run slot default follows the result. |

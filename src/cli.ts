@@ -9,6 +9,7 @@ import { newId, readJson, readLines, writeJson } from "./store/files.ts";
 import { pidStarted } from "./engine/proc.ts";
 import { fileURLToPath } from "node:url";
 import { WebServer } from "./web/server.ts";
+import { backup, restore } from "./backup.ts";
 import { ownerSay, sendMessage } from "./engine/mail.ts";
 import { answerAsk, approveHire, declineHire, rosterLine } from "./engine/team.ts";
 import { addProject, isGit, projects, repoDir } from "./engine/projects.ts";
@@ -33,6 +34,8 @@ const HELP = `office: run a lasting team of AI agents.
   office schedule add ID --every MINUTES "text"   a recurring message to an employee
   office schedule list | drop SCHEDULE_ID
   office usage                              tokens and estimated cost per employee
+  office backup [--out FILE] [--wait SECONDS]   one backup file of the whole office (safe while the server runs)
+  office restore FILE [--replace]           restore a backup into the data folder, and print the report
   office tree                               the team by reporting line, with live state
   office tasks                              the shared task list
   office list                               every employee with its state
@@ -54,7 +57,7 @@ function fail(msg: string): never {
 function parse(argv: string[]) {
   const flags: Record<string, string[]> = {};
   const rest: string[] = [];
-  const bool = new Set(["follow", "floor-manager", "help", "always", "plain"]);
+  const bool = new Set(["follow", "floor-manager", "help", "always", "plain", "replace"]);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a.startsWith("--")) {
@@ -90,6 +93,13 @@ async function main() {
   const { flags, rest, one } = parse(argv);
   if (!cmd || cmd === "help" || flags.help) return console.log(HELP);
   const store = new Store(one("data") ?? process.env.OFFICE_DATA ?? "data");
+  if (cmd === "restore") {
+    if (!rest[0]) fail("restore needs a backup file");
+    const report = restore(rest[0], store.root, { replace: Boolean(flags.replace), say: (l) => console.log(l) });
+    console.log(JSON.stringify({ ...report, missing: report.missing.slice(0, 50), changed: report.changed.slice(0, 50) }, null, 2));
+    console.log(report.ok ? "RESTORE OK: everything in the backup is present and unchanged." : "RESTORE INCOMPLETE: read the report above.");
+    process.exit(report.ok ? 0 : 2);
+  }
   if (cmd === "init") {
     store.init();
     return console.log(`Data folder ready: ${store.root}`);
@@ -156,6 +166,13 @@ async function main() {
       if (!rest[0]) fail(`${cmd} needs a permission question id`);
       answerPermission(store, rest[0], cmd === "allow", { always: Boolean(flags.always), reason: rest.slice(1).join(" ") || undefined });
       return console.log(cmd === "allow" ? "Allowed." : "Denied.");
+    }
+    case "backup": {
+      const wait = one("wait") ? Number(one("wait")) * 1000 : undefined;
+      const r = await backup(store, { out: one("out"), waitMs: wait, pidStarted, say: (l) => console.log(l) });
+      const c = r.manifest.counts;
+      console.log(`${c.employees} employees, ${c.messages} messages, ${c.tasks} tasks, ${c.sessions} sessions.${r.manifest.interrupted.length ? ` Cut for the backup: ${r.manifest.interrupted.join(", ")}.` : ""}`);
+      return;
     }
     case "interrupt":
     case "compact":

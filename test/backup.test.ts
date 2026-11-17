@@ -1,0 +1,183 @@
+// Backup and restore. Fake runtime; real git and tar in temporary folders.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { Store } from "../src/store/store.ts";
+import { Engine } from "../src/engine/engine.ts";
+import { FakeRuntime } from "../src/runtime/fake.ts";
+import { ownerSay, sendMessage } from "../src/engine/mail.ts";
+import { addProject, branchOf, repoDir, treeDir } from "../src/engine/projects.ts";
+import { backup, restore } from "../src/backup.ts";
+import { Auth } from "../src/web/auth.ts";
+import type { Procs } from "../src/engine/proc.ts";
+
+const noProcs: Procs = { pidStarted: () => null, killGroup: () => false };
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const tmp = (name: string) => fs.mkdtempSync(path.join(os.tmpdir(), `office-${name}-`));
+const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" }).trim();
+
+/** An office with a team, a git project, mail, a task, sessions and an attached file. */
+async function busyOffice() {
+  const store = new Store(path.join(tmp("src"), "data"));
+  store.init();
+  addProject(store, "site");
+  const stanley = store.addEmployee({ name: "Stanley", role: "Manager" });
+  const pam = store.addEmployee({ name: "Pam", role: "Builder", reportsTo: stanley.id, project: "site" });
+  const rt = new FakeRuntime(async (req) => {
+    if (req.employeeId !== pam.id) return;
+    fs.writeFileSync(path.join(req.cwd, "page.txt"), "the page\n");
+    fs.mkdirSync(path.join(req.cwd, "node_modules", "big"), { recursive: true });
+    fs.writeFileSync(path.join(req.cwd, "node_modules", "big", "index.js"), "x".repeat(5000));
+    git(req.cwd, "add", "page.txt");
+    git(req.cwd, "commit", "-q", "-m", "page");
+    await req.tools.find((t) => t.name === "task_update")!.run({ title: "Build the page", status: "done" });
+    fs.appendFileSync(path.join(store.employeeDir(pam.id), "memory.md"), "- The code word is KIWI.\n");
+  });
+  const engine = new Engine(store, rt, { procs: noProcs });
+  const src = path.join(os.tmpdir(), `office-brief-${process.pid}.txt`);
+  fs.writeFileSync(src, "the brief");
+  const att = store.saveUpload(pam.id, "m-brief", src);
+  ownerSay(store, pam.id, "Build the page.", [att], "m-brief");
+  sendMessage(store, stanley.id, { to: pam.id, type: "inform", subject: "FYI", body: "Good luck.", work: "page" });
+  await engine.settle();
+  new Auth(store).setOwner("abhi", "a long password");
+  new Auth(store).login("abhi", "a long password");
+  return { store, stanley, pam };
+}
+
+test("a backup restored at a different path brings back every employee, message, memory, project file and session", async () => {
+  const { store, pam, stanley } = await busyOffice();
+  const { file, manifest } = await backup(store, { pidStarted: () => null });
+  assert.ok(file.startsWith(store.p("backups")));
+  assert.equal(manifest.counts.employees, 2);
+  assert.equal(manifest.counts.sessions, 2);
+  assert.ok(manifest.counts.messages >= 2);
+  assert.ok(manifest.leftOut.some((x) => x.endsWith("node_modules/")), "build folders are left out and named");
+  assert.ok(!Object.keys(manifest.files).some((f) => f.startsWith("backups/") || f.includes("node_modules")));
+  await backup(store, { pidStarted: () => null }); // a second backup does not swallow the first
+  assert.equal(fs.readdirSync(store.p("backups")).length, 2);
+
+  const target = path.join(tmp("dst"), "somewhere", "else");
+  assert.ok(!target.startsWith(store.root));
+  const report = restore(file, target);
+  assert.equal(report.ok, true, JSON.stringify(report, null, 1));
+  assert.deepEqual(report.missing, []);
+  assert.deepEqual(report.changed, []);
+  assert.equal(report.counts.found.employees, 2);
+  assert.ok(report.next.some((n) => /CLAUDE_CODE_OAUTH_TOKEN/.test(n)));
+
+  const s2 = new Store(target);
+  assert.deepEqual(s2.employees().map((e) => e.name), ["Stanley", "Pam"]);
+  assert.equal(s2.state(pam.id).sessionId, store.state(pam.id).sessionId);
+  assert.ok(fs.existsSync(s2.transcript(pam.id, s2.state(pam.id).sessionId!)));
+  assert.match(fs.readFileSync(path.join(s2.employeeDir(pam.id), "memory.md"), "utf8"), /KIWI/);
+  assert.equal(fs.readFileSync(path.join(s2.employeeDir(pam.id), "uploads", "m-brief", path.basename(`office-brief-${process.pid}.txt`)), "utf8"), "the brief");
+  assert.equal(s2.tasks()[0]!.title, "Build the page");
+  assert.equal(s2.messages().length, store.messages().length);
+  assert.equal(s2.readRecord(pam.id, s2.state(pam.id).sessionId).length, store.readRecord(pam.id, store.state(pam.id).sessionId).length);
+  assert.ok(fs.existsSync(s2.p("restore-report.json")));
+  assert.equal(JSON.parse(fs.readFileSync(s2.p("auth.json"), "utf8")).sessions.length, 0, "old login sessions are dropped; the password stays");
+  assert.ok(!("error" in new Auth(s2).login("abhi", "a long password")));
+
+  // The working copy works at the new path: same branch, same commit, and a new commit lands.
+  const tree = treeDir(s2, "site", pam.id);
+  assert.equal(git(tree, "branch", "--show-current"), branchOf(pam.id));
+  assert.equal(fs.readFileSync(path.join(tree, "page.txt"), "utf8"), "the page\n");
+  fs.writeFileSync(path.join(tree, "more.txt"), "after restore\n");
+  git(tree, "add", "more.txt");
+  git(tree, "commit", "-q", "-m", "after restore");
+  assert.match(git(repoDir(s2, "site"), "log", "--oneline", branchOf(pam.id)), /after restore/);
+
+  // And the restored office runs: the employee carries on in its old session.
+  const rt = new FakeRuntime();
+  const engine = new Engine(s2, rt, { procs: noProcs });
+  ownerSay(s2, pam.id, "What were you working on?");
+  await engine.settle();
+  const call = rt.calls.find((c) => c.employeeId === pam.id)!;
+  assert.equal(call.resume, store.state(pam.id).sessionId);
+  assert.equal(call.cwd, tree);
+  assert.ok(stanley.id);
+});
+
+test("a restore says what is missing or changed, refuses a full folder, and keeps the old one aside on replace", async () => {
+  const { store, pam } = await busyOffice();
+  const { file } = await backup(store, { pidStarted: () => null, out: path.join(tmp("out"), "b.tar.gz") });
+
+  // Damage a copy of the backup: drop Pam's transcript and change her memory file.
+  const work = tmp("damage");
+  execFileSync("tar", ["-xzf", file, "-C", work]);
+  const transcript = path.relative(store.root, store.transcript(pam.id, store.state(pam.id).sessionId!));
+  fs.unlinkSync(path.join(work, transcript));
+  fs.appendFileSync(path.join(work, "employees", pam.id, "memory.md"), "tampered\n");
+  const damaged = path.join(tmp("out"), "damaged.tar.gz");
+  execFileSync("tar", ["-czf", damaged, "-C", work, "."]);
+
+  const target = path.join(tmp("dst"), "data");
+  const report = restore(damaged, target);
+  assert.equal(report.ok, false);
+  assert.deepEqual(report.missing, [transcript]);
+  assert.deepEqual(report.changed, [`employees/${pam.id}/memory.md`]);
+  assert.deepEqual(report.employeesWithoutTranscript, [pam.id]);
+  assert.equal(report.counts.found.sessions, report.counts.expected.sessions - 1);
+
+  assert.throws(() => restore(file, target), /is not empty/);
+  const again = restore(file, target, { replace: true });
+  assert.equal(again.ok, true);
+  const kept = fs.readdirSync(path.dirname(target)).filter((n) => n.startsWith("data.before-restore-"));
+  assert.equal(kept.length, 1, "the old folder is kept beside the new one");
+
+  const notOurs = path.join(tmp("out"), "x.tar.gz");
+  execFileSync("tar", ["-czf", notOurs, "-C", work, "registry.json"]);
+  assert.throws(() => restore(notOurs, path.join(tmp("dst"), "d")), /not a backup of The Office/);
+
+  const m = JSON.parse(fs.readFileSync(path.join(work, "office-manifest.json"), "utf8"));
+  fs.writeFileSync(path.join(work, "office-manifest.json"), JSON.stringify({ ...m, formatVersion: 99 }));
+  const newer = path.join(tmp("out"), "newer.tar.gz");
+  execFileSync("tar", ["-czf", newer, "-C", work, "."]);
+  assert.throws(() => restore(newer, path.join(tmp("dst"), "d")), /newer version/);
+});
+
+test("a backup while the server runs: new turns are held, a long turn is cut, and it carries on afterwards", async () => {
+  const store = new Store(path.join(tmp("live"), "data"));
+  store.init();
+  const pam = store.addEmployee({ name: "Pam", role: "r" });
+  const jim = store.addEmployee({ name: "Jim", role: "r" });
+  let long = true;
+  const rt = new FakeRuntime(async (req) => {
+    if (req.employeeId === pam.id && long) { long = false; await new Promise<void>((r) => req.signal.addEventListener("abort", () => r())); }
+  });
+  const engine = new Engine(store, rt, { procs: noProcs, pollMs: 10 });
+  engine.start();
+  fs.writeFileSync(store.p("server.lock"), JSON.stringify({ pid: 4242, started: "then" }));
+  ownerSay(store, pam.id, "A long job.");
+  while (!store.state(pam.id).lock) await sleep(10);
+
+  let heldDuring = 0;
+  const watcher = setInterval(() => {
+    if (fs.existsSync(store.p("hold.json")) && !store.queue(jim.id).length && !heldDuring) store.enqueue(jim.id, { source: "schedule", from: "x", text: "during the backup" });
+    if (fs.existsSync(store.p("hold.json")) && store.state(jim.id).lock) heldDuring++;
+  }, 5);
+  const { file, manifest } = await backup(store, { pidStarted: () => "then", waitMs: 80, out: path.join(tmp("out"), "live.tar.gz") });
+  clearInterval(watcher);
+  assert.deepEqual(manifest.interrupted, [pam.id]);
+  assert.equal(heldDuring, 0, "no turn started while the backup was being made");
+  assert.ok(!fs.existsSync(store.p("hold.json")));
+  assert.ok(!Object.keys(manifest.files).some((f) => f === "server.lock" || f === "hold.json" || f.startsWith("control/")));
+
+  // Afterwards the floor runs again: Jim's held turn, and Pam's recovery.
+  while (store.state(jim.id).turns < 1 || store.state(pam.id).turns < 1) await sleep(10);
+  await engine.stop();
+  assert.match(rt.calls.filter((c) => c.employeeId === pam.id).at(-1)!.prompt, /A long job\.[\s\S]*Recovery notice/);
+
+  // The backup itself holds the recovery notice, so a restored office tells Pam too.
+  const target = path.join(tmp("dst"), "data");
+  const report = restore(file, target);
+  assert.equal(report.ok, true);
+  assert.deepEqual(report.interruptedAtBackup, [pam.id]);
+  const s2 = new Store(target);
+  assert.equal(s2.state(pam.id).lock, null);
+  assert.ok(s2.queue(pam.id).some((i) => i.source === "recovery"));
+});
