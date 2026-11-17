@@ -44,8 +44,9 @@ second Linux machine at a different path, where the manager answered from its ol
   the Agent SDK in the background, or as a live Claude Code terminal that stays open,
   is shown on the employee's page, and takes whatever the owner types, slash commands
   included. Both use the same Claude Code version, tools, mail and permission rules.
-- Step 7, move: `office backup`, `office restore` with a report, and the Linux
-  service files. See `docs/install.md`.
+- Step 7, move: `office backup`, `office restore` with a report, and one installer for
+  macOS and Ubuntu/Debian (`./install.sh`, with `--restore FILE` to bring an office back
+  on any machine). See `docs/install.md`.
 
 ## Try it
 

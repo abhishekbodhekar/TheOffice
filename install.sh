@@ -6,6 +6,7 @@
 #   ./install.sh --service       also keep it running as a service, without asking
 #   ./install.sh --system        Ubuntu/Debian: install into system folders, run by its own user
 #   ./install.sh --home          Ubuntu/Debian: install in your home folder (the default), without asking
+#   ./install.sh --restore FILE  install, and bring back the office from a backup file (office-<time>.tar.gz)
 #   ./install.sh --uninstall     remove the service (the data folder is never touched)
 #
 # In your home (macOS always; Ubuntu/Debian by default): runs from this folder as you, data in
@@ -26,17 +27,25 @@ NODE_NEED_MINOR=18
 SERVICE=ask
 UNINSTALL=0
 WHERE=ask
-for a in "$@"; do
+RESTORE=""
+ARGS=("$@")
+while [ $# -gt 0 ]; do
+  a="$1"; shift
   case "$a" in
+    --restore)
+      [ $# -gt 0 ] || { echo "--restore needs a backup file" >&2; exit 2; }
+      [ -f "$1" ] || { echo "no such backup file: $1" >&2; exit 2; }
+      RESTORE="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; shift ;;
     --service) SERVICE=yes ;;
     --no-service) SERVICE=no ;;
     --uninstall) UNINSTALL=1 ;;
     --system) WHERE=system ;;
     --home) WHERE=home ;;
-    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $a (try --help)" >&2; exit 2 ;;
   esac
 done
+set -- ${ARGS[@]+"${ARGS[@]}"}
 
 say() { printf '\n== %s\n' "$*"; }
 note() { printf '   %s\n' "$*"; }
@@ -108,6 +117,35 @@ build() {
   (cd "$dir" && $SUDO npm ci --no-audit --no-fund >/dev/null 2>&1 && $SUDO npm run build:web >/dev/null 2>&1) || die "the build failed; run 'npm ci && npm run build:web' in $dir to see why"
 }
 
+# Make the office in the data folder: from a backup when --restore was given, else a new one, else keep what is there.
+#   make_office DATA DIR OWNER [command prefix that runs bin/office as the right user...]
+make_office() {
+  local data="$1" dir="$2" owner="$3"; shift 3
+  if [ -z "$RESTORE" ]; then
+    if [ -f "$data/office.json" ]; then note "Using the office already in $data"
+    else "$@" "$dir/bin/office" init | sed 's/^/   /'; fi
+    return
+  fi
+  say "Restoring the backup"
+  if curl -s -m 3 -o /dev/null --noproxy '*' "http://127.0.0.1:$PORT/api/me" 2>/dev/null; then
+    die "a server is still running on port $PORT. Stop it first, then run this again."
+  fi
+  if [ -n "$(ls -A "$data" 2>/dev/null)" ]; then
+    local aside; aside="$data.before-restore-$(date +%Y%m%d-%H%M%S)"
+    mv "$data" "$aside"
+    note "The data folder that was there is kept as $aside"
+  fi
+  mkdir -p "$data"
+  # A copy the office's own user can read, removed afterwards.
+  local copy="$data.restore-file.tar.gz"
+  install -m 600 "$RESTORE" "$copy"
+  if [ -n "$owner" ]; then chown "$owner:$owner" "$data" "$copy"; fi
+  local ok=0
+  "$@" "$dir/bin/office" restore "$copy" | sed 's/^/   /' && ok=1
+  rm -f "$copy"
+  [ "$ok" = 1 ] || die "the restore failed"
+}
+
 wait_up() {
   for _ in $(seq 1 40); do
     if curl -s -m 3 -o /dev/null --noproxy '*' "http://127.0.0.1:$PORT/api/me" 2>/dev/null; then return 0; fi
@@ -142,14 +180,16 @@ mac() {
   build "$HERE"
 
   say "Settings"
-  local fresh=1; [ -f "$data/auth.json" ] && fresh=0
+  local fresh=1; { [ -f "$data/auth.json" ] || [ -n "$RESTORE" ]; } && fresh=0   # a backup brings the owner's password with it
   ask_secrets "$envfile" "$fresh"
   write_env "$envfile" "$data"
   note "Saved to $envfile"
   [ -n "$TOKEN" ] || note "No Claude token yet: add it to that file before employees can work."
 
-  if [ -f "$data/office.json" ]; then note "Using the office already in $data"
-  else OFFICE_DATA="$data" "$HERE/bin/office" init | sed 's/^/   /'; fi
+  if [ -n "$RESTORE" ] && launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; then
+    launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true; SERVICE=yes; sleep 2
+  fi
+  make_office "$data" "$HERE" "" env "OFFICE_DATA=$data"
 
   local running=0
   if curl -s -m 3 -o /dev/null --noproxy '*' "http://127.0.0.1:$PORT/api/me" 2>/dev/null; then running=1; fi
@@ -275,13 +315,13 @@ linux_home() {
   build "$HERE"
 
   say "Settings"
-  local fresh=1; [ -f "$data/auth.json" ] && fresh=0
+  local fresh=1; { [ -f "$data/auth.json" ] || [ -n "$RESTORE" ]; } && fresh=0   # a backup brings the owner's password with it
   ask_secrets "$envfile" "$fresh"
   write_env "$envfile" "$data"
   note "Saved to $envfile"
   [ -n "$TOKEN" ] || note "No Claude token yet: add it to that file before employees can work."
-  if [ -f "$data/office.json" ]; then note "Using the office already in $data"
-  else OFFICE_DATA="$data" "$HERE/bin/office" init | sed 's/^/   /'; fi
+  if [ -n "$RESTORE" ] && [ "$systemd" = 1 ] && [ -f "$UNIT" ] && [ "$ROOT" != false ]; then $ROOT systemctl stop the-office || true; fi
+  make_office "$data" "$HERE" "" env "OFFICE_DATA=$data"
 
   local why=""
   if [ "$SERVICE" = no ]; then why="You chose no service."
@@ -343,7 +383,7 @@ linux_system() {
   local systemd="$1"; shift
   if [ "$(id -u)" != 0 ]; then
     [ "$ROOT" = sudo ] || die "a system install needs root or sudo"
-    exec sudo --preserve-env=CLAUDE_CODE_OAUTH_TOKEN,OFFICE_USER,OFFICE_PASSWORD,OFFICE_PORT,OFFICE_HOST,OFFICE_DATA bash "$0" --system "$@"
+    exec sudo --preserve-env=CLAUDE_CODE_OAUTH_TOKEN,OFFICE_USER,OFFICE_PASSWORD,OFFICE_PORT,OFFICE_HOST,OFFICE_DATA bash "$0" --system "$@" ${RESTORE:+--restore "$RESTORE"}
   fi
   SUDO=""; ROOT=""
   local dir=/opt/the-office data="${OFFICE_DATA:-/var/lib/the-office}" envfile=/etc/the-office/office.env unit="$UNIT"
@@ -361,15 +401,15 @@ linux_system() {
   say "Settings"
   id office >/dev/null 2>&1 || useradd --system --create-home --home-dir /var/lib/the-office --shell /usr/sbin/nologin office
   mkdir -p "$data" && chown -R office:office "$data"
-  local fresh=1; [ -f "$data/auth.json" ] && fresh=0
+  local fresh=1; { [ -f "$data/auth.json" ] || [ -n "$RESTORE" ]; } && fresh=0   # a backup brings the owner's password with it
   ask_secrets "$envfile" "$fresh"
   write_env "$envfile" "$data"
   note "Saved to $envfile (readable by root only)"
   [ -n "$TOKEN" ] || note "No Claude token yet: add it to that file, then: systemctl restart the-office"
 
   local as_office=(runuser -u office -- env "OFFICE_DATA=$data" "HOME=/var/lib/the-office")
-  if [ -f "$data/office.json" ]; then note "Using the office already in $data"
-  else "${as_office[@]}" "$dir/bin/office" init | sed 's/^/   /'; fi
+  if [ -n "$RESTORE" ] && [ "$systemd" = 1 ] && [ -f "$UNIT" ]; then systemctl stop the-office || true; fi
+  make_office "$data" "$dir" office "${as_office[@]}"
 
   if [ "$SERVICE" = no ] || [ "$systemd" = 0 ]; then
     say "Done"

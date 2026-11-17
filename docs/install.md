@@ -68,11 +68,15 @@ sudo -u office env OFFICE_DATA=/var/lib/the-office /opt/the-office/bin/office tr
 
 ## Back up
 
+- In the browser: Settings, Backups: make one and download it.
+- Or on the command line:
+
 ```sh
-sudo -u office env OFFICE_DATA=/var/lib/the-office /opt/the-office/bin/office backup
+bin/office backup                                                                    # home install
+sudo -u office env OFFICE_DATA=/var/lib/the-office /opt/the-office/bin/office backup # system install
 ```
 
-Safe while the service runs: new turns are held, running turns get up to two
+Safe while the server runs: new turns are held, running turns get up to two
 minutes to end (`--wait SECONDS` changes that), the rest are cut and told so, and
 the floor carries on when the file is written. The file lands in
 `<data>/backups/` unless `--out FILE` names another place. Copy it off the machine.
@@ -81,17 +85,36 @@ A backup holds everything in the data folder except other backups and build
 folders inside projects (`node_modules` and the like; the list is
 `backupLeaveOut` in `office.json`). It never holds the Claude token.
 
-## Move to another machine
+## Restore, or move to another machine
 
-On the new machine: do the first install up to and including the `office.env`
-step, but do not run `office init`. Then:
+Copy the backup file (`office-<time>.tar.gz`) to the machine, then:
 
 ```sh
-sudo -u office env OFFICE_DATA=/var/lib/the-office /opt/the-office/bin/office restore /path/to/office-<time>.tar.gz
-sudo systemctl enable --now the-office
+git clone https://github.com/abhishekbodhekar/TheOffice.git   # on a new machine
+cd TheOffice
+./install.sh --restore /path/to/office-<time>.tar.gz          # add --system for system folders
 ```
 
-`restore` prints a report and saves it as `<data>/restore-report.json`: what
-came back, anything missing or changed, which employees were cut for the backup,
-and what to do next. The data folder may be at a different path than before.
-The owner's password comes with the backup; browsers have to log in again.
+That one command installs what is missing, asks for the Claude token (a backup never
+holds it), stops the service if one runs, brings the office back, and starts it again.
+It works on a new machine and over an office that is already there. A data folder that
+was there is not deleted: it is kept beside the new one as `<data>.before-restore-<time>`.
+
+- Log in with the user name and password of the machine the backup came from.
+  Browsers have to log in again.
+- The report of what came back is printed and saved as `<data>/restore-report.json`:
+  anything missing or changed, which employees were cut for the backup, what to do next.
+- The data folder may be at a different path than before, and a backup from a home
+  install restores into a system install and the other way round.
+- If you started the server by hand, stop it first (Ctrl+C); the installer refuses
+  to restore under a running server.
+
+By hand, without the installer: stop the server, then
+
+```sh
+bin/office restore /path/to/office-<time>.tar.gz --replace    # home install
+```
+
+`--replace` is needed when the data folder is not empty; the old folder is kept beside it.
+On a system install the user `office` cannot rename `/var/lib/the-office`, so use the
+installer there, or move the old folder away as root first and restore without `--replace`.
