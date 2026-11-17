@@ -1,0 +1,446 @@
+// The web server: login, the data routes the browser pages call, file upload and download, and one WebSocket for live events.
+// Every route is listed in `routes` below; docs/api.md describes them for whoever writes a page.
+import http from "node:http";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import crypto from "node:crypto";
+import { WebSocketServer, type WebSocket } from "ws";
+import type { Store } from "../store/store.ts";
+import type { Engine } from "../engine/engine.ts";
+import { readLines, newId, nowIso } from "../store/files.ts";
+import { Auth } from "./auth.ts";
+import { ownerSay, sendMessage } from "../engine/mail.ts";
+import { answerAsk, approveHire, declineHire } from "../engine/team.ts";
+import { answerPermission } from "../engine/permissions.ts";
+import { addProject, isGit, projects, repoDir, treeDir } from "../engine/projects.ts";
+import type { Attachment, Employee, OfficeSettings, RecordEvent, Schedule } from "../types.ts";
+
+const COOKIE = "office_session";
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+  ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+  ".gif": "image/gif", ".webp": "image/webp", ".ico": "image/x-icon", ".txt": "text/plain; charset=utf-8",
+  ".md": "text/plain; charset=utf-8", ".pdf": "application/pdf", ".woff2": "font/woff2",
+};
+/** Settings the owner may change from the browser. */
+const SETTING_KEYS: (keyof OfficeSettings)[] = [
+  "runSlots", "maxUploadBytes", "defaultModel", "permissionTimeoutMs", "allowedCommands", "tempsPerEmployee", "tempsFloor",
+  "loopLimit", "errorLimit", "outputTokensPerMinute", "stallMs", "compactAt200k", "compactAt1m", "compactEveryMs",
+];
+
+class HttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+const bad = (msg: string): never => { throw new HttpError(400, msg); };
+
+interface Ctx {
+  req: http.IncomingMessage;
+  res: http.ServerResponse;
+  url: URL;
+  params: string[];
+  body: any;
+}
+type Handler = (c: Ctx) => unknown | Promise<unknown>;
+
+export interface WebOptions {
+  host?: string;
+  port?: number;
+  /** Folder of the built browser pages. */
+  staticDir?: string;
+}
+
+export class WebServer {
+  readonly auth: Auth;
+  private readonly server: http.Server;
+  private readonly wss: WebSocketServer;
+  private readonly sockets = new Set<WebSocket>();
+  private readonly routes: [string, RegExp, Handler][] = [];
+  private readonly store: Store;
+  private readonly engine: Engine;
+  private readonly opts: WebOptions;
+
+  constructor(store: Store, engine: Engine, opts: WebOptions = {}) {
+    this.store = store;
+    this.engine = engine;
+    this.opts = opts;
+    this.auth = new Auth(store);
+    this.server = http.createServer((req, res) => void this.handle(req, res));
+    this.wss = new WebSocketServer({ noServer: true });
+    this.server.on("upgrade", (req, socket, head) => {
+      if (new URL(req.url ?? "/", "http://x").pathname !== "/ws" || !this.auth.check(this.cookie(req))) {
+        socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      this.wss.handleUpgrade(req, socket, head, (ws) => {
+        this.sockets.add(ws);
+        ws.on("close", () => this.sockets.delete(ws));
+        ws.on("error", () => this.sockets.delete(ws));
+      });
+    });
+    this.defineRoutes();
+  }
+
+  /** Send one live event to every open browser. */
+  broadcast(msg: Record<string, unknown>): void {
+    const text = JSON.stringify(msg);
+    for (const ws of this.sockets) if (ws.readyState === ws.OPEN) ws.send(text);
+  }
+
+  /** A record event of a turn, as it is written. */
+  onRecord(employee: string, event: RecordEvent): void {
+    this.broadcast({ type: "record", employee, session: this.store.state(employee).sessionId, event });
+  }
+
+  async listen(): Promise<{ host: string; port: number }> {
+    // Tell browsers when anything on the floor changed, so they refresh what they show.
+    this.store.onLog = (line) => this.broadcast({ type: "changed", event: line.event, employee: line.employee ?? null });
+    const host = this.opts.host ?? "127.0.0.1";
+    await new Promise<void>((resolve, reject) => {
+      this.server.once("error", reject);
+      this.server.listen(this.opts.port ?? 4700, host, () => resolve());
+    });
+    const addr = this.server.address() as { port: number };
+    return { host, port: addr.port };
+  }
+
+  async close(): Promise<void> {
+    this.store.onLog = null;
+    for (const ws of this.sockets) ws.terminate();
+    await new Promise<void>((r) => this.server.close(() => r()));
+  }
+
+  // ---- plumbing ----
+
+  private cookie(req: http.IncomingMessage): string | undefined {
+    for (const part of (req.headers.cookie ?? "").split(";")) {
+      const [k, v] = part.trim().split("=");
+      if (k === COOKIE) return v;
+    }
+    return undefined;
+  }
+
+  private route(method: string, pattern: string, h: Handler): void {
+    const re = new RegExp(`^${pattern.replace(/:\w+/g, "([^/]+)")}$`);
+    this.routes.push([method, re, h]);
+  }
+
+  private async readBody(req: http.IncomingMessage, limit: number): Promise<Buffer> {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const c of req) {
+      size += (c as Buffer).length;
+      if (size > limit) throw new HttpError(413, "the request is too large");
+      chunks.push(c as Buffer);
+    }
+    return Buffer.concat(chunks);
+  }
+
+  private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? "/", "http://x");
+    try {
+      if (!url.pathname.startsWith("/api/")) return this.serveStatic(url.pathname, res);
+      const method = req.method ?? "GET";
+      const open = url.pathname === "/api/login" || url.pathname === "/api/me";
+      if (!open && !this.auth.check(this.cookie(req))) throw new HttpError(401, "log in first");
+      // A page on another site cannot set this header, so it cannot make the owner's browser act.
+      if (method !== "GET" && req.headers["x-office"] !== "1") throw new HttpError(403, "missing the X-Office header");
+      for (const [m, re, h] of this.routes) {
+        const hit = m === method ? re.exec(url.pathname) : null;
+        if (!hit) continue;
+        const raw = url.pathname.endsWith("/upload");
+        let body: any = {};
+        if (method !== "GET" && !raw) {
+          const text = (await this.readBody(req, 2 * 1024 * 1024)).toString("utf8");
+          try { body = text ? JSON.parse(text) : {}; } catch { throw new HttpError(400, "the body is not JSON"); }
+        }
+        const out = await h({ req, res, url, params: hit.slice(1).map(decodeURIComponent), body });
+        if (res.writableEnded || res.headersSent) return;
+        res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+        res.end(JSON.stringify(out ?? { ok: true }));
+        return;
+      }
+      throw new HttpError(404, "no such route");
+    } catch (e) {
+      const status = e instanceof HttpError ? e.status : 400;
+      if (!(e instanceof HttpError)) this.store.log("web-error", { path: url.pathname, error: String((e as Error)?.message ?? e).slice(0, 300) });
+      if (res.headersSent) { res.end(); return; }
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: String((e as Error)?.message ?? e) }));
+    }
+  }
+
+  private serveStatic(pathname: string, res: http.ServerResponse): void {
+    const dir = this.opts.staticDir;
+    const send = (file: string) => {
+      res.writeHead(200, { "content-type": TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream" });
+      fs.createReadStream(file).pipe(res);
+    };
+    if (dir) {
+      const file = path.join(dir, path.normalize(pathname).replace(/^(\.\.[/\\])+/, ""));
+      if (file.startsWith(dir) && fs.existsSync(file) && fs.statSync(file).isFile()) return send(file);
+      const index = path.join(dir, "index.html");
+      if (fs.existsSync(index)) return send(index); // the pages route themselves
+    }
+    res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+    res.end("The Office is running. The browser pages are not built yet: run `npm run build:web`.");
+  }
+
+  private emp(id: string): Employee {
+    return this.store.employee(id) ?? (() => { throw new HttpError(404, `no such employee: ${id}`); })();
+  }
+
+  private view(e: Employee) {
+    const st = this.store.state(e.id);
+    const window = /\[1m\]/i.test(e.model) ? 1_000_000 : 200_000;
+    return {
+      ...e,
+      live: e.status !== "active" ? e.status : st.lock ? (st.waitingOn ? "waiting on the owner" : "running") : st.waitingOn ? "waiting on the owner" : "idle",
+      sessionId: st.sessionId, pastSessions: st.pastSessions,
+      contextTokens: st.contextTokens, contextWindow: window,
+      waiting: this.store.queue(e.id).length, turns: st.turns, failures: st.failures, lastTurnAt: st.lastTurnAt,
+      lastError: st.lastError, guardLevel: st.guardLevel, waitingOn: st.waitingOn,
+    };
+  }
+
+  private openAsks() {
+    const name = (id: string) => this.store.employee(id)?.name ?? id;
+    return {
+      hires: this.store.hireRequests().filter((h) => h.status === "open").map((h) => ({ ...h, fromName: name(h.from), reportsToName: h.reportsTo === "owner" ? "owner" : name(h.reportsTo) })),
+      asks: this.store.askRequests().filter((a) => a.status === "open").map((a) => ({ ...a, fromName: name(a.from) })),
+      permissions: this.store.permissionRequests().filter((p) => p.status === "open").map((p) => ({ ...p, fromName: name(p.from) })),
+      mail: this.store.messages().filter((m) => m.to === "owner").map((m) => ({ ...m, fromName: m.from === "office" ? "The Office" : name(m.from) })).reverse(),
+    };
+  }
+
+  /** Resolve a path the browser names to a real file inside the parts of the data folder an owner may open. */
+  private dataFile(p: string, employeeId?: string): string {
+    if (employeeId && !path.isAbsolute(p)) {
+      // A bare path an employee wrote: look in its own folder and its working copy before the data folder.
+      const e = this.store.employee(employeeId);
+      const places = e ? [this.store.employeeDir(e.id), ...(e.project ? [treeDir(this.store, e.project, e.id), repoDir(this.store, e.project)] : [])] : [];
+      for (const dir of places) {
+        try { return this.dataFile(path.join(dir, p)); } catch { /* try the next place */ }
+      }
+    }
+    const abs = path.resolve(path.isAbsolute(p) ? p : this.store.p(p));
+    let real: string;
+    try { real = fs.realpathSync(abs); } catch { throw new HttpError(404, "no such file"); }
+    const root = fs.realpathSync(this.store.root);
+    const ok = ["employees", "projects", "messages"].some((d) => real.startsWith(path.join(root, d) + path.sep));
+    if (!ok || !fs.statSync(real).isFile()) throw new HttpError(403, "that file is outside the office's folders");
+    return real;
+  }
+
+  // ---- routes ----
+
+  private defineRoutes(): void {
+    const { store, engine, auth } = this;
+    const R = this.route.bind(this);
+
+    R("POST", "/api/login", ({ body, req, res }) => {
+      const r = auth.login(String(body.username ?? ""), String(body.password ?? ""));
+      if ("error" in r) throw new HttpError(r.locked ? 429 : 401, r.error);
+      const secure = req.headers["x-forwarded-proto"] === "https" ? "; Secure" : "";
+      res.setHeader("set-cookie", `${COOKIE}=${r.token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${30 * 24 * 3600}${secure}`);
+      return { ok: true, username: auth.username() };
+    });
+    R("POST", "/api/logout", ({ req, res }) => {
+      auth.logout(this.cookie(req));
+      res.setHeader("set-cookie", `${COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`);
+    });
+    R("GET", "/api/me", ({ req }) => ({ loggedIn: auth.check(this.cookie(req)), username: auth.username(), ownerSet: auth.isSet() }));
+
+    // The floor: every employee with live state, what waits on the owner, and whether the floor is paused.
+    R("GET", "/api/floor", () => {
+      const asks = this.openAsks();
+      return {
+        employees: store.employees().filter((e) => e.status !== "archived").map((e) => this.view(e)),
+        archived: store.employees().filter((e) => e.status === "archived").map((e) => ({ id: e.id, name: e.name, kind: e.kind })),
+        waitingOnOwner: asks.hires.length + asks.asks.length + asks.permissions.length,
+        pause: store.pause(),
+        tokenSet: Boolean(process.env.CLAUDE_CODE_OAUTH_TOKEN),
+        projects: projects(store).map((p) => ({ name: p, git: isGit(repoDir(store, p)) })),
+        running: engine.runningIds(),
+        dataRoot: store.root,
+      };
+    });
+
+    // The whole conversation of one session. `before` is an index to page back from; newest part first by default.
+    R("GET", "/api/employees/:id/record", ({ params, url }) => {
+      const e = this.emp(params[0]!);
+      const st = store.state(e.id);
+      const session = url.searchParams.get("session") || st.sessionId;
+      const all = store.readRecord(e.id, session);
+      const limit = Math.min(Number(url.searchParams.get("limit")) || 300, 2000);
+      const end = url.searchParams.has("before") ? Math.max(0, Number(url.searchParams.get("before"))) : all.length;
+      const start = Math.max(0, end - limit);
+      return { session, current: session === st.sessionId, total: all.length, start, events: all.slice(start, end), pastSessions: st.pastSessions, sessionId: st.sessionId };
+    });
+
+    R("POST", "/api/employees/:id/upload", async ({ params, url, req }) => {
+      const e = this.emp(params[0]!);
+      const name = url.searchParams.get("name") || "file";
+      const message = url.searchParams.get("message") || bad("give the message id the file belongs to");
+      if (!/^m-[\w]+$/.test(message)) bad("bad message id");
+      const data = await this.readBody(req, store.settings().maxUploadBytes);
+      const tmp = path.join(os.tmpdir(), `office-up-${crypto.randomBytes(6).toString("hex")}`);
+      fs.writeFileSync(tmp, data);
+      try { return store.saveUpload(e.id, message, tmp, name); } finally { fs.rmSync(tmp, { force: true }); }
+    });
+
+    R("POST", "/api/employees/:id/say", ({ params, body }) => {
+      const e = this.emp(params[0]!);
+      const text = String(body.text ?? "").trim();
+      const attachments = (Array.isArray(body.attachments) ? body.attachments : []) as Attachment[];
+      if (!text && !attachments.length) bad("say something or attach a file");
+      const id = typeof body.id === "string" && /^m-[\w]+$/.test(body.id) ? body.id : newId("m");
+      for (const a of attachments) {
+        if (typeof a.path !== "string" || !a.path.startsWith(`uploads/${id}/`) || a.path.includes("..")) bad("an attachment is not one of this message's uploads");
+      }
+      ownerSay(store, e.id, text || "(files attached)", attachments, id);
+      engine.tick();
+      return { id };
+    });
+
+    R("POST", "/api/employees", ({ body }) => {
+      if (!String(body.name ?? "").trim() || !String(body.role ?? "").trim()) bad("a name and a role are needed");
+      if (body.isFloorManager && store.employees().some((e) => e.isFloorManager && e.status !== "archived")) bad("there is already a floor manager");
+      const e = store.addEmployee({
+        name: String(body.name).trim(), role: String(body.role).trim(), instructions: String(body.instructions ?? ""),
+        model: body.model || undefined, reportsTo: body.reportsTo || "owner", project: body.project || null,
+        isFloorManager: Boolean(body.isFloorManager),
+      });
+      return this.view(e);
+    });
+
+    R("PATCH", "/api/employees/:id", ({ params, body }) => {
+      const e = this.emp(params[0]!);
+      const change: Partial<Employee> = {};
+      for (const k of ["name", "role", "instructions", "model", "reportsTo", "status"] as const) {
+        if (typeof body[k] === "string") (change as Record<string, unknown>)[k] = body[k];
+      }
+      if ("project" in body) change.project = body.project || null;
+      if (Array.isArray(body.allowedTools)) change.allowedTools = body.allowedTools.map(String);
+      if (change.status && !["active", "paused", "stopped", "archived"].includes(change.status)) bad("bad status");
+      const next = store.updateEmployee(e.id, change);
+      if (change.status === "active") store.setState(e.id, { failures: 0, retryAt: null, guardLevel: 0 });
+      if (change.status && change.status !== "active") engine.interrupt(e.id);
+      return this.view(next);
+    });
+
+    R("POST", "/api/employees/:id/interrupt", ({ params }) => ({ interrupted: engine.interrupt(this.emp(params[0]!).id) }));
+    R("POST", "/api/employees/:id/compact", ({ params }) => { store.setState(this.emp(params[0]!).id, { compactDue: true }); engine.tick(); });
+    R("POST", "/api/employees/:id/clear", ({ params }) => { store.setState(this.emp(params[0]!).id, { clearDue: true }); engine.tick(); });
+
+    R("GET", "/api/feed", ({ url }) => {
+      const name = (id: string) => (id === "owner" ? "Owner" : id === "office" ? "The Office" : (store.employee(id)?.name ?? id));
+      const who = url.searchParams.get("employee");
+      const work = url.searchParams.get("work");
+      const list = store.messages()
+        .filter((m) => (!who || m.from === who || m.to === who) && (!work || m.work === work))
+        .reverse().slice(0, Math.min(Number(url.searchParams.get("limit")) || 200, 1000));
+      return { messages: list.map((m) => ({ ...m, fromName: name(m.from), toName: name(m.to) })) };
+    });
+
+    R("GET", "/api/asks", () => this.openAsks());
+    R("POST", "/api/asks/hire/:id/approve", ({ params, body }) => {
+      const e = approveHire(store, params[0]!, {
+        name: body.name || undefined, role: body.role || undefined, model: body.model || undefined,
+        reportsTo: body.reportsTo || undefined, instructions: body.instructions || undefined,
+      });
+      if (body.project) store.updateEmployee(e.id, { project: String(body.project) });
+      engine.tick();
+      return this.view(store.employee(e.id)!);
+    });
+    R("POST", "/api/asks/hire/:id/decline", ({ params, body }) => { declineHire(store, params[0]!, String(body.reason ?? "")); engine.tick(); });
+    R("POST", "/api/asks/ask/:id/answer", ({ params, body }) => {
+      if (!String(body.answer ?? "").trim()) bad("the answer is empty");
+      answerAsk(store, params[0]!, String(body.answer));
+      engine.tick();
+    });
+    R("POST", "/api/asks/permission/:id/allow", ({ params, body }) => { answerPermission(store, params[0]!, true, { always: Boolean(body.always) }); });
+    R("POST", "/api/asks/permission/:id/deny", ({ params, body }) => { answerPermission(store, params[0]!, false, { reason: String(body.reason ?? "") || undefined }); });
+    R("POST", "/api/mail/:id/reply", ({ params, body }) => {
+      const parent = store.message(params[0]!) ?? bad("no such message");
+      const r = sendMessage(store, "owner", { to: parent.from, type: "inform", subject: `Re: ${parent.subject}`.slice(0, 200), body: String(body.text ?? ""), replyTo: parent.id });
+      if (!r.ok) bad(r.reason);
+      engine.tick();
+    });
+
+    R("GET", "/api/tasks", () => ({ tasks: store.tasks().map((t) => ({ ...t, ownerName: t.owner ? (store.employee(t.owner)?.name ?? t.owner) : null })) }));
+
+    R("GET", "/api/settings", () => ({ settings: store.settings(), schedules: store.schedules(), scheduleState: store.scheduleState(), username: auth.username() }));
+    R("PUT", "/api/settings", ({ body }) => {
+      const cur = store.settings() as unknown as Record<string, unknown>;
+      for (const k of SETTING_KEYS) {
+        if (!(k in body)) continue;
+        if (k === "allowedCommands") {
+          if (!Array.isArray(body[k]) || body[k].some((c: unknown) => typeof c !== "string" || !/^[\w./-]+$/.test(c))) bad("allowedCommands is a list of command names");
+          cur[k] = body[k];
+        } else if (k === "defaultModel") cur[k] = String(body[k]);
+        else {
+          const n = Number(body[k]);
+          if (!Number.isFinite(n) || n < 1) bad(`${k} must be a number of 1 or more`);
+          cur[k] = n;
+        }
+      }
+      store.saveSettings(cur as unknown as OfficeSettings);
+      store.log("settings-changed", { by: "owner" });
+      return { settings: store.settings() };
+    });
+    R("POST", "/api/password", ({ body }) => {
+      const r = auth.login(auth.username(), String(body.current ?? ""));
+      if ("error" in r) throw new HttpError(403, "the current password is wrong");
+      auth.setOwner(auth.username(), String(body.next ?? ""));
+    });
+
+    R("POST", "/api/schedules", ({ body }) => {
+      const e = this.emp(String(body.employee ?? ""));
+      const every = Number(body.everyMinutes);
+      if (!(every >= 1) || !String(body.text ?? "").trim()) bad("a schedule needs minutes (1 or more) and a text");
+      const s: Schedule = { id: newId("sch"), employee: e.id, everyMinutes: every, text: String(body.text).trim(), createdAt: nowIso() };
+      store.saveSchedules([...store.schedules(), s]);
+      return s;
+    });
+    R("DELETE", "/api/schedules/:id", ({ params }) => { store.saveSchedules(store.schedules().filter((s) => s.id !== params[0])); });
+
+    R("POST", "/api/projects", ({ body }) => {
+      addProject(store, String(body.name ?? ""), { git: body.git ? String(body.git) : undefined, plain: Boolean(body.plain) });
+      return { name: body.name };
+    });
+
+    R("GET", "/api/usage", () => {
+      const rows = readLines<{ employee: string; costUsd: number; input: number; output: number; cacheRead: number; cacheWrite: number }>(store.p("usage.jsonl"));
+      const by: Record<string, { name: string; turns: number; costUsd: number; input: number; output: number; cached: number }> = {};
+      for (const r of rows) {
+        const x = (by[r.employee] ??= { name: store.employee(r.employee)?.name ?? r.employee, turns: 0, costUsd: 0, input: 0, output: 0, cached: 0 });
+        x.turns++; x.costUsd += r.costUsd ?? 0; x.input += r.input ?? 0; x.output += r.output ?? 0; x.cached += (r.cacheRead ?? 0) + (r.cacheWrite ?? 0);
+      }
+      return { byEmployee: by, note: "Cost is an estimate at API prices. A Claude plan is not billed per token." };
+    });
+
+    // Open or download a file an employee named, when it is inside the office's folders.
+    R("GET", "/api/file", ({ url, res }) => {
+      const file = this.dataFile(url.searchParams.get("path") ?? "");
+      const type = TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream";
+      const inline = /^(image\/|text\/plain|application\/pdf)/.test(type) && !url.searchParams.has("download");
+      res.writeHead(200, {
+        "content-type": type, "content-length": fs.statSync(file).size, "x-content-type-options": "nosniff",
+        "content-disposition": `${inline ? "inline" : "attachment"}; filename="${path.basename(file).replace(/"/g, "")}"`,
+      });
+      fs.createReadStream(file).pipe(res);
+    });
+    R("GET", "/api/file-exists", ({ url }) => {
+      try {
+        const file = this.dataFile(url.searchParams.get("path") ?? "", url.searchParams.get("employee") ?? undefined);
+        return { exists: true, path: path.relative(fs.realpathSync(store.root), file) };
+      } catch { return { exists: false }; }
+    });
+  }
+}

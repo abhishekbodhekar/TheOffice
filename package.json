@@ -4,19 +4,26 @@
   "private": true,
   "type": "module",
   "description": "A self-hosted, lasting team of AI agents.",
-  "engines": { "node": ">=22.18" },
-  "bin": { "office": "bin/office" },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "bin": {
+    "office": "bin/office"
+  },
   "scripts": {
     "test": "node --test --test-force-exit --test-timeout=30000 test/*.test.ts",
     "typecheck": "tsc --noEmit",
+    "build:web": "npm --prefix web install --no-audit --no-fund && npm --prefix web run build",
     "office": "node src/cli.ts"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.326",
+    "ws": "^8.23.0",
     "zod": "^4.0.0"
   },
   "devDependencies": {
     "@types/node": "^22.18.0",
+    "@types/ws": "^8.18.2",
     "typescript": "^5.9.0"
   }
 }

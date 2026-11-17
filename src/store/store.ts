@@ -76,8 +76,17 @@ export class Store {
     return { ...DEFAULT_SETTINGS, ...readJson<Partial<OfficeSettings>>(this.p("office.json"), {}) };
   }
 
+  saveSettings(s: OfficeSettings): void {
+    writeJson(this.p("office.json"), { ...s, formatVersion: FORMAT_VERSION });
+  }
+
+  /** Called after each log line is written. The web server uses it to tell open browsers something changed. */
+  onLog: ((line: { t: string; event: string } & Record<string, unknown>) => void) | null = null;
+
   log(event: string, data: Record<string, unknown> = {}): void {
-    appendLine(this.p("log.jsonl"), { t: nowIso(), event, ...data });
+    const line = { t: nowIso(), event, ...data };
+    appendLine(this.p("log.jsonl"), line);
+    this.onLog?.(line);
   }
 
   logUsage(line: Record<string, unknown>): void {

@@ -7,6 +7,8 @@ import { Engine } from "./engine/engine.ts";
 import { ClaudeRuntime } from "./runtime/claude.ts";
 import { newId, readJson, readLines, writeJson } from "./store/files.ts";
 import { pidStarted } from "./engine/proc.ts";
+import { fileURLToPath } from "node:url";
+import { WebServer } from "./web/server.ts";
 import { ownerSay, sendMessage } from "./engine/mail.ts";
 import { answerAsk, approveHire, declineHire, rosterLine } from "./engine/team.ts";
 import { addProject, isGit, projects, repoDir } from "./engine/projects.ts";
@@ -307,11 +309,27 @@ async function main() {
         fail(`another office server (pid ${old.pid}) already runs on ${store.root}`);
       }
       writeJson(lockFile, { pid: process.pid, started: pidStarted(process.pid) });
+      let web: WebServer | null = null;
       const engine = new Engine(store, new ClaudeRuntime(), {
         onEvent: (id, ev) => {
+          web?.onRecord(id, ev);
           if (ev.type !== "text" && ev.type !== "tool_result") console.log(`${id} ${showEvent(ev).trim().split("\n")[0]}`);
         },
       });
+      // The browser. OFFICE_PORT=0 switches it off.
+      const port = Number(process.env.OFFICE_PORT ?? 4700);
+      if (port > 0) {
+        web = new WebServer(store, engine, {
+          host: process.env.OFFICE_HOST ?? "127.0.0.1", port,
+          staticDir: path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "web", "dist"),
+        });
+        // The owner's name and first password come from the service's settings, once.
+        if (!web.auth.isSet() && process.env.OFFICE_USER && process.env.OFFICE_PASSWORD) {
+          web.auth.setOwner(process.env.OFFICE_USER, process.env.OFFICE_PASSWORD);
+        }
+        const at = await web.listen();
+        console.log(`Browser: http://${at.host}:${at.port}${web.auth.isSet() ? "" : "  (no owner yet: start once with OFFICE_USER and OFFICE_PASSWORD set)"}`);
+      }
       engine.start();
       console.log(`The Office is running. Data: ${store.root}. Run ${engine.serverRunId}.`);
       let closing = false;
@@ -320,6 +338,7 @@ async function main() {
         closing = true;
         console.log("Stopping: cutting running turns.");
         await engine.stop();
+        await web?.close();
         fs.unlinkSync(lockFile);
         process.exit(0);
       };
