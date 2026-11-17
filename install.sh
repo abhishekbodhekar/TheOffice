@@ -110,7 +110,7 @@ build() {
 
 wait_up() {
   for _ in $(seq 1 40); do
-    if curl -s -o /dev/null --noproxy '*' "http://127.0.0.1:$PORT/api/me" 2>/dev/null; then return 0; fi
+    if curl -s -m 3 -o /dev/null --noproxy '*' "http://127.0.0.1:$PORT/api/me" 2>/dev/null; then return 0; fi
     sleep 0.5
   done
   return 1
@@ -152,7 +152,13 @@ mac() {
   else OFFICE_DATA="$data" "$HERE/bin/office" init | sed 's/^/   /'; fi
 
   local running=0
-  if curl -s -o /dev/null --noproxy '*' "http://127.0.0.1:$PORT/api/me" 2>/dev/null; then running=1; fi
+  if curl -s -m 3 -o /dev/null --noproxy '*' "http://127.0.0.1:$PORT/api/me" 2>/dev/null; then running=1; fi
+  # A server suspended with Ctrl+Z still holds the port but answers nothing.
+  if [ "$running" = 0 ] && lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+    running=1
+    note "Something holds port $PORT but does not answer: most likely a server suspended with Ctrl+Z."
+    note "Bring it back with 'fg' in its window, then stop it with Ctrl+C."
+  fi
 
   if [ "$SERVICE" = ask ]; then
     SERVICE=no
