@@ -1,0 +1,218 @@
+// The store: the only code that reads and writes the data folder.
+import fs from "node:fs";
+import path from "node:path";
+import { appendLine, newId, nowIso, readJson, readLines, writeAtomic, writeJson } from "./files.ts";
+import type {
+  Attachment, Employee, EmployeeState, OfficeSettings, QueueItem, RecordEvent, WakeSource,
+} from "../types.ts";
+
+export const FORMAT_VERSION = 1;
+/** Record file used until a new session's id is known; then renamed to that id. */
+const NEW_SESSION = "_new";
+
+const DEFAULT_SETTINGS: OfficeSettings = {
+  formatVersion: FORMAT_VERSION,
+  runSlots: 6,
+  maxUploadBytes: 50 * 1024 * 1024,
+  defaultModel: "sonnet",
+};
+
+const EMPTY_STATE: EmployeeState = {
+  sessionId: null, pastSessions: [], lock: null, contextTokens: null,
+  lastTurnAt: null, lastError: null, turns: 0, failures: 0, retryAt: null, redeliver: [],
+};
+
+const KINDS: Record<string, string> = {
+  ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+  ".webp": "image/webp", ".pdf": "application/pdf", ".txt": "text/plain", ".md": "text/markdown",
+  ".json": "application/json", ".csv": "text/csv", ".zip": "application/zip",
+  ".html": "text/html", ".log": "text/plain",
+};
+
+export class Store {
+  readonly root: string;
+
+  constructor(root: string) {
+    this.root = path.resolve(root);
+  }
+
+  // ---- paths (absolute, built at run time; never stored) ----
+  p(...parts: string[]): string { return path.join(this.root, ...parts); }
+  employeeDir(id: string): string { return this.p("employees", id); }
+  claudeHome(): string { return this.p("claude-home"); }
+  transcript(id: string, sessionId: string): string {
+    return this.p("claude-home", "projects", id, `${sessionId}.jsonl`);
+  }
+
+  // ---- office ----
+  isInitialised(): boolean { return fs.existsSync(this.p("office.json")); }
+
+  init(): void {
+    for (const d of ["employees", "requests/hire", "requests/ask", "projects", "claude-home", "backups"]) {
+      fs.mkdirSync(this.p(d), { recursive: true });
+    }
+    if (!fs.existsSync(this.p("office.json"))) writeJson(this.p("office.json"), DEFAULT_SETTINGS);
+    if (!fs.existsSync(this.p("registry.json"))) writeJson(this.p("registry.json"), { employees: [] });
+  }
+
+  settings(): OfficeSettings {
+    return { ...DEFAULT_SETTINGS, ...readJson<Partial<OfficeSettings>>(this.p("office.json"), {}) };
+  }
+
+  log(event: string, data: Record<string, unknown> = {}): void {
+    appendLine(this.p("log.jsonl"), { t: nowIso(), event, ...data });
+  }
+
+  logUsage(line: Record<string, unknown>): void {
+    appendLine(this.p("usage.jsonl"), { t: nowIso(), ...line });
+  }
+
+  // ---- registry ----
+  employees(): Employee[] {
+    return readJson<{ employees: Employee[] }>(this.p("registry.json"), { employees: [] }).employees;
+  }
+
+  employee(id: string): Employee | undefined {
+    return this.employees().find((e) => e.id === id);
+  }
+
+  addEmployee(input: Partial<Employee> & { name: string; role: string }): Employee {
+    const all = this.employees();
+    const slug = input.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "employee";
+    const emp: Employee = {
+      id: newId(slug),
+      name: input.name,
+      role: input.role,
+      instructions: input.instructions ?? "",
+      reportsTo: input.reportsTo ?? "owner",
+      isFloorManager: input.isFloorManager ?? false,
+      model: input.model ?? this.settings().defaultModel,
+      project: input.project ?? null,
+      allowedTools: input.allowedTools ?? [],
+      kind: input.kind ?? "employee",
+      status: "active",
+      createdAt: nowIso(),
+    };
+    if (emp.reportsTo !== "owner" && !all.some((e) => e.id === emp.reportsTo)) {
+      throw new Error(`reportsTo names no employee: ${emp.reportsTo}`);
+    }
+    writeJson(this.p("registry.json"), { employees: [...all, emp] });
+    const dir = this.employeeDir(emp.id);
+    for (const d of ["inbox/done", "events", "uploads"]) fs.mkdirSync(path.join(dir, d), { recursive: true });
+    this.writeIdentity(emp);
+    if (!fs.existsSync(path.join(dir, "memory.md"))) {
+      writeAtomic(path.join(dir, "memory.md"), "# Memory\n\n## Rules\n\n## Facts\n");
+    }
+    if (!fs.existsSync(path.join(dir, "handoff.md"))) writeAtomic(path.join(dir, "handoff.md"), "# Handoff\n");
+    this.log("employee-created", { employee: emp.id, by: "owner" });
+    return emp;
+  }
+
+  updateEmployee(id: string, change: Partial<Omit<Employee, "id" | "createdAt">>): Employee {
+    const all = this.employees();
+    const i = all.findIndex((e) => e.id === id);
+    if (i < 0) throw new Error(`no such employee: ${id}`);
+    const next = { ...all[i]!, ...change };
+    all[i] = next;
+    writeJson(this.p("registry.json"), { employees: all });
+    this.writeIdentity(next);
+    this.log("employee-updated", { employee: id, fields: Object.keys(change), by: "owner" });
+    return next;
+  }
+
+  private writeIdentity(e: Employee): void {
+    const boss = e.reportsTo === "owner" ? "the owner" : (this.employee(e.reportsTo)?.name ?? e.reportsTo);
+    const text = [
+      `# ${e.name}`, "",
+      `- Id: ${e.id}`, `- Role: ${e.role}`, `- Reports to: ${boss}`, "",
+      e.instructions ? `## Instructions\n\n${e.instructions}\n` : "",
+      "_Written by The Office from the registry. Do not edit._", "",
+    ].join("\n");
+    writeAtomic(path.join(this.employeeDir(e.id), "identity.md"), text);
+  }
+
+  // ---- live state ----
+  state(id: string): EmployeeState {
+    return { ...EMPTY_STATE, ...readJson<Partial<EmployeeState>>(path.join(this.employeeDir(id), "state.json"), {}) };
+  }
+
+  setState(id: string, change: Partial<EmployeeState>): EmployeeState {
+    const next = { ...this.state(id), ...change };
+    writeJson(path.join(this.employeeDir(id), "state.json"), next);
+    return next;
+  }
+
+  // ---- queue (the inbox folder) ----
+  enqueue(id: string, item: { source: WakeSource; from: string; text: string; attachments?: Attachment[]; id?: string }): QueueItem {
+    if (!this.employee(id)) throw new Error(`no such employee: ${id}`);
+    const q: QueueItem = {
+      id: item.id ?? newId("m"), source: item.source, from: item.from, text: item.text,
+      attachments: item.attachments ?? [], time: nowIso(),
+    };
+    writeJson(path.join(this.employeeDir(id), "inbox", `${q.id}.json`), q);
+    this.log("queued", { employee: id, item: q.id, source: q.source, from: q.from });
+    return q;
+  }
+
+  /** Waiting items, oldest first. */
+  queue(id: string): QueueItem[] {
+    const dir = path.join(this.employeeDir(id), "inbox");
+    let names: string[];
+    try { names = fs.readdirSync(dir); } catch { return []; }
+    const items: QueueItem[] = [];
+    for (const n of names) {
+      if (!n.endsWith(".json")) continue;
+      try { items.push(readJson<QueueItem>(path.join(dir, n), null as never)); } catch { /* damaged: skip */ }
+    }
+    return items.filter(Boolean).sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : a.id.localeCompare(b.id)));
+  }
+
+  markDelivered(id: string, itemIds: string[]): void {
+    const dir = path.join(this.employeeDir(id), "inbox");
+    fs.mkdirSync(path.join(dir, "done"), { recursive: true });
+    for (const itemId of itemIds) {
+      try { fs.renameSync(path.join(dir, `${itemId}.json`), path.join(dir, "done", `${itemId}.json`)); } catch { /* already moved */ }
+    }
+  }
+
+  // ---- attached files ----
+  /** Copy a file into the employee's uploads and describe it. `messageId` groups one message's files. */
+  saveUpload(id: string, messageId: string, sourceFile: string, name = path.basename(sourceFile)): Attachment {
+    const size = fs.statSync(sourceFile).size;
+    const max = this.settings().maxUploadBytes;
+    if (size > max) throw new Error(`${name} is ${size} bytes; the limit is ${max}`);
+    // Keep only the last part of the name, so a name can never climb out of the uploads folder.
+    const safe = path.posix.basename(name.replace(/\\/g, "/")).replace(/\0/g, "").replace(/^\.+/, "_") || "file";
+    const rel = path.posix.join("uploads", messageId, safe);
+    const dest = path.join(this.employeeDir(id), rel);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(sourceFile, dest);
+    return { path: rel, name: safe, size, kind: KINDS[path.extname(safe).toLowerCase()] ?? "application/octet-stream" };
+  }
+
+  // ---- conversation record ----
+  private recordFile(id: string, sessionId: string | null): string {
+    return path.join(this.employeeDir(id), "events", `${sessionId ?? NEW_SESSION}.jsonl`);
+  }
+
+  record(id: string, sessionId: string | null, event: RecordEvent): void {
+    appendLine(this.recordFile(id, sessionId), event);
+  }
+
+  /** Once a new session's id is known, move what was recorded before it under that id. */
+  adoptNewSessionRecord(id: string, sessionId: string): void {
+    const from = this.recordFile(id, null);
+    if (!fs.existsSync(from)) return;
+    const to = this.recordFile(id, sessionId);
+    if (fs.existsSync(to)) {
+      fs.appendFileSync(to, fs.readFileSync(from));
+      fs.rmSync(from);
+    } else {
+      fs.renameSync(from, to);
+    }
+  }
+
+  readRecord(id: string, sessionId: string | null): RecordEvent[] {
+    return readLines<RecordEvent>(this.recordFile(id, sessionId));
+  }
+}

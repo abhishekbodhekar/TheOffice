@@ -1,0 +1,14 @@
+#!/bin/sh
+# Runs the tests and the live step 1 check inside a Linux container.
+# Needs Docker running and CLAUDE_CODE_OAUTH_TOKEN in the environment (passed through, never printed).
+set -eu
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+: "${CLAUDE_CODE_OAUTH_TOKEN:?set CLAUDE_CODE_OAUTH_TOKEN first}"
+docker run --rm -e CLAUDE_CODE_OAUTH_TOKEN -v "$REPO":/src:ro node:22-bookworm-slim sh -c '
+  set -eu
+  mkdir /work && cd /src && tar --exclude=node_modules --exclude=.git --exclude=poc -cf - . | tar -xf - -C /work
+  cd /work && npm ci --no-audit --no-fund >/dev/null
+  node --version && uname -sm
+  npm test 2>&1 | tail -8
+  node scripts/live-step1.ts /tmp/office-linux
+'

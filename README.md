@@ -8,4 +8,35 @@ managed from a browser, and can be backed up and restored on another machine.
 - `specs/001-first-release/plan.md`: how it is built, in 7 steps.
 - `poc/`: the proof runs done before the spec.
 
-Status: step 1 (engine) in progress.
+## Status
+
+Build step 1 of 7 (the engine) is done: one employee, turns, the conversation
+record, attached files, resume, the lock, and crash recovery. There is no browser
+yet; that is step 6.
+
+## Try it
+
+Needs Node.js 22.18 or later and a Claude plan token from `claude setup-token`.
+
+```sh
+npm install
+export OFFICE_DATA=~/office-data
+export CLAUDE_CODE_OAUTH_TOKEN=...        # never stored in the data folder
+bin/office init
+bin/office hire --name Pam --role "Office assistant" --model haiku
+bin/office serve &                        # the office itself
+bin/office say pam "Write a haiku into haiku.txt" --attach notes.pdf
+bin/office show pam --follow              # the whole conversation, live
+```
+
+Kill the `serve` process mid-job and start it again: the employee carries on in
+the same session.
+
+## Checks
+
+```sh
+npm test                                  # engine tests, no Claude calls
+npm run typecheck
+node scripts/live-step1.ts /tmp/empty-dir # real turns on the smallest model
+scripts/linux-check.sh                    # the same, inside a Linux container
+```

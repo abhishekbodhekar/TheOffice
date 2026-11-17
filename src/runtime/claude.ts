@@ -1,0 +1,123 @@
+// The only file that calls the Claude Agent SDK.
+import { spawn } from "node:child_process";
+import { query } from "@anthropic-ai/claude-agent-sdk";
+import type { Runtime, RuntimeEvent, TurnOutcome, TurnRequest } from "./types.ts";
+
+/** Variables from the server's own shell that a session may see. Nothing else is passed on. */
+const PASS = [
+  "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TERM", "TMPDIR", "TZ", "SSH_AUTH_SOCK",
+  // Network settings of the machine: without these a server behind a proxy cannot reach Claude.
+  "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy",
+  "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR",
+];
+
+function blockText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return content == null ? "" : JSON.stringify(content);
+  return content
+    .map((b: any) => {
+      if (b?.type === "text") return b.text as string;
+      if (b?.type === "image") return "[image]";
+      if (b?.type === "document") return "[document]";
+      return `[${b?.type ?? "block"}]`;
+    })
+    .join("\n");
+}
+
+export class ClaudeRuntime implements Runtime {
+  async runTurn(req: TurnRequest, emit: (e: RuntimeEvent) => void): Promise<TurnOutcome> {
+    const out: TurnOutcome = {
+      ok: false, sessionId: req.resume, result: "", error: null, costUsd: 0,
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null,
+    };
+    const token = process.env.CLAUDE_CODE_OAUTH_TOKEN;
+    if (!token) {
+      out.error = "The Claude login token is not set (CLAUDE_CODE_OAUTH_TOKEN).";
+      return out;
+    }
+    const env: Record<string, string> = {};
+    for (const k of PASS) if (process.env[k]) env[k] = process.env[k]!;
+    env.CLAUDE_CODE_OAUTH_TOKEN = token;
+    env.CLAUDE_CONFIG_DIR = req.configDir;
+    env.CLAUDE_CODE_PROJECT_DIR_NAME = req.employeeId; // fixed transcript folder, not made from the path
+    env.CLAUDE_AGENT_SDK_CLIENT_APP = "the-office/0.1";
+
+    const abort = new AbortController();
+    const onAbort = () => abort.abort();
+    if (req.signal.aborted) abort.abort();
+    req.signal.addEventListener("abort", onAbort, { once: true });
+    let stderrTail = "";
+
+    try {
+      const stream = query({
+        prompt: req.prompt,
+        options: {
+          cwd: req.cwd,
+          env,
+          model: req.model,
+          permissionMode: "acceptEdits",
+          allowedTools: req.allowedTools,
+          settingSources: [],
+          systemPrompt: { type: "preset", preset: "claude_code", append: req.standing },
+          abortController: abort,
+          stderr: (d: string) => { stderrTail = (stderrTail + d).slice(-2000); },
+          ...(req.resume ? { resume: req.resume } : {}),
+          // Own process group, so a later server run can stop a leftover child and all it started.
+          spawnClaudeCodeProcess: (o) => {
+            const child = spawn(o.command, o.args, {
+              cwd: o.cwd, env: o.env as NodeJS.ProcessEnv, signal: o.signal,
+              stdio: ["pipe", "pipe", "pipe"], detached: true,
+            });
+            child.stderr?.on("data", (d) => { stderrTail = (stderrTail + String(d)).slice(-2000); });
+            if (child.pid) emit({ type: "spawned", pid: child.pid });
+            return child as any;
+          },
+        },
+      });
+
+      for await (const m of stream as AsyncIterable<any>) {
+        if (m.type === "system" && m.subtype === "init") {
+          out.sessionId = m.session_id;
+          emit({ type: "session", sessionId: m.session_id, model: m.model, login: m.apiKeySource ?? "unknown" });
+        } else if (m.type === "assistant" && m.parent_tool_use_id == null) {
+          const u = m.message?.usage;
+          if (u) out.contextTokens = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+          for (const b of m.message?.content ?? []) {
+            if (b.type === "text" && b.text) emit({ type: "text", text: b.text });
+            else if (b.type === "tool_use") emit({ type: "tool_use", id: b.id, name: b.name, input: b.input });
+          }
+          if (m.error) out.error = `model error: ${m.error}`;
+        } else if (m.type === "user" && m.parent_tool_use_id == null && Array.isArray(m.message?.content)) {
+          for (const b of m.message.content) {
+            if (b.type === "tool_result") {
+              emit({ type: "tool_result", id: b.tool_use_id, content: blockText(b.content), isError: Boolean(b.is_error) });
+            }
+          }
+        } else if (m.type === "result") {
+          out.sessionId = m.session_id ?? out.sessionId;
+          out.costUsd = m.total_cost_usd ?? 0;
+          const u = m.usage ?? {};
+          out.usage = {
+            input: u.input_tokens ?? 0, output: u.output_tokens ?? 0,
+            cacheRead: u.cache_read_input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0,
+          };
+          if (m.subtype === "success" && !m.is_error) {
+            out.ok = true;
+            out.result = m.result ?? "";
+            out.error = null;
+          } else {
+            out.error = out.error ?? `turn ended with ${m.subtype}${m.result ? `: ${m.result}` : ""}`;
+          }
+        }
+      }
+      if (!out.ok && !out.error) out.error = "the session ended without a result";
+    } catch (e) {
+      const msg = String((e as Error)?.message ?? e).slice(0, 600);
+      out.ok = false;
+      out.error = stderrTail ? `${msg}\n${stderrTail.slice(-600)}` : msg;
+    } finally {
+      req.signal.removeEventListener("abort", onAbort);
+    }
+    return out;
+  }
+}

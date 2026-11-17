@@ -195,8 +195,9 @@ Run on 17 November 2026 on macOS with Agent SDK 0.3.326 and a Claude plan token
 | The data folder holds no login secret | Yes |
 
 Not yet proven: the same on Linux; a git worktree after a move to a new path; the
-Claude Code sandbox on Linux; how the SDK reports a plan usage limit; reading an
-attached image or PDF through the SDK; triggering a compact through the SDK.
+Claude Code sandbox on Linux; how the SDK reports a plan usage limit; triggering a
+compact through the SDK. (Reading an attached image and PDF was proven in build
+step 1.)
 `plan.md` section 16 names the build step that tests each.
 
 ## 8. The demonstration that closes this release

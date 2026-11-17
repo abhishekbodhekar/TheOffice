@@ -80,8 +80,9 @@ Fields in `registry.json`:
 | `status` | `active`, `paused`, `stopped`, `archived`. |
 
 Live state in `state.json`: whether a turn is running, the current session id, the
-list of past session ids, the queue of things waiting to wake it, context fill,
-guardrail level, and the lock.
+list of past session ids, context fill, failed turns in a row, guardrail level, and
+the lock. The queue of things waiting to wake it is the `inbox/` folder itself: one
+file per item, moved to `inbox/done/` only when the turn that read it ends well.
 
 ## 4. A turn
 
@@ -349,11 +350,14 @@ complete and proven before any screen is drawn.
 | Point | State | What settles it |
 |---|---|---|
 | Anthropic may stop plan logins for the Agent SDK | A change was announced and then paused | The adapter. A second adapter that drives the Claude Code terminal program, as Munder Difflin does, can replace it. |
-| Proof ran on macOS only | Open | The Linux container run in step 1. |
+| Proof ran on macOS only | Open. Step 1 passed live on macOS; the Linux run is scripted (`scripts/linux-check.sh`) and waits for Docker to be started | The Linux container run in step 1. |
 | Git worktrees after a move | Open | A test in step 4 and again in step 7. |
 | Claude Code sandbox on Linux | Open | A test in step 4. Without it, permissions rest on the rules in section 9. |
 | How the SDK reports a plan usage limit | Open | Read the SDK reference, then a test in step 5. |
-| Reading an attached image or PDF through the SDK | Open | A test in step 1. |
+| Reading an attached image or PDF through the SDK | Proven, 17 November 2026 (`scripts/live-step1.ts`) | Done. |
+| A Claude Code child outlives a killed server | Seen in the step 1 live run. The next start kills the leftover process group before the recovery wake | Done; re-checked on Linux. |
+| Read-only shell commands (`ls`, `cat`, `wc`) run without asking in accept-edits mode | Seen in the step 1 live run | Settled with the permission rules in step 4. |
+| A server behind a network proxy | The session is passed the machine's proxy and certificate settings and nothing else from the shell | Done. |
 | Triggering a compact through the SDK | Open | Read the SDK reference, then a test in step 5. |
 | Backup size with large repositories | Open | The leave-out list; pushing work to the remote keeps unpushed work small. |
 | Eight to ten turns at once on eight cores | Untested | Measured in step 5; the run slot default follows the result. |
