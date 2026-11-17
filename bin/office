@@ -1,4 +1,11 @@
 #!/bin/sh
 # Runs the office command with Node's built-in TypeScript support (Node 22.18 or later).
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
+# Settings written by install.sh, used when the data folder is not already named in the environment.
+ENV_FILE="${OFFICE_ENV_FILE:-$HOME/.the-office/office.env}"
+if [ -z "$OFFICE_DATA" ] && [ -r "$ENV_FILE" ]; then
+  set -a
+  . "$ENV_FILE"
+  set +a
+fi
 exec node "$DIR/src/cli.ts" "$@"

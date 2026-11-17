@@ -1,0 +1,280 @@
+#!/usr/bin/env bash
+# Installs or updates The Office on macOS or Ubuntu/Debian. Run it from a clone of the repository:
+#
+#   ./install.sh                 install, or update after a `git pull`
+#   ./install.sh --no-service    install only; you start the server yourself
+#   ./install.sh --service       macOS: also start it at login, without asking
+#   ./install.sh --uninstall     remove the service (the data folder is never touched)
+#
+# Ubuntu/Debian: installs to /opt/the-office as a systemd service run by the user "office",
+#   data in /var/lib/the-office, settings in /etc/the-office/office.env. Uses sudo.
+# macOS: runs from this folder as you, data in ~/office-data, settings in ~/.the-office/office.env,
+#   and, if you want, a login service (launchd) that keeps it running.
+#
+# It asks for the Claude token and the owner's password when they are not set yet. Both can also be
+# given in the environment (CLAUDE_CODE_OAUTH_TOKEN, OFFICE_USER, OFFICE_PASSWORD, OFFICE_PORT,
+# OFFICE_HOST, OFFICE_DATA). Nothing secret is printed, and nothing secret goes into the data folder.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+NODE_NEED_MAJOR=22
+NODE_NEED_MINOR=18
+SERVICE=ask
+UNINSTALL=0
+for a in "$@"; do
+  case "$a" in
+    --service) SERVICE=yes ;;
+    --no-service) SERVICE=no ;;
+    --uninstall) UNINSTALL=1 ;;
+    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "unknown option: $a (try --help)" >&2; exit 2 ;;
+  esac
+done
+
+say() { printf '\n== %s\n' "$*"; }
+note() { printf '   %s\n' "$*"; }
+die() { printf '\nNot done: %s\n' "$*" >&2; exit 1; }
+
+node_ok() {
+  command -v node >/dev/null 2>&1 || return 1
+  local v major minor
+  v="$(node -v | sed 's/^v//')"; major="${v%%.*}"; minor="${v#*.}"; minor="${minor%%.*}"
+  [ "$major" -gt "$NODE_NEED_MAJOR" ] || { [ "$major" -eq "$NODE_NEED_MAJOR" ] && [ "$minor" -ge "$NODE_NEED_MINOR" ]; }
+}
+
+# The value of KEY in an env file, or nothing.
+env_get() { [ -r "$1" ] && sed -n "s/^$2=//p" "$1" | tail -1 | sed "s/^'\\(.*\\)'\$/\\1/" || true; }
+
+# One line of the settings file, the value in single quotes: a shell and systemd both read that.
+env_line() {
+  if [ "$(uname -s)" = Darwin ]; then printf "%s='%s'\n" "$1" "$(printf '%s' "$2" | sed "s/'/'\\\\''/g")"
+  else
+    case "$2" in *"'"*) die "on Linux the value of $1 may not contain a single quote (')" ;; esac
+    printf "%s='%s'\n" "$1" "$2"
+  fi
+}
+
+# Ask for what is missing. Sets TOKEN, OWNER, PASSWORD. Never prints a secret.
+ask_secrets() {
+  local file="$1" need_password="$2"
+  TOKEN="${CLAUDE_CODE_OAUTH_TOKEN:-$(env_get "$file" CLAUDE_CODE_OAUTH_TOKEN)}"
+  OWNER="${OFFICE_USER:-$(env_get "$file" OFFICE_USER)}"; OWNER="${OWNER:-owner}"
+  PASSWORD="${OFFICE_PASSWORD:-$(env_get "$file" OFFICE_PASSWORD)}"
+  if [ -z "$TOKEN" ] && [ -t 0 ]; then
+    note "The Claude plan token. Make one with: claude setup-token   (Enter to skip and add it later)"
+    read -r -s -p "   Token: " TOKEN; echo
+  fi
+  if [ "$need_password" = 1 ] && [ -z "$PASSWORD" ] && [ -t 0 ]; then
+    read -r -p "   Owner's user name for the browser [$OWNER]: " reply; OWNER="${reply:-$OWNER}"
+    while :; do
+      read -r -s -p "   Owner's password (8 characters or more): " PASSWORD; echo
+      [ "${#PASSWORD}" -ge 8 ] && break
+      note "Too short."
+    done
+  fi
+}
+
+# Write the settings file, mode 600. The token and password go nowhere else.
+write_env() {
+  local file="$1" data="$2"
+  local host="${OFFICE_HOST:-$(env_get "$file" OFFICE_HOST)}" port="${OFFICE_PORT:-$(env_get "$file" OFFICE_PORT)}"
+  local tmp; tmp="$(mktemp)"
+  {
+    echo "# Settings of The Office. Mode 600. Never put this file in the data folder or a backup."
+    env_line OFFICE_DATA "$data"
+    env_line CLAUDE_CODE_OAUTH_TOKEN "$TOKEN"
+    env_line OFFICE_HOST "${host:-127.0.0.1}"
+    env_line OFFICE_PORT "${port:-4700}"
+    echo "# The owner's login. Used only on the first start, to set the password; you can clear both lines after."
+    env_line OFFICE_USER "$OWNER"
+    env_line OFFICE_PASSWORD "$PASSWORD"
+  } > "$tmp"
+  $SUDO mkdir -p "$(dirname "$file")"
+  $SUDO install -m 600 "$tmp" "$file"
+  rm -f "$tmp"
+  PORT="${port:-4700}"; HOST="${host:-127.0.0.1}"
+}
+
+build() {
+  local dir="$1"
+  say "Installing packages and building the browser pages (a few minutes the first time)"
+  (cd "$dir" && $SUDO npm ci --no-audit --no-fund >/dev/null 2>&1 && $SUDO npm run build:web >/dev/null 2>&1) || die "the build failed; run 'npm ci && npm run build:web' in $dir to see why"
+}
+
+wait_up() {
+  for _ in $(seq 1 40); do
+    if curl -s -o /dev/null --noproxy '*' "http://127.0.0.1:$PORT/api/me" 2>/dev/null; then return 0; fi
+    sleep 0.5
+  done
+  return 1
+}
+
+# ------------------------------------------------------------------ macOS
+mac() {
+  SUDO=""
+  local data="${OFFICE_DATA:-$HOME/office-data}" envfile="${OFFICE_ENV_FILE:-$HOME/.the-office/office.env}"
+  local plist="$HOME/Library/LaunchAgents/com.theoffice.server.plist" label="com.theoffice.server"
+
+  if [ "$UNINSTALL" = 1 ]; then
+    launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
+    rm -f "$plist"
+    say "The login service is removed. Your data in $data and your settings in $envfile are untouched."
+    return
+  fi
+
+  say "Checking what is needed"
+  command -v git >/dev/null || die "git is missing. Install the Xcode command line tools: xcode-select --install"
+  if ! node_ok; then
+    command -v brew >/dev/null || die "Node.js $NODE_NEED_MAJOR.$NODE_NEED_MINOR or later is needed. Install it from https://nodejs.org or with Homebrew, then run this again."
+    note "Installing Node.js with Homebrew"
+    brew install node >/dev/null
+    node_ok || die "Node.js is still older than $NODE_NEED_MAJOR.$NODE_NEED_MINOR"
+  fi
+  note "Node.js $(node -v), git $(git --version | awk '{print $3}')"
+
+  build "$HERE"
+
+  say "Settings"
+  local fresh=1; [ -f "$data/auth.json" ] && fresh=0
+  ask_secrets "$envfile" "$fresh"
+  write_env "$envfile" "$data"
+  note "Saved to $envfile"
+  [ -n "$TOKEN" ] || note "No Claude token yet: add it to that file before employees can work."
+
+  if [ -f "$data/office.json" ]; then note "Using the office already in $data"
+  else OFFICE_DATA="$data" "$HERE/bin/office" init | sed 's/^/   /'; fi
+
+  local running=0
+  if curl -s -o /dev/null --noproxy '*' "http://127.0.0.1:$PORT/api/me" 2>/dev/null; then running=1; fi
+
+  if [ "$SERVICE" = ask ]; then
+    SERVICE=no
+    if [ -t 0 ]; then
+      read -r -p "   Keep The Office running and start it at login? [y/N] " reply
+      case "$reply" in y|Y|yes) SERVICE=yes ;; esac
+    fi
+  fi
+
+  if [ "$SERVICE" = yes ]; then
+    say "Login service"
+    if [ "$running" = 1 ] && ! launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; then
+      die "a server is already answering on port $PORT. Stop it first (Ctrl+C in its window), then run this again."
+    fi
+    mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
+    cat > "$plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$label</string>
+  <key>ProgramArguments</key><array><string>$HERE/bin/office</string><string>serve</string></array>
+  <key>WorkingDirectory</key><string>$HERE</string>
+  <key>EnvironmentVariables</key><dict>
+    <key>PATH</key><string>$(dirname "$(command -v node)"):$(dirname "$(command -v git)"):/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>OFFICE_ENV_FILE</key><string>$envfile</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>$HOME/Library/Logs/the-office.log</string>
+  <key>StandardErrorPath</key><string>$HOME/Library/Logs/the-office.log</string>
+</dict></plist>
+EOF
+    launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
+    launchctl bootstrap "gui/$(id -u)" "$plist"
+    if wait_up; then note "Running. It starts again at login and after a crash."; else note "It did not answer yet. See ~/Library/Logs/the-office.log"; fi
+    say "Done"
+    note "Open:     http://127.0.0.1:$PORT"
+    note "Restart:  launchctl kickstart -k gui/$(id -u)/$label"
+    note "Log:      tail -f ~/Library/Logs/the-office.log"
+    note "Commands: $HERE/bin/office tree"
+  else
+    say "Done"
+    if [ "$running" = 1 ]; then note "A server is already running on port $PORT. Restart it to use the new code."; fi
+    note "Start:    $HERE/bin/office serve     (leave that window open)"
+    note "Open:     http://127.0.0.1:$PORT"
+    note "Commands: $HERE/bin/office tree"
+  fi
+  note "Update later: git pull, then ./install.sh again."
+}
+
+# ------------------------------------------------------------------ Ubuntu / Debian
+linux() {
+  command -v apt-get >/dev/null || die "this script knows Ubuntu and Debian (apt). On another Linux follow docs/install.md."
+  if [ "$(id -u)" != 0 ]; then
+    command -v sudo >/dev/null || die "run this as root, or install sudo"
+    exec sudo --preserve-env=CLAUDE_CODE_OAUTH_TOKEN,OFFICE_USER,OFFICE_PASSWORD,OFFICE_PORT,OFFICE_HOST,OFFICE_DATA bash "$0" "$@"
+  fi
+  SUDO=""
+  local dir=/opt/the-office data="${OFFICE_DATA:-/var/lib/the-office}" envfile=/etc/the-office/office.env unit=/etc/systemd/system/the-office.service
+  local systemd=0; [ -d /run/systemd/system ] && systemd=1
+
+  if [ "$UNINSTALL" = 1 ]; then
+    if [ "$systemd" = 1 ]; then systemctl disable --now the-office 2>/dev/null || true; fi
+    rm -f "$unit"; [ "$systemd" = 1 ] && systemctl daemon-reload
+    say "The service is removed. The data in $data, the settings in $envfile and the code in $dir are untouched."
+    return
+  fi
+
+  say "Checking what is needed"
+  export DEBIAN_FRONTEND=noninteractive
+  local missing=""
+  for p in git curl tar; do command -v "$p" >/dev/null || missing="$missing $p"; done
+  if [ -n "$missing" ] || [ ! -e /etc/ssl/certs/ca-certificates.crt ]; then
+    note "Installing:$missing ca-certificates"
+    apt-get update -qq && apt-get install -y -qq --no-install-recommends git curl tar ca-certificates >/dev/null 2>&1
+  fi
+  if ! node_ok; then
+    note "Installing Node.js $NODE_NEED_MAJOR from NodeSource"
+    curl -fsSL "https://deb.nodesource.com/setup_${NODE_NEED_MAJOR}.x" | bash - >/dev/null 2>&1
+    apt-get install -y -qq nodejs >/dev/null 2>&1
+    node_ok || die "Node.js is still older than $NODE_NEED_MAJOR.$NODE_NEED_MINOR"
+  fi
+  note "Node.js $(node -v), git $(git --version | awk '{print $3}')"
+
+  if [ "$HERE" != "$dir" ]; then
+    say "Copying the code to $dir"
+    mkdir -p "$dir"
+    # The committed files only: no node_modules, no data, nothing local.
+    git -c safe.directory='*' -C "$HERE" archive HEAD | tar -x -C "$dir"
+    git -c safe.directory='*' -C "$HERE" rev-parse HEAD > "$dir/VERSION"
+  fi
+  build "$dir"
+
+  say "Settings"
+  id office >/dev/null 2>&1 || useradd --system --create-home --home-dir /var/lib/the-office --shell /usr/sbin/nologin office
+  mkdir -p "$data" && chown -R office:office "$data"
+  local fresh=1; [ -f "$data/auth.json" ] && fresh=0
+  ask_secrets "$envfile" "$fresh"
+  write_env "$envfile" "$data"
+  note "Saved to $envfile (readable by root only)"
+  [ -n "$TOKEN" ] || note "No Claude token yet: add it to that file, then: systemctl restart the-office"
+
+  local as_office=(runuser -u office -- env "OFFICE_DATA=$data" "HOME=/var/lib/the-office")
+  if [ -f "$data/office.json" ]; then note "Using the office already in $data"
+  else "${as_office[@]}" "$dir/bin/office" init | sed 's/^/   /'; fi
+
+  if [ "$SERVICE" = no ] || [ "$systemd" = 0 ]; then
+    say "Done"
+    [ "$systemd" = 0 ] && note "This machine has no systemd, so no service was set up."
+    note "Start: set -a; . $envfile; set +a; runuser -u office -- $dir/bin/office serve"
+    return
+  fi
+
+  say "Service"
+  install -m 644 "$dir/deploy/the-office.service" "$unit"
+  systemctl daemon-reload
+  systemctl enable the-office >/dev/null 2>&1
+  systemctl restart the-office
+  if wait_up; then note "Running, and it starts with the machine."; else note "It did not answer yet. See: journalctl -u the-office -n 50"; fi
+  say "Done"
+  note "Open:     http://$HOST:$PORT   (from this machine; set OFFICE_HOST in $envfile to reach it from others)"
+  note "Restart:  sudo systemctl restart the-office"
+  note "Log:      journalctl -u the-office -f"
+  note "Commands: sudo -u office env OFFICE_DATA=$data $dir/bin/office tree"
+  note "Update later: git pull in your clone, then ./install.sh again."
+}
+
+case "$(uname -s)" in
+  Darwin) mac ;;
+  Linux) linux "$@" ;;
+  *) die "this script knows macOS and Ubuntu/Debian only" ;;
+esac

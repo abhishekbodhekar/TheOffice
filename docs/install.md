@@ -1,4 +1,29 @@
-# Install on a Linux server
+# Install
+
+## The quick way: install.sh (macOS, Ubuntu, Debian)
+
+```sh
+git clone https://github.com/abhishekbodhekar/TheOffice.git
+cd TheOffice
+./install.sh
+```
+
+It installs Node.js when it is missing or too old, builds the browser pages, asks for the
+Claude token (`claude setup-token`) and the owner's password, and makes the office.
+
+- **Ubuntu/Debian:** the code goes to `/opt/the-office`, the data to `/var/lib/the-office`, the
+  settings to `/etc/the-office/office.env`, and a systemd service runs it as the user `office`.
+- **macOS:** it runs from the clone as you, the data in `~/office-data`, the settings in
+  `~/.the-office/office.env`. It offers a login service that keeps it running
+  (`--service` or `--no-service` to skip the question).
+- **Update:** `git pull`, then `./install.sh` again. Nothing is asked twice and the data is kept.
+- **Remove the service:** `./install.sh --uninstall`. Data, settings and code stay.
+- Without a terminal (a script, a container) give the values in the environment:
+  `CLAUDE_CODE_OAUTH_TOKEN`, `OFFICE_PASSWORD`, and optionally `OFFICE_USER`, `OFFICE_PORT`, `OFFICE_HOST`.
+
+The rest of this page is the same install by hand, and day to day use.
+
+# By hand on a Linux server
 
 Needs: Linux with systemd, Node.js 22.18 or later, git, tar.
 

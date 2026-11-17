@@ -49,6 +49,8 @@ second Linux machine at a different path, where the manager answered from its ol
 
 ## Try it
 
+The quick way on macOS, Ubuntu or Debian: `./install.sh` (see `docs/install.md`). By hand:
+
 Needs Node.js 22.18 or later and a Claude plan token from `claude setup-token`.
 
 ```sh
