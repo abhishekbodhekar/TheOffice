@@ -72,6 +72,8 @@ export interface Schedule {
   everyMinutes: number;
   text: string;
   createdAt: string;
+  /** "standup": the floor manager's review. It carries a digest of the floor and is skipped when nobody has worked since the last one. */
+  kind?: "standup";
 }
 
 /** A command from the owner's command line to the running server. */
@@ -224,6 +226,11 @@ export interface OfficeSettings {
   compactAt1m: number;
   /** At most one compact per employee in this time. */
   compactEveryMs: number;
+  /** The floor heartbeat: wake the floor manager when the floor has been quiet this long after work was done, or sits quiet with open tasks. */
+  heartbeat: boolean;
+  heartbeatQuietMs: number;
+  /** The floor manager's stand-up schedule was made once; deleting it is the owner's choice and it is not made again. */
+  standupSeeded?: boolean;
   /** Build folders inside projects that a backup leaves out. */
   backupLeaveOut?: string[];
 }

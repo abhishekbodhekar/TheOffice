@@ -23,6 +23,10 @@ second Linux machine at a different path, where the manager answered from its ol
 - Step 3, the team: a floor manager, reporting lines, a live roster for each lead,
   hire requests that only the owner can act on, questions to the owner, and a
   shared task list.
+- The floor manager is kept in the picture: a floor heartbeat wakes Michael with a
+  summary (mail between others by subject, who worked, open tasks, who is held up)
+  when the floor goes quiet after work, and an hourly stand-up schedule asks him for
+  a review. Neither fires on a floor where nothing moved. Both are in Settings.
 - Step 4, work: projects, a git working copy and branch per employee, temps, and
   permission questions to the owner for anything outside the everyday commands
   (the list is in Settings; a line made only of listed commands runs without asking).

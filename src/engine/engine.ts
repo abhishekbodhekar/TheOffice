@@ -10,6 +10,7 @@ import { officeTools, sendMessage } from "./mail.ts";
 import { toolId } from "../runtime/types.ts";
 import { leadText, reportsOf, retireTemp, roster, teamTools, tellManager, tempDone, tempText } from "./team.ts";
 import { ensureWorkspace } from "./projects.ts";
+import { digest, floorMoved, heartbeatDue } from "./heartbeat.ts";
 import { BASE_TOOLS, askPermission, commandRules, levelFor } from "./permissions.ts";
 import { CLEAR_TEXT, KEEP_NOTE, TurnGuard, guardNotice, type Trip } from "./guard.ts";
 
@@ -196,12 +197,25 @@ export class Engine {
     }
   }
 
+  private beatCheckedAt = 0;
+
   private fireSchedules(now: number): void {
     const store = this.store;
     const list = store.schedules();
-    if (!list.length) return;
     const state = store.scheduleState();
     let changed = false;
+    // The floor heartbeat, looked at twice a minute.
+    if (now - this.beatCheckedAt >= 30_000) {
+      this.beatCheckedAt = now;
+      const fm = store.employees().find((e) => e.isFloorManager);
+      const text = fm ? heartbeatDue(store, fm, new Set(this.running.keys()), Date.parse(state.heartbeat ?? "") || 0, now) : null;
+      if (fm && text) {
+        state.heartbeat = new Date(now).toISOString();
+        changed = true;
+        store.enqueue(fm.id, { source: "schedule", from: "heartbeat", text });
+        store.log("heartbeat", { employee: fm.id });
+      }
+    }
     for (const s of list) {
       const last = Date.parse(state[s.id] ?? s.createdAt);
       if (now - last < s.everyMinutes * 60_000) continue;
@@ -211,6 +225,12 @@ export class Engine {
       if (!emp || emp.status !== "active") continue;
       // If the last firing is still unread, a second copy adds nothing.
       if (store.queue(emp.id).some((i) => i.source === "schedule" && i.from === s.id)) continue;
+      if (s.kind === "standup") {
+        // A stand-up on a floor where nobody has worked since the last one would only spend a turn.
+        if (!floorMoved(store, emp, last)) continue;
+        store.enqueue(emp.id, { source: "schedule", from: s.id, text: `${s.text}\n\n${digest(store, emp, last)}` });
+        continue;
+      }
       store.enqueue(emp.id, { source: "schedule", from: s.id, text: s.text });
     }
     if (changed) store.saveScheduleState(state);

@@ -33,6 +33,9 @@ const GROUPS: { title: string; fields: Field[] }[] = [
     { key: "compactAt1m", label: "Compact at (tokens, 1M window)" },
     { key: "compactEveryMs", label: "At most one compact every (minutes)", unit: "minutes" },
   ] },
+  { title: "Floor heartbeat", fields: [
+    { key: "heartbeatQuietMs", label: "Quiet for (minutes)", unit: "minutes", help: "Michael is woken with a summary when the floor has been quiet this long after work was done, or sits quiet with tasks still open." },
+  ] },
   { title: "Permission questions", fields: [
     { key: "permissionTimeoutMs", label: "Time limit (minutes)", unit: "minutes", help: "A permission question left unanswered this long is denied." },
   ] },
@@ -53,6 +56,7 @@ function Limits({ view, onSaved }: { view: SettingsView; onSaved: () => Promise<
   const [boxes, setBoxes] = useState<Record<string, string>>(start);
   const [model, setModel] = useState(view.settings.defaultModel);
   const [level, setLevel] = useState(view.settings.permissions);
+  const [beat, setBeat] = useState(view.settings.heartbeat);
   const [commands, setCommands] = useState(view.settings.allowedCommands.join("\n"));
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
@@ -78,6 +82,7 @@ function Limits({ view, onSaved }: { view: SettingsView; onSaved: () => Promise<
       if (level === "all" && !window.confirm("Run every employee with no permission checks? They can then run any command the server's user can, without asking you.")) return;
       body.permissions = level;
     }
+    if (beat !== view.settings.heartbeat) body.heartbeat = beat;
     const list = commands.split("\n").map((c) => c.trim()).filter(Boolean);
     if (list.join("\n") !== view.settings.allowedCommands.join("\n")) body.allowedCommands = list;
     setBusy(true);
@@ -114,6 +119,16 @@ function Limits({ view, onSaved }: { view: SettingsView; onSaved: () => Promise<
           </div>
         </fieldset>
       ))}
+      <fieldset>
+        <legend>Floor heartbeat on or off</legend>
+        <label>
+          Heartbeat
+          <select value={beat ? "on" : "off"} onChange={(e) => { setBeat(e.target.value === "on"); setSaved(false); }}>
+            <option value="on">On: wake Michael when the floor goes quiet</option>
+            <option value="off">Off</option>
+          </select>
+        </label>
+      </fieldset>
       <fieldset>
         <legend>Permissions</legend>
         <label>
@@ -186,7 +201,7 @@ function Schedules({ view, floor, reload }: { view: SettingsView; floor: Floor; 
                 <tr key={s.id}>
                   <td>{nameOf(s.employee)}</td>
                   <td className="nowrap">{s.everyMinutes} min</td>
-                  <td className="wrap">{s.text}</td>
+                  <td className="wrap">{s.kind === "standup" && <span className="tag">stand-up</span>} {s.text}</td>
                   <td className="nowrap" title={fullTime(view.scheduleState[s.id])}>{view.scheduleState[s.id] ? when(view.scheduleState[s.id]) : <span className="muted">not yet</span>}</td>
                   <td>
                     <button
@@ -500,7 +515,10 @@ export function SettingsPage({ floor, tick, refresh }: { floor: Floor; tick: num
 
       <section>
         <h2>Schedules</h2>
-        <p className="muted small">A schedule sends the same text to an employee every so many minutes.</p>
+        <p className="muted small">A schedule sends the same text to an employee every so many minutes. Michael's hourly stand-up comes with the office: it adds a summary of the floor and is skipped when nobody has worked since the last one. Delete it to switch it off.</p>
+        {view && !view.schedules.some((s) => s.kind === "standup") && (
+          <p><button type="button" onClick={() => void api.post("/api/standup", {}).then(loadSettings)}>Add Michael's hourly stand-up back</button></p>
+        )}
         {view ? <Schedules view={view} floor={floor} reload={loadSettings} /> : <p className="muted">Loading…</p>}
       </section>
 

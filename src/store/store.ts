@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { appendLine, newId, nowIso, readJson, readLines, writeAtomic, writeJson } from "./files.ts";
+import { STANDUP_TEXT } from "../engine/heartbeat.ts";
 import type {
   AskRequest, Attachment, Control, Schedule, Employee, EmployeeState, HireRequest, Message, PermissionRequest, Task, OfficeSettings, QueueItem, RecordEvent, WakeSource,
 } from "../types.ts";
@@ -32,6 +33,8 @@ const DEFAULT_SETTINGS: OfficeSettings = {
   compactAt200k: 100_000,
   compactAt1m: 300_000,
   compactEveryMs: 10 * 60_000,
+  heartbeat: true,
+  heartbeatQuietMs: 5 * 60_000,
 };
 
 const EMPTY_STATE: EmployeeState = {
@@ -98,9 +101,15 @@ export class Store {
 
   /** Every office has one floor manager, Michael. Make him if he is not there. */
   ensureFloorManager(): Employee {
-    const have = this.employees().find((e) => e.isFloorManager);
-    if (have) return have;
-    return this.addEmployee({ ...FLOOR_MANAGER, id: FLOOR_MANAGER_ID, isFloorManager: true, reportsTo: "owner" }, "office");
+    const fm = this.employees().find((e) => e.isFloorManager)
+      ?? this.addEmployee({ ...FLOOR_MANAGER, id: FLOOR_MANAGER_ID, isFloorManager: true, reportsTo: "owner" }, "office");
+    // His hourly stand-up comes with him, once. The owner may delete it; it is not made again.
+    const set = this.settings();
+    if (!set.standupSeeded) {
+      this.saveSchedules([...this.schedules(), { id: "standup", employee: fm.id, everyMinutes: 60, text: STANDUP_TEXT, createdAt: nowIso(), kind: "standup" }]);
+      this.saveSettings({ ...set, standupSeeded: true });
+    }
+    return fm;
   }
 
   settings(): OfficeSettings {

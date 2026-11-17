@@ -13,6 +13,7 @@ import { Auth } from "./auth.ts";
 import { ownerSay, sendMessage } from "../engine/mail.ts";
 import { answerAsk, approveHire, declineHire } from "../engine/team.ts";
 import { answerPermission } from "../engine/permissions.ts";
+import { STANDUP_TEXT } from "../engine/heartbeat.ts";
 import { addProject, isGit, projects, repoDir, retireWorkspace, treeDir } from "../engine/projects.ts";
 import { pidStarted } from "../engine/proc.ts";
 import { backup } from "../backup.ts";
@@ -30,6 +31,7 @@ const TYPES: Record<string, string> = {
 const SETTING_KEYS: (keyof OfficeSettings)[] = [
   "runSlots", "maxUploadBytes", "defaultModel", "permissions", "permissionTimeoutMs", "allowedCommands", "tempsPerEmployee", "tempsFloor",
   "loopLimit", "errorLimit", "outputTokensPerMinute", "stallMs", "compactAt200k", "compactAt1m", "compactEveryMs",
+  "heartbeat", "heartbeatQuietMs",
 ];
 
 class HttpError extends Error {
@@ -500,6 +502,7 @@ export class WebServer {
           if (!Array.isArray(body[k]) || body[k].some((c: unknown) => typeof c !== "string" || !/^[\w./-]+$/.test(c))) bad("allowedCommands is a list of command names");
           cur[k] = body[k];
         } else if (k === "defaultModel") cur[k] = String(body[k]);
+        else if (k === "heartbeat") cur[k] = Boolean(body[k]);
         else if (k === "permissions") {
           if (!["ask", "auto", "all"].includes(body[k])) bad("permissions is one of ask, auto, all");
           cur[k] = body[k];
@@ -529,6 +532,13 @@ export class WebServer {
       return s;
     });
     R("DELETE", "/api/schedules/:id", ({ params }) => { store.saveSchedules(store.schedules().filter((s) => s.id !== params[0])); });
+    // The floor manager's stand-up, made again after the owner deleted it.
+    R("POST", "/api/standup", () => {
+      const fm = store.ensureFloorManager();
+      if (!store.schedules().some((s) => s.kind === "standup")) {
+        store.saveSchedules([...store.schedules(), { id: "standup", employee: fm.id, everyMinutes: 60, text: STANDUP_TEXT, createdAt: nowIso(), kind: "standup" }]);
+      }
+    });
 
     R("POST", "/api/projects", ({ body }) => {
       addProject(store, String(body.name ?? ""), { git: body.git ? String(body.git) : undefined, plain: Boolean(body.plain) });
