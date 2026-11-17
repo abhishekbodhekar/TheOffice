@@ -362,18 +362,18 @@ complete and proven before any screen is drawn.
 | Point | State | What settles it |
 |---|---|---|
 | Anthropic may stop plan logins for the Agent SDK | A change was announced and then paused | The adapter. A second adapter that drives the Claude Code terminal program, as Munder Difflin does, can replace it. |
-| Proof ran on macOS only | Closed for steps 1 and 2: `scripts/linux-check.sh` passed in a Linux container (Node 22, 17 November 2026) | Run again at each step, and on the real server in step 7. |
+| Proof ran on macOS only | Closed: the tests and the live checks for steps 1 to 5 and 7 passed in a Linux container (Node 22, 17 November 2026, `scripts/linux-check.sh`) | Run again after any change to the engine. |
 | Git worktrees after a move | Proven in a test in step 4 (the data folder is renamed, the worktree repaired, a commit made) | Checked again with a real backup in step 7. |
 | Claude Code sandbox on Linux | Open | A test in step 4. Without it, permissions rest on the rules in section 9. |
 | How the SDK reports a plan usage limit | Read from the SDK's types: a `rate_limit_event` with status `rejected` and a reset time. The floor pause is tested with a fake runtime. It has not been seen live, because the limit cannot be reached on purpose | Watch the first real occurrence; the log line is `plan-limit`. |
 | Reading an attached image or PDF through the SDK | Proven, 17 November 2026 (`scripts/live-step1.ts`) | Done. |
 | A Claude Code child outlives a killed server | Seen in the step 1 live run. The next start kills the leftover process group before the recovery wake | Done; re-checked on Linux. |
 | Claude Code runs a few read-only shell commands (`ls`, `cat`, `hostname`) without asking | Seen in live runs. They read and change nothing | Accepted. Everything else goes through the allow list or a question to the owner. |
-| A harmless chained command (`sed`, `cd`) became a question to the owner | Seen in the step 4 live run | The everyday command list in `office.json` was widened; the owner can edit it. |
+| A harmless chained command became a question to the owner | Seen in the step 4 live run and again in the demonstration (a chain, a group in brackets, a heredoc). Claude Code asks about these even when each command is allowed | Settled: a line made only of commands on the everyday list is allowed at once (`everyday` in `src/engine/permissions.ts`); one command off the list and the owner is asked. The owner tightens it by shortening the list in Settings. |
 | A server behind a network proxy | The session is passed the machine's proxy and certificate settings and nothing else from the shell | Done. |
 | Triggering a compact through the SDK | Proven, 17 November 2026: a turn whose prompt is `/compact` plus the keep note took a context from 24,157 to 3,386 tokens in the same session, and the employee still knew its facts (`scripts/live-step5.ts`) | Done. |
 | Backup size with large repositories | Build folders inside projects are left out (`backupLeaveOut` in `office.json`) and named in the manifest | Pushing work to the remote keeps unpushed work small. |
 | Claude Code keeps short-lived, per-process files in its own folder | Seen in the step 7 live run: a key file vanished while the backup was packing | A backup takes only the transcripts (`claude-home/projects/`) from that folder. Resume after a restore was proven with exactly that. |
-| The systemd unit | Written (`deploy/the-office.service`) but not run: the test container has no systemd | The first install on the real server. |
+| The systemd unit | Proven, 17 November 2026: installed by following `docs/install.md` in a Linux container that runs systemd (`deploy/test/Dockerfile`). The service started as user `office`, was reached from a browser on another machine, and was started again by systemd after `kill -9`; the employee cut mid-turn got its recovery notice | Done. |
 | The password hash | scrypt from Node's own library, not Argon2id as first planned: Argon2id needs a compiled add-on, or Node 24 | Accepted. Both are slow, salted password hashes. |
-| Eight to ten turns at once on eight cores | Untested | Measured in step 5; the run slot default follows the result. |
+| Eight to ten turns at once on eight cores | Proven, 17 November 2026 (`scripts/live-many.ts`): ten employees ran ten turns at the same moment on an 8-core machine, all finished in 26 seconds with no failure, peak load 7 | Done. The run slot default stays at 6; the owner can raise it in Settings. |

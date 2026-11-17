@@ -10,7 +10,7 @@ managed from a browser, and can be backed up and restored on another machine.
 
 ## Status
 
-Build steps 1 to 5 of 7 are done.
+All seven build steps are done.
 
 - Step 1, the engine: employees, turns, the conversation record, attached files,
   resume, the lock, and crash recovery.
@@ -20,15 +20,17 @@ Build steps 1 to 5 of 7 are done.
   hire requests that only the owner can act on, questions to the owner, and a
   shared task list.
 - Step 4, work: projects, a git working copy and branch per employee, temps, and
-  permission questions to the owner for anything outside the everyday commands.
+  permission questions to the owner for anything outside the everyday commands
+  (the list is in Settings; a line made only of listed commands runs without asking).
 - Step 5, the guard: run slots, loop, error and spend rules, stalls, a pause at the
   plan's usage limit, schedules, auto-compact, and the owner's interrupt, compact
   and clear.
+- Step 6, the browser: login, the team tree, the whole conversation of any employee
+  with file attach, the feed, what waits on the owner, employees (create, edit,
+  pause, archive, delete), and settings (limits, schedules, projects, floor pause,
+  backups).
 - Step 7, move: `office backup`, `office restore` with a report, and the Linux
   service files. See `docs/install.md`.
-- Step 6, the browser: the web server is done; the pages are being built.
-
-There is no browser yet; that is step 6.
 
 ## Try it
 
@@ -40,7 +42,8 @@ export OFFICE_DATA=~/office-data
 export CLAUDE_CODE_OAUTH_TOKEN=...        # never stored in the data folder
 bin/office init
 bin/office hire --name Pam --role "Office assistant" --model haiku
-bin/office serve &                        # the office itself
+npm run build:web                         # the browser pages, once
+OFFICE_USER=owner OFFICE_PASSWORD='a long password' bin/office serve &   # the office; browser at http://127.0.0.1:4700
 bin/office say pam "Write a haiku into haiku.txt" --attach notes.pdf
 bin/office show pam --follow              # the whole conversation, live
 bin/office feed                           # every message between employees
@@ -62,5 +65,6 @@ node scripts/live-step3.ts /tmp/empty-dir # a three-level team, a hire request, 
 node scripts/live-step4.ts /tmp/empty-dir # two employees and a temp on one repository; permissions
 node scripts/live-step5.ts /tmp/empty-dir # compact, interrupt, clear and a schedule
 node scripts/live-step7.ts /tmp/empty-dir # backup mid-job, restore at another path, carry on
+node scripts/live-many.ts /tmp/empty-dir  # ten employees working at the same moment
 scripts/linux-check.sh                    # the same, inside a Linux container
 ```
