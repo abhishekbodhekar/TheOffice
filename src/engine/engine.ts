@@ -5,7 +5,9 @@ import type { Store } from "../store/store.ts";
 import type { Runtime, RuntimeEvent } from "../runtime/types.ts";
 import type { Employee, Lock, RecordEvent } from "../types.ts";
 import { realProcs, type Procs } from "./proc.ts";
-import { RECOVERY_TEXT, standingText, wakeBody, wakePrompt } from "./wake.ts";
+import { RECOVERY_TEXT, floorLines, standingText, wakeBody, wakePrompt } from "./wake.ts";
+import { officeTools } from "./mail.ts";
+import { toolId } from "../runtime/types.ts";
 
 const BASE_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"];
 const MAX_RESULT_CHARS = 20_000;
@@ -174,11 +176,14 @@ export class Engine {
     };
     const stamp = () => ({ t: nowIso(), turn: turnId });
 
+    const nameOf = (x: string) => (x === "owner" ? "the owner" : x === "office" ? "The Office" : (store.employee(x)?.name ?? x));
+    const body = wakeBody(items, st.redeliver, nameOf);
+    const tools = officeTools(store, emp);
     rec({
       ...stamp(), type: "wake",
       sources: [...new Set(items.map((i) => i.source))],
       items: lock.items,
-      text: wakeBody(items, st.redeliver),
+      text: body,
       attachments: items.flatMap((i) => i.attachments),
     });
     store.log("turn-start", { employee: id, turn: turnId, items: lock.items, resumed });
@@ -218,10 +223,11 @@ export class Engine {
       employeeId: id,
       cwd: store.employeeDir(id),
       configDir: store.claudeHome(),
-      prompt: wakePrompt(items, st.redeliver, store.employeeDir(id), nowIso()),
+      prompt: wakePrompt(body, store.employeeDir(id), floorLines(emp, store.employees()), nowIso()),
       resume: sessionId,
       model: emp.model,
-      allowedTools: [...new Set([...BASE_TOOLS, ...emp.allowedTools])],
+      allowedTools: [...new Set([...BASE_TOOLS, ...tools.map((t) => toolId(t.name)), ...emp.allowedTools])],
+      tools,
       standing: standingText(emp, boss),
       signal,
     }, emit);

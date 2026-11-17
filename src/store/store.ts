@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { appendLine, newId, nowIso, readJson, readLines, writeAtomic, writeJson } from "./files.ts";
 import type {
-  Attachment, Employee, EmployeeState, OfficeSettings, QueueItem, RecordEvent, WakeSource,
+  Attachment, Employee, EmployeeState, Message, OfficeSettings, QueueItem, RecordEvent, WakeSource,
 } from "../types.ts";
 
 export const FORMAT_VERSION = 1;
@@ -48,7 +48,7 @@ export class Store {
   isInitialised(): boolean { return fs.existsSync(this.p("office.json")); }
 
   init(): void {
-    for (const d of ["employees", "requests/hire", "requests/ask", "projects", "claude-home", "backups"]) {
+    for (const d of ["employees", "messages", "requests/hire", "requests/ask", "projects", "claude-home", "backups"]) {
       fs.mkdirSync(this.p(d), { recursive: true });
     }
     if (!fs.existsSync(this.p("office.json"))) writeJson(this.p("office.json"), DEFAULT_SETTINGS);
@@ -143,11 +143,12 @@ export class Store {
   }
 
   // ---- queue (the inbox folder) ----
-  enqueue(id: string, item: { source: WakeSource; from: string; text: string; attachments?: Attachment[]; id?: string }): QueueItem {
+  enqueue(id: string, item: { source: WakeSource; from: string; text: string; attachments?: Attachment[]; id?: string; message?: Message }): QueueItem {
     if (!this.employee(id)) throw new Error(`no such employee: ${id}`);
     const q: QueueItem = {
       id: item.id ?? newId("m"), source: item.source, from: item.from, text: item.text,
       attachments: item.attachments ?? [], time: nowIso(),
+      ...(item.message ? { message: item.message } : {}),
     };
     writeJson(path.join(this.employeeDir(id), "inbox", `${q.id}.json`), q);
     this.log("queued", { employee: id, item: q.id, source: q.source, from: q.from });
@@ -173,6 +174,26 @@ export class Store {
     for (const itemId of itemIds) {
       try { fs.renameSync(path.join(dir, `${itemId}.json`), path.join(dir, "done", `${itemId}.json`)); } catch { /* already moved */ }
     }
+  }
+
+  // ---- messages (kept for good; the feed) ----
+  saveMessage(m: Message): void {
+    writeJson(this.p("messages", `${m.id}.json`), m);
+  }
+
+  message(id: string): Message | undefined {
+    if (!/^[\w-]+$/.test(id)) return undefined;
+    return readJson<Message | undefined>(this.p("messages", `${id}.json`), undefined);
+  }
+
+  /** Every message, oldest first. */
+  messages(): Message[] {
+    let names: string[];
+    try { names = fs.readdirSync(this.p("messages")); } catch { return []; }
+    return names.filter((n) => n.endsWith(".json"))
+      .map((n) => readJson<Message>(this.p("messages", n), null as never))
+      .filter(Boolean)
+      .sort((a, b) => a.time.localeCompare(b.time) || a.id.localeCompare(b.id));
   }
 
   // ---- attached files ----

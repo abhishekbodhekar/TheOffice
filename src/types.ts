@@ -59,8 +59,35 @@ export interface Attachment {
   kind: string;
 }
 
+/** Types that expect a reply, and types that end a thread and are never answered. */
+export const REPLY_TYPES = ["request", "query", "propose"] as const;
+export const END_TYPES = ["inform", "note", "done", "agree", "refuse"] as const;
+export type MessageType = (typeof REPLY_TYPES)[number] | (typeof END_TYPES)[number];
+
+/** One message between employees, the owner and the office. Kept for good. */
+export interface Message {
+  id: string;
+  /** An employee id, "owner" or "office". */
+  from: string;
+  /** An employee id or "owner". */
+  to: string;
+  type: MessageType;
+  subject: string;
+  body: string;
+  /** The piece of work this is about: a task, a branch, a name. */
+  work: string;
+  /** Id of the first message of the thread. */
+  thread: string;
+  replyTo: string | null;
+  time: string;
+  /** How many messages deep the thread is. */
+  hops: number;
+}
+
 /** One thing waiting to wake an employee. Stored as a file in its inbox. */
 export interface QueueItem {
+  /** Present when the item is mail. */
+  message?: Message;
   id: string;
   source: WakeSource;
   from: string;

@@ -117,7 +117,7 @@ test("after a crash mid-turn a new server run recovers: leftover killed, same se
   const call = rtB.calls[0]!;
   assert.equal(call.resume, "fake-session-1");
   assert.match(call.prompt, /Recovery notice/);
-  assert.match(call.prompt, /From the owner \(repeated/);
+  assert.match(call.prompt, /From the owner ---\n\(Repeated: a turn/);
   assert.match(call.prompt, /Build three files\./);
   const st = store.state(emp.id);
   assert.equal(st.lock, null);
@@ -172,7 +172,7 @@ test("a failed turn keeps the mail, waits, and five in a row stop the employee",
   assert.equal(rt.calls.length, 5);
   assert.equal(store.queue(emp.id).length, 1, "the mail is still waiting");
   assert.equal(store.state(emp.id).lastError, "boom");
-  assert.match(rt.calls[1]!.prompt, /repeated/);
+  assert.match(rt.calls[1]!.prompt, /Repeated: a turn/);
 });
 
 test("run slots cap the turns at once, and the owner's words go first", async () => {

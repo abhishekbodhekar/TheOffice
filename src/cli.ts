@@ -7,6 +7,7 @@ import { Engine } from "./engine/engine.ts";
 import { ClaudeRuntime } from "./runtime/claude.ts";
 import { newId, readJson, writeJson } from "./store/files.ts";
 import { pidStarted } from "./engine/proc.ts";
+import { ownerSay, sendMessage } from "./engine/mail.ts";
 import type { RecordEvent } from "./types.ts";
 
 const HELP = `office: run a lasting team of AI agents.
@@ -17,6 +18,8 @@ const HELP = `office: run a lasting team of AI agents.
   office say ID "text" [--attach FILE]...   give an employee work, as the owner
   office show ID [--session S] [--follow]   the employee's whole conversation
   office sessions ID                        its current and past sessions
+  office feed [--to owner] [--work W]       every message between employees, oldest first
+  office reply MESSAGE_ID "text" [--type inform]   answer mail an employee sent to the owner
   office set ID --status active|paused|stopped|archived
   office serve                              run the office (needs CLAUDE_CODE_OAUTH_TOKEN)
 
@@ -103,8 +106,27 @@ async function main() {
         if (!fs.existsSync(f)) fail(`no such file: ${f}`);
         return store.saveUpload(e.id, id, path.resolve(f));
       });
-      store.enqueue(e.id, { id, source: "owner", from: "owner", text: text || "(files attached)", attachments });
+      ownerSay(store, e.id, text || "(files attached)", attachments, id);
       return console.log(`Queued ${id} for ${e.name}.`);
+    }
+    case "feed": {
+      const name = (x: string) => (x === "owner" || x === "office" ? x : (store.employee(x)?.name ?? x));
+      for (const m of store.messages()) {
+        if (one("to") && m.to !== one("to") && name(m.to).toLowerCase() !== one("to")!.toLowerCase()) continue;
+        if (one("work") && m.work !== one("work")) continue;
+        console.log(`[${m.time.slice(0, 19)}] ${m.id}  ${name(m.from)} -> ${name(m.to)}  ${m.type}  work:${m.work}  hop ${m.hops}\n  ${m.subject}\n  ${m.body.replace(/\n/g, "\n  ")}\n`);
+      }
+      return;
+    }
+    case "reply": {
+      const parent = rest[0] ? store.message(rest[0]) : undefined;
+      if (!parent) fail("reply needs the id of a message sent to the owner");
+      const r = sendMessage(store, "owner", {
+        to: parent.from, type: one("type") ?? "inform", subject: `Re: ${parent.subject}`.slice(0, 200),
+        body: rest.slice(1).join(" "), replyTo: parent.id,
+      });
+      if (!r.ok) fail(r.reason);
+      return console.log(`Sent ${r.message.id}.`);
     }
     case "sessions": {
       const e = need(rest[0]);

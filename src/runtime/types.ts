@@ -15,7 +15,26 @@ export interface TurnRequest {
   /** Standing text added to Claude Code's system prompt. */
   standing: string;
   signal: AbortSignal;
+  /** Office tools this session may call. They run inside the server. */
+  tools: OfficeTool[];
 }
+
+export interface ToolParam {
+  type: "string" | "number" | "boolean";
+  description: string;
+  optional?: boolean;
+  enum?: readonly string[];
+}
+
+/** A tool the office gives a session. Named mcp__office__<name> inside Claude Code. */
+export interface OfficeTool {
+  name: string;
+  description: string;
+  params: Record<string, ToolParam>;
+  run(args: Record<string, unknown>): Promise<{ text: string; isError?: boolean }>;
+}
+
+export const toolId = (name: string) => `mcp__office__${name}`;
 
 export type RuntimeEvent =
   | { type: "session"; sessionId: string; model: string; login: string }

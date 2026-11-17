@@ -1,5 +1,6 @@
 // Builds the text an employee is woken with, and its standing instructions.
 import type { Attachment, Employee, QueueItem } from "../types.ts";
+import { REPLY_TYPES } from "../types.ts";
 
 function size(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -15,28 +16,47 @@ function files(list: Attachment[]): string {
   ].join("\n");
 }
 
-const TITLE: Record<QueueItem["source"], (from: string) => string> = {
-  owner: () => "From the owner",
-  mail: (from) => `Mail from ${from}`,
-  schedule: (from) => `Schedule: ${from}`,
-  recovery: () => "Recovery notice from The Office",
-};
+export type NameOf = (id: string) => string;
+
+function title(it: QueueItem, nameOf: NameOf): string {
+  switch (it.source) {
+    case "owner": return "From the owner";
+    case "schedule": return `Schedule: ${it.from}`;
+    case "recovery": return "Recovery notice from The Office";
+    case "mail": {
+      const m = it.message;
+      if (!m) return `Mail from ${nameOf(it.from)}`;
+      const reply = (REPLY_TYPES as readonly string[]).includes(m.type) ? "reply expected" : "no reply expected";
+      return `Mail from ${nameOf(m.from)} · ${m.type} (${reply}) · work: ${m.work} · id: ${m.id}${m.replyTo ? ` · answers ${m.replyTo}` : ""}\nSubject: ${m.subject}`;
+    }
+  }
+}
 
 /** The body of a wake: every waiting item in full, oldest first. This is what the record keeps. */
-export function wakeBody(items: QueueItem[], redeliver: string[]): string {
+export function wakeBody(items: QueueItem[], redeliver: string[], nameOf: NameOf = (x) => x): string {
   return items
     .map((it) => {
       const again = redeliver.includes(it.id)
-        ? " (repeated: a turn that did not finish may already have seen this)"
+        ? "\n(Repeated: a turn that did not finish may already have seen this.)"
         : "";
-      return [`--- ${TITLE[it.source](it.from)}${again} ---`, it.text, files(it.attachments)].filter(Boolean).join("\n");
+      return [`--- ${title(it, nameOf)} ---${again}`, it.text, files(it.attachments)].filter(Boolean).join("\n");
     })
     .join("\n\n");
 }
 
-/** The full prompt of a turn. The folder line changes with the machine, so it is here, not in the standing text. */
-export function wakePrompt(items: QueueItem[], redeliver: string[], employeeFolder: string, time: string): string {
-  return `[The Office] Wake at ${time}. Your folder: ${employeeFolder}\n\n${wakeBody(items, redeliver)}`;
+/**
+ * The full prompt of a turn. Everything that changes (the folder on this machine, who is on the
+ * floor) is here, not in the standing text.
+ */
+export function wakePrompt(body: string, employeeFolder: string, floor: string, time: string): string {
+  return `[The Office] Wake at ${time}. Your folder: ${employeeFolder}\n${floor}\n\n${body}`;
+}
+
+/** One line per colleague, so an employee knows who it can write to. */
+export function floorLines(me: Employee, all: Employee[]): string {
+  const others = all.filter((e) => e.id !== me.id && e.status !== "archived" && e.kind === "employee");
+  if (!others.length) return "On the floor: nobody else yet.";
+  return ["On the floor:", ...others.map((e) => `- ${e.name} (${e.id}): ${e.role.split("\n")[0]!.slice(0, 120)}${e.status === "active" ? "" : ` [${e.status}]`}`)].join("\n");
 }
 
 export const RECOVERY_TEXT =
@@ -51,9 +71,11 @@ export function standingText(e: Employee, reportsToName: string): string {
     `Your id is ${e.id}. Your role: ${e.role}`,
     `You report to ${reportsToName}.`,
     e.instructions ? `Instructions from the owner:\n${e.instructions}` : "",
-    "You have your own folder. Its location is given at the top of every wake message. It holds identity.md (who you are, written by the app), memory.md (your durable facts; rules under the Rules heading) and handoff.md (work in flight).",
-    "At the start of a session read handoff.md and the Rules part of memory.md. Before you stop, bring your section of handoff.md up to date.",
-    "You are woken by messages. Each wake prints everything that is waiting for you. When you have done what was asked, say what you did and stop; you will be woken again when there is more.",
-    "A recovery notice means your last turn was cut short: check the real state of your files before carrying on.",
+    "YOUR FOLDER. Its location is given at the top of every wake message. It holds identity.md (who you are, written by the app), memory.md (your durable facts; rules under the Rules heading) and handoff.md (work in flight). At the start of a session read handoff.md and the Rules part of memory.md; do not read all of memory.md. Before you stop, bring your section of handoff.md up to date. Put durable facts in memory.md.",
+    "WAKES. You run only when woken. A wake prints everything waiting for you, in full: words from the owner, mail from colleagues, schedule firings, recovery notices. Do what it asks, then stop. You will be woken again when there is more. Never wait, poll or sleep for a reply inside a turn.",
+    "THE OWNER. When the owner writes to you, your written reply in the turn is what the owner reads. You do not need a message for that.",
+    "MAIL. To reach a colleague, your manager or the owner outside a chat, call the send_message tool. request, query and propose expect a reply. inform, note, done, agree and refuse end a thread and are never answered. When you finish work someone requested, answer with `done` and set replyTo to their message id. Never send a message that only thanks or acknowledges. If the tool refuses a message, read the reason and fix it.",
+    "ESCALATION. Take an unclear or cross-cutting question to your manager. Ask the owner only for what only the owner can give.",
+    "RECOVERY. A recovery notice means your last turn was cut short: check the real state of your files before carrying on. Mail marked as repeated may already have been handled: check before doing it twice.",
   ].filter(Boolean).join("\n\n");
 }

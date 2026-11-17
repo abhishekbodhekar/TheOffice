@@ -1,7 +1,33 @@
 // The only file that calls the Claude Agent SDK.
 import { spawn } from "node:child_process";
-import { query } from "@anthropic-ai/claude-agent-sdk";
-import type { Runtime, RuntimeEvent, TurnOutcome, TurnRequest } from "./types.ts";
+import { createSdkMcpServer, query, tool } from "@anthropic-ai/claude-agent-sdk";
+import { z } from "zod";
+import type { OfficeTool, Runtime, RuntimeEvent, TurnOutcome, TurnRequest } from "./types.ts";
+
+/** Turn the office's own tool descriptions into an in-process tool server for the SDK. */
+function toolServer(tools: OfficeTool[]) {
+  return createSdkMcpServer({
+    name: "office",
+    version: "1",
+    alwaysLoad: true,
+    tools: tools.map((t) => {
+      const shape: Record<string, z.ZodType> = {};
+      for (const [k, p] of Object.entries(t.params)) {
+        let f: z.ZodType = p.enum ? z.enum(p.enum as [string, ...string[]]) : p.type === "number" ? z.number() : p.type === "boolean" ? z.boolean() : z.string();
+        f = f.describe(p.description);
+        shape[k] = p.optional ? f.optional() : f;
+      }
+      return tool(t.name, t.description, shape, async (args) => {
+        try {
+          const r = await t.run(args as Record<string, unknown>);
+          return { content: [{ type: "text" as const, text: r.text }], isError: Boolean(r.isError) };
+        } catch (e) {
+          return { content: [{ type: "text" as const, text: `The office tool failed: ${String((e as Error)?.message ?? e)}` }], isError: true };
+        }
+      });
+    }),
+  });
+}
 
 /** Variables from the server's own shell that a session may see. Nothing else is passed on. */
 const PASS = [
@@ -62,6 +88,7 @@ export class ClaudeRuntime implements Runtime {
           abortController: abort,
           stderr: (d: string) => { stderrTail = (stderrTail + d).slice(-2000); },
           ...(req.resume ? { resume: req.resume } : {}),
+          ...(req.tools.length ? { mcpServers: { office: toolServer(req.tools) } } : {}),
           // Own process group, so a later server run can stop a leftover child and all it started.
           spawnClaudeCodeProcess: (o) => {
             const child = spawn(o.command, o.args, {

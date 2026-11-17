@@ -10,9 +10,14 @@ managed from a browser, and can be backed up and restored on another machine.
 
 ## Status
 
-Build step 1 of 7 (the engine) is done: one employee, turns, the conversation
-record, attached files, resume, the lock, and crash recovery. There is no browser
-yet; that is step 6.
+Build steps 1 and 2 of 7 are done.
+
+- Step 1, the engine: employees, turns, the conversation record, attached files,
+  resume, the lock, and crash recovery.
+- Step 2, mail: employees message each other with a tool, are woken by mail, and
+  threads end without acknowledgement loops.
+
+There is no browser yet; that is step 6.
 
 ## Try it
 
@@ -27,6 +32,7 @@ bin/office hire --name Pam --role "Office assistant" --model haiku
 bin/office serve &                        # the office itself
 bin/office say pam "Write a haiku into haiku.txt" --attach notes.pdf
 bin/office show pam --follow              # the whole conversation, live
+bin/office feed                           # every message between employees
 ```
 
 Kill the `serve` process mid-job and start it again: the employee carries on in
@@ -38,5 +44,6 @@ the same session.
 npm test                                  # engine tests, no Claude calls
 npm run typecheck
 node scripts/live-step1.ts /tmp/empty-dir # real turns on the smallest model
+node scripts/live-step2.ts /tmp/empty-dir # two employees finish a job by mail
 scripts/linux-check.sh                    # the same, inside a Linux container
 ```

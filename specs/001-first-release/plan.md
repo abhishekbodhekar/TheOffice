@@ -32,6 +32,7 @@ is relative to it.
   auth.json              owner's username and password hash, login sessions
   registry.json          every employee and temp: fields in section 3
   tasks.json             the shared task list
+  messages/              one file per message, kept for good; the feed reads these
   log.jsonl              one line per event; the feed and the audit trail
   usage.jsonl            one line per turn: tokens and estimated cost
   requests/
@@ -151,7 +152,11 @@ the id it replies to, time, and a hop count.
   message is refused on the spot with the reason, so the sender can fix it.
 - `to` is one employee id, `manager` (the sender's `reportsTo`), `michael`, or
   `owner`. Mail to `owner` shows in the browser.
-- A message the app forwards counts a hop. Past the cap it is dropped and logged.
+- Each reply in a thread counts a hop. Past the cap (12) the reply is refused and
+  logged, and the sender is told to take it to its manager.
+- A reply of a no-reply type to a message of a no-reply type is refused. This is
+  what stops a thanks-for-the-thanks loop.
+- Until the roster of step 3, each wake lists who is on the floor (name, id, role).
 - When the owner gives an employee work in chat, the app sends the employee's
   manager a `note` with the owner's words.
 
@@ -350,7 +355,7 @@ complete and proven before any screen is drawn.
 | Point | State | What settles it |
 |---|---|---|
 | Anthropic may stop plan logins for the Agent SDK | A change was announced and then paused | The adapter. A second adapter that drives the Claude Code terminal program, as Munder Difflin does, can replace it. |
-| Proof ran on macOS only | Open. Step 1 passed live on macOS; the Linux run is scripted (`scripts/linux-check.sh`) and waits for Docker to be started | The Linux container run in step 1. |
+| Proof ran on macOS only | Closed for steps 1 and 2: `scripts/linux-check.sh` passed in a Linux container (Node 22, 17 November 2026) | Run again at each step, and on the real server in step 7. |
 | Git worktrees after a move | Open | A test in step 4 and again in step 7. |
 | Claude Code sandbox on Linux | Open | A test in step 4. Without it, permissions rest on the rules in section 9. |
 | How the SDK reports a plan usage limit | Open | Read the SDK reference, then a test in step 5. |
