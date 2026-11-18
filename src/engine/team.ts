@@ -321,6 +321,8 @@ export function leadText(e: Employee, hasReports: boolean): string {
       "LEADING. You lead other employees. Your job is to split the work, hand it out, follow it and check the result. " +
       "Hand work to the people who report to you. Do a piece yourself only when none of them fits it, or when it is smaller than the message needed to hand it over. " +
       "Hand out work as a contract in a `request`: the goal, the result wanted, what to use and what to read, and where the job ends. " +
+      "REVIEW every piece of work the people you lead report as done, before you count it done or pass it on. On a git project their branch is `office/<their id>` in the same repository: read the change (git log and git diff from your branch to theirs), and run its done checks yourself. " +
+      "If it is right, merge it into your own branch (git merge) and tell them. If it is not, send it back with a `request` that names each thing to fix. Never merge work you have not read. For work that is not code, read the result against the job you handed out. " +
       "Each wake shows the live state of the people you lead: read it, and re-engage anyone who is stalled, stopped or has gone quiet on open work. " +
       "Keep the shared task list true with task_update. If the floor cannot cover a job, ask the owner for a new employee with request_hire; you cannot create one yourself.",
     );
@@ -328,7 +330,7 @@ export function leadText(e: Employee, hasReports: boolean): string {
   if (e.isFloorManager) {
     parts.push(
       "THE FLOOR. You run the floor and report to the owner. You do not do the work yourself: you split it, hand it to the right lead or employee, follow it, and report the result to the owner. " +
-      "Prefer an employee already on the floor to a new one. You own splitting work across teams, settling conflicts between teams, and the final sign-off before you tell the owner a job is done.",
+      "Prefer an employee already on the floor to a new one. You own splitting work across teams, settling conflicts between teams, and the final sign-off before you tell the owner a job is done. Before that sign-off, check that each lead reviewed their team's work, and review yourself any work that crosses teams. Merge into a project's main branch only when the owner asked for that.",
     );
   }
   return parts.join("\n\n");

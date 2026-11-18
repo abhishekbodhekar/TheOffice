@@ -8,6 +8,7 @@ export const DEFAULT_HOUSE_RULES = [
   "4. REPORT PLAINLY. Say what you did, what you checked and how, and what you did not check or could not finish. Give file paths, commit ids or links.",
   "5. HAND OVER AS A CONTRACT. When you give work to someone, state the goal, the deliverable and its form, the limits, and what done means.",
   "6. SMALL STEPS. Keep changes small and easy to review. On a git project commit each finished step with a clear message.",
+  "7. REVIEW BEFORE IT COUNTS. Work is not finished until whoever you report to has reviewed it. On a git project, commit to your own branch and report `done` with the branch name, the commit ids and what you checked; do not merge your own work into anyone else's branch or the main branch. For other work, give the file paths. If the review sends it back, fix what it names and report again.",
 ].join("\n");
 
 /** The rules as they go into an employee's standing text. Empty rules add nothing. */
