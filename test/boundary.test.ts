@@ -87,3 +87,19 @@ test("review fixes: ordinary paths pass, a temp's own folder is its own, searche
   assert.equal(d.allow, false);
   assert.equal(store.permissionRequests().length, 1, "the owner was asked");
 });
+
+test("reading a colleague's file inside a longer command is not a question; changing it is", () => {
+  const { store, pam, jim } = office();
+  const k = (command: string) => boundary(store, pam, "Bash", { command }).kind;
+  const mine = store.employeeDir(pam.id), theirs = store.employeeDir(jim.id);
+  assert.equal(k(`cd ${mine} && ls -la && cat handoff.md 2>/dev/null; echo ---; sed -n '/^## Rules/,/^## /p' memory.md 2>/dev/null | head -100; echo ---; cat ${theirs}/slogan.txt`), "pass");
+  assert.equal(k(`sed -n 1,20p ${theirs}/memory.md`), "pass");
+  assert.equal(k(`sed -i s/a/b/ ${theirs}/memory.md`), "ask");
+  assert.equal(k(`git -C ${theirs} log --oneline`), "pass");
+  assert.equal(k(`git -C ${theirs} reset --hard`), "ask");
+  assert.equal(k(`cp ${theirs}/slogan.txt ${mine}/copy.txt`), "ask"); // cp can write either way: asked
+  assert.equal(k(`npm test && cat ${theirs}/notes.md > ${mine}/notes.md`), "pass");
+  assert.equal(k(`npm test > ${theirs}/out.log`), "ask");
+  assert.equal(k(`cd ${theirs} && rm handoff.md`), "ask");
+  assert.equal(k(`cd ${theirs} && ls && cat handoff.md`), "pass");
+});

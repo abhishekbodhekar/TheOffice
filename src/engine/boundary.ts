@@ -128,10 +128,23 @@ export function boundary(store: Store, emp: Employee, tool: string, input: Recor
   }
   // `env` or `printenv` with nothing to run prints every variable of the session.
   if (/(^|[;&|\n(]\s*)(env|printenv)\s*($|[;&|\n)>])/.test(cmd)) return { kind: "ask", why: "printing every environment variable" };
-  // A colleague's folder or working copy, named in a command that does more than read.
+  // A colleague's folder or working copy, named in a command that does more than read. Each part of the line is
+  // judged alone: reading a colleague's file beside other work is fine; a part that could change it is asked about.
   const others = store.employees().filter((e) => e.id !== emp.id).map((e) => e.id);
-  // The id must end there: `michael` is not named by a path into `michael-temp-1`.
-  const names = others.some((id) => new RegExp(`/(employees|trees)/${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(/|\\s|$|["'])`).test(cmd));
-  if (names && (!everyday(cmd, READ_ONLY) || /(?<![0-9&])>(?!&)/.test(cmd.replace(/[0-9]>\s*\/dev\/null/g, "")))) return { kind: "ask", why: "a command that may change another employee's folder or working copy" };
+  const theirs = others.length ? new RegExp(`/(employees|trees)/(${others.map((id) => id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(/|\\s|$|["'])`) : null;
+  if (theirs?.test(cmd)) {
+    const ask: Verdict = { kind: "ask", why: "a command that may change another employee's folder or working copy" };
+    for (const part of cmd.split(/&&|\|\||[;|\n]/)) {
+      if (!theirs.test(part)) continue;
+      const words = part.trim().split(/\s+/).filter((w) => !/^\w+=/.test(w));
+      const first = words[0] ?? "";
+      // Output sent into their folder changes it, whatever the command.
+      if (new RegExp(`>>?\\s*["']?[^\\s"']*${theirs.source}`).test(part)) return ask;
+      // Moving into their folder makes every later path theirs: then the whole line must only read.
+      if (first === "cd") { if (!everyday(cmd, READ_ONLY) || /(?<![0-9&])>(?!&)/.test(cmd.replace(/[0-9]?>\s*\/dev\/null/g, ""))) return ask; continue; }
+      const reads = READ_ONLY.includes(first) || (first === "sed" && !words.some((w) => /^-[a-zA-Z]*i/.test(w) || w === "--in-place")) || (first === "git" && /^(log|diff|show|status|blame|ls-files|rev-parse)$/.test(words[1] === "-C" ? (words[3] ?? "") : (words[1] ?? "")));
+      if (!reads) return ask;
+    }
+  }
   return { kind: "pass" };
 }
