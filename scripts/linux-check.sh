@@ -4,7 +4,8 @@
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 : "${CLAUDE_CODE_OAUTH_TOKEN:?set CLAUDE_CODE_OAUTH_TOKEN first}"
-docker run --rm -e CLAUDE_CODE_OAUTH_TOKEN -e ONLY -v "$REPO":/src:ro node:22-bookworm-slim sh -c '
+# The live scripts cannot type /login: employees run as SDK, and the terminal check is handed the token.
+docker run --rm -e CLAUDE_CODE_OAUTH_TOKEN -e ONLY -e OFFICE_DEFAULT_RUNTIME=sdk -e OFFICE_TERMINAL_TOKEN=1 -e OFFICE_PORT=0 -v "$REPO":/src:ro node:22-bookworm-slim sh -c '
   set -eu
   apt-get update -qq >/dev/null && apt-get install -y -qq git >/dev/null 2>&1
   mkdir /work && cd /src && tar --exclude=node_modules --exclude=.git --exclude=poc -cf - . | tar -xf - -C /work
@@ -18,5 +19,6 @@ docker run --rm -e CLAUDE_CODE_OAUTH_TOKEN -e ONLY -v "$REPO":/src:ro node:22-bo
   node scripts/live-step4.ts /tmp/office-linux4
   node scripts/live-step5.ts /tmp/office-linux5
   node scripts/live-step7.ts /tmp/office-linux7
+  node scripts/live-boundary.ts /tmp/office-linux-edge
   node scripts/live-terminal.ts /tmp/office-linux-term
 '

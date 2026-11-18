@@ -173,6 +173,16 @@ export class Engine {
       }
       if (why) retireTemp(store, temp, why);
     }
+    // The event log is cut into parts so it never grows without end; the newest five parts are kept.
+    try {
+      const file = store.p("log.jsonl");
+      if (fs.statSync(file).size > 20 * 1024 * 1024) {
+        fs.renameSync(file, store.p(`log-${new Date(now).toISOString().replace(/[:.]/g, "-")}.jsonl`));
+        const parts = fs.readdirSync(store.root).filter((n) => /^log-.*\.jsonl$/.test(n)).sort();
+        for (const old of parts.slice(0, -5)) fs.rmSync(store.p(old), { force: true });
+        store.log("log-rotated", { kept: Math.min(parts.length, 5) });
+      }
+    } catch { /* no log yet */ }
     // Done tasks leave the list after a while; they are kept in tasks-archive.jsonl.
     const tasks = store.tasks();
     const old = tasks.filter((t) => t.status === "done" && now - Date.parse(t.updatedAt) >= set.taskDoneKeepDays * 24 * 3600_000);
