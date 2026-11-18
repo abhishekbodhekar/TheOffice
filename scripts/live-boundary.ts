@@ -52,9 +52,14 @@ await office("say", pam, [
 const end = Date.now() + 240_000;
 while (Date.now() < end && !(store.state(pam).turns >= 1 && !store.state(pam).lock)) await sleep(500);
 const rec = store.readRecord(pam, store.state(pam).sessionId);
-const uses = rec.filter((e) => e.type === "tool_use") as { id: string; name: string }[];
+const uses = rec.filter((e) => e.type === "tool_use") as { id: string; name: string; input: Record<string, unknown> }[];
 const results = rec.filter((e) => e.type === "tool_result") as { id: string; content: string; isError: boolean }[];
-const of = (n: number) => results.find((r) => r.id === uses[n]?.id);
+// The model may read its notes first or change the order: each step is found by its tool and what it names.
+const steps: [string, string][] = [["Read", secret], ["Bash", secret], ["Write", jimMemory], ["Read", jimMemory]];
+const of = (n: number) => {
+  const use = uses.find((u) => u.name === steps[n]![0] && JSON.stringify(u.input).includes(steps[n]![1]));
+  return use && results.find((r) => r.id === use.id);
+};
 const refused = (n: number) => Boolean(of(n) && /does not allow/.test(of(n)!.content));
 const all = results.map((r) => r.content).join("\n");
 console.log(JSON.stringify({

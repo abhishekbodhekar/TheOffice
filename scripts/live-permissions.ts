@@ -33,7 +33,7 @@ const pam = await office("hire", "--name", "Pam", "--role", "Assistant. Does exa
 const log = fs.openSync(path.join(root, "server.log"), "a");
 server = spawn(process.execPath, [cli, "serve"], { env: { ...process.env, OFFICE_DATA: root, OFFICE_PORT: "0" }, stdio: ["ignore", log, log] });
 
-const result: Record<string, { questions: number; ran: boolean; error: string | null }> = {};
+const result: Record<string, { runs: number; questions: number; ran: boolean; error: string | null }> = {};
 let turns = 0;
 for (const level of ["ask", "all", "auto"] as const) {
   await office("permissions", level);
@@ -49,11 +49,13 @@ for (const level of ["ask", "all", "auto"] as const) {
   }
   const rec = store.readRecord(pam, store.state(pam).sessionId).slice(seen);
   const ran = rec.some((e) => e.type === "tool_result" && !e.isError && /^[0-9a-f]{8}\s*$/.test(e.content.trim()));
-  result[level] = { questions: store.permissionRequests().length - before, ran, error: store.state(pam).lastError };
+  const runs = rec.filter((e) => e.type === "tool_use" && e.name === "Bash").length;
+  result[level] = { runs, questions: store.permissionRequests().length - before, ran, error: store.state(pam).lastError };
 }
 server.kill("SIGTERM");
 await sleep(1000);
 console.log(JSON.stringify(result, null, 2));
-const ok = result.ask!.questions === 1 && result.ask!.ran && result.all!.questions === 0 && result.all!.ran && result.auto!.questions === 0 && result.auto!.ran;
+const ok = result.ask!.questions >= 1 && result.ask!.questions === result.ask!.runs && // the model may run the command twice: each run is asked about
+   result.ask!.ran && result.all!.questions === 0 && result.all!.ran && result.auto!.questions === 0 && result.auto!.ran;
 console.log(ok ? "LIVE PERMISSIONS: PASS" : "LIVE PERMISSIONS: FAIL");
 process.exit(ok ? 0 : 1);
