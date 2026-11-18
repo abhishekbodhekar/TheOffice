@@ -128,7 +128,7 @@ export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, 
         </label>
         <label>
           Model
-          <ModelPicker value={v.model} onChange={(m) => set("model", m)} allowDefault={mode === "create"} />
+          <ModelPicker value={v.model} onChange={(m) => set("model", m)} allowDefault={mode !== "edit"} />
         </label>
         <label>
           Runs as
