@@ -42,6 +42,8 @@ interface Term {
   id: string;
   spec: SessionSpec;
   launchKey: string;
+  /** Permission questions of this terminal that still wait for the owner. */
+  asking: Set<AbortController>;
   /** The model the last reply came from, as the transcript names it. */
   liveModel: string | null;
   pty: Pty;
@@ -211,13 +213,24 @@ export class TerminalRuntime implements Runtime {
     } else if (name === "Stop") {
       this.readTail(t);
       this.endTurn(t, { ok: true, result: String(ev.last_assistant_message ?? "") });
+    } else if (name === "StopFailure") {
+      // The turn ended on an error from Claude (the API failed, or a limit): it is over, and it did not succeed.
+      this.readTail(t);
+      const why = String(ev.error ?? ev.error_message ?? ev.reason ?? "Claude answered with an error").slice(0, 600);
+      if (t.turn && /usage limit|limit reached|rate.?limit/i.test(why)) t.turn.out.limited ??= { resetsAt: null };
+      this.endTurn(t, { ok: false, error: t.turn?.out.error ?? why });
     } else if (name === "PreToolUse") {
       const v = t.spec.checkTool?.(String(ev.tool_name ?? ""), (ev.tool_input ?? {}) as Record<string, unknown>);
       if (!v) return undefined;
       return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: v.decision, permissionDecisionReason: v.reason } };
     } else if (name === "PermissionRequest") {
-      const signal = new AbortController().signal; // the question ends with the owner's answer or its time limit
-      const d = await t.spec.askPermission(String(ev.tool_name ?? ""), (ev.tool_input ?? {}) as Record<string, unknown>, signal);
+      // The question ends with the owner's answer, its time limit, or the end of the turn or terminal it belongs to.
+      const asking = new AbortController();
+      t.asking.add(asking);
+      const signal = asking.signal;
+      let d: Awaited<ReturnType<SessionSpec["askPermission"]>>;
+      try { d = await t.spec.askPermission(String(ev.tool_name ?? ""), (ev.tool_input ?? {}) as Record<string, unknown>, signal); }
+      finally { t.asking.delete(asking); }
       return {
         hookSpecificOutput: {
           hookEventName: "PermissionRequest",
@@ -376,7 +389,7 @@ export class TerminalRuntime implements Runtime {
     const hook = (extra: Record<string, unknown> = {}) => [{ hooks: [{ type: "command", command: hookCmd, ...extra }] }];
     const settings = {
       hooks: {
-        SessionStart: hook(), UserPromptSubmit: hook(), Stop: hook(), PreCompact: hook(), PostCompact: hook(),
+        SessionStart: hook(), UserPromptSubmit: hook(), Stop: hook(), StopFailure: hook(), PreCompact: hook(), PostCompact: hook(),
         PermissionRequest: hook({ timeout: 24 * 3600 }), // waits for the owner
         // The office's file boundaries: looked at before every call that touches files, at every permission level.
         PreToolUse: [{ matcher: "Bash|Read|Write|Edit|MultiEdit|NotebookEdit|Glob|Grep", hooks: [{ type: "command", command: hookCmd }] }],
@@ -415,7 +428,7 @@ export class TerminalRuntime implements Runtime {
     let pos = 0;
     try { pos = fs.statSync(file).size; } catch { /* a new session */ }
     const t: Term = {
-      id, spec, launchKey: this.launchKey(spec), liveModel: null, pty, sessionId, fresh: !spec.resume, busy: false, exited: false,
+      id, spec, launchKey: this.launchKey(spec), asking: new Set(), liveModel: null, pty, sessionId, fresh: !spec.resume, busy: false, exited: false,
       started, markStarted, turn: null, buffer: "", viewers: old?.viewers ?? new Set(), cols, rows,
       tail: { file, pos, rest: "", counted: new Set() }, waiters: [], spawnedAt: Date.now(), skipBoundary: false,
     };
@@ -426,6 +439,7 @@ export class TerminalRuntime implements Runtime {
     });
     pty.onExit((e) => {
       t.exited = true;
+      for (const a of t.asking) a.abort();
       t.markStarted();
       this.readTail(t);
       const quick = Date.now() - t.spawnedAt < 15_000;
@@ -516,6 +530,7 @@ export class TerminalRuntime implements Runtime {
         const onAbort = () => {
           // A cut turn must really stop. Closing the terminal is the one way that always does;
           // it is opened again on the same session when the employee is next needed.
+          for (const a of t.asking) a.abort();
           this.kill(t);
           if (t.turn === turn) { t.turn = null; t.busy = false; }
           turn.finish({ ok: false, error: "interrupted" });

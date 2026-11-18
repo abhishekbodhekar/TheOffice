@@ -219,3 +219,31 @@ test("a level changed during a turn holds at once: auto switches the session, al
   assert.equal(store.permissionRequests().filter((p) => p.status === "open").length, 0);
   assert.deepEqual(await askPermission(store, emp, "Bash", { command: "docker rm y" }, sig, 10, "ask"), { allow: true });
 });
+
+test("work that cannot be committed is never thrown away when a working copy is retired", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { addProject, ensureWorkspace, retireWorkspace, treeDir, repoDir } = await import("../src/engine/projects.ts");
+  const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "office-keep-")));
+  store.init();
+  addProject(store, "app");
+  const pam = store.addEmployee({ name: "Pam", role: "Builder", project: "app", runtime: "sdk" });
+  const tree = ensureWorkspace(store, pam).cwd;
+  fs.writeFileSync(path.join(tree, "story.txt"), "unsaved work");
+  // A git command killed half way leaves a lock: the office clears it and commits, and the work is on the branch.
+  const lock = execFileSync("git", ["rev-parse", "--git-path", "index.lock"], { cwd: tree, encoding: "utf8" }).trim();
+  fs.writeFileSync(path.resolve(tree, lock), "");
+  assert.equal(retireWorkspace(store, pam), `office/${pam.id}`);
+  assert.match(execFileSync("git", ["show", `office/${pam.id}:story.txt`], { cwd: repoDir(store, "app"), encoding: "utf8" }), /unsaved work/);
+  // When the commit truly cannot be made, the folder and the branch stay.
+  const jim = store.addEmployee({ name: "Jim", role: "Builder", project: "app", runtime: "sdk" });
+  const tree2 = ensureWorkspace(store, jim).cwd;
+  fs.writeFileSync(path.join(tree2, "notes.txt"), "more unsaved work");
+  const objects = path.join(repoDir(store, "app"), ".git", "objects");
+  fs.chmodSync(objects, 0o555);
+  try {
+    if (process.getuid?.() !== 0) {
+      assert.throws(() => retireWorkspace(store, jim), /could not be committed/);
+      assert.equal(fs.readFileSync(path.join(treeDir(store, "app", jim.id), "notes.txt"), "utf8"), "more unsaved work");
+    }
+  } finally { fs.chmodSync(objects, 0o755); }
+});

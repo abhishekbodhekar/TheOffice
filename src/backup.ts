@@ -102,7 +102,7 @@ export async function backup(store: Store, opts: BackupOptions): Promise<{ file:
   const interrupted: string[] = [];
   if (live) {
     // 1. Stop handing out new turns. 2. Wait for running turns, then cut the rest.
-    writeJson(store.p("hold.json"), { by: "backup", since: nowIso() });
+    writeJson(store.p("hold.json"), { by: "backup", since: nowIso(), pid: process.pid });
     say("Holding new turns.");
     const end = Date.now() + (opts.waitMs ?? 120_000);
     while (running().length && Date.now() < end) await sleep(500);

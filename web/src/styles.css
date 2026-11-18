@@ -730,7 +730,9 @@ input, select, textarea { padding: 8px 10px; border-radius: 9px; }
   .app { padding-bottom: calc(58px + env(safe-area-inset-bottom)); }
   .topbar { height: 52px; padding: 0 12px; gap: 10px; }
   .brand { display: inline-flex; font-size: 16px; }
-  .topbar > .pulse-count:not(.waiting), .conn.ok { display: none; }
+  /* The bottom bar already shows how many wait on the owner, so the top bar stays narrow enough for a phone. */
+  .topbar > .pulse-count, .conn.ok { display: none; }
+  .topbar .brand { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .conn { margin-left: auto; }
   .topbar > button:last-child { margin-left: auto; }
   .conn + button:last-child { margin-left: 0; }

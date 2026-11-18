@@ -56,3 +56,34 @@ test("a refused call never reaches the owner, at any level", async () => {
   assert.equal(d.allow, false);
   assert.equal(store.permissionRequests().length, 0);
 });
+
+test("review fixes: ordinary paths pass, a temp's own folder is its own, searches and relative paths cannot reach keys", async () => {
+  const { store, pam } = office();
+  const k = (tool: string, input: Record<string, unknown>, who = pam) => boundary(store, who, tool, input).kind;
+  // A folder called "environments" is not the environment of a process.
+  assert.equal(k("Bash", { command: "ls src/environments && cat config/environments/production.rb" }), "pass");
+  assert.equal(k("Bash", { command: "cat /proc/self/environ" }), "deny");
+  // Michael's temp has an id that starts with "michael": its own folder is not Michael's.
+  const temp = store.addEmployee({ kind: "temp", name: "Michael-temp-1", role: "Temp", id: "michael-temp-1", startedBy: "michael", reportsTo: "michael", objective: "x" });
+  assert.equal(k("Bash", { command: `mkdir -p ${store.employeeDir(temp.id)}/out` }, temp), "pass");
+  assert.equal(k("Bash", { command: `rm -rf ${store.employeeDir("michael")}/handoff.md` }, temp), "ask");
+  // The session's own saved tool results may be read; the rest of the Claude folder may not.
+  assert.equal(k("Read", { file_path: path.join(store.claudeHome(), "projects", pam.id, "abc", "tool-results", "1.txt") }), "pass");
+  assert.equal(k("Read", { file_path: path.join(store.claudeHome(), "projects", "michael", "abc.jsonl") }), "deny");
+  assert.equal(k("Write", { file_path: path.join(store.claudeHome(), "projects", pam.id, "x.txt") }), "deny");
+  // A search that would sweep over the keys is refused; a search of the own folder is not.
+  assert.equal(k("Grep", { pattern: "sk-ant", path: store.root }), "deny");
+  assert.equal(k("Grep", { pattern: "x", path: path.dirname(store.root) }), "deny");
+  assert.equal(k("Glob", { pattern: `${store.root}/**/*.json` }), "deny");
+  assert.equal(k("Grep", { pattern: "x", path: store.employeeDir(pam.id) }), "pass");
+  assert.equal(k("Grep", { pattern: "x" }), "pass");
+  // A relative path is judged by where it lands; a commit message that names the file is only words.
+  fs.writeFileSync(store.p("auth.json"), "{}");
+  assert.equal(k("Bash", { command: "cat ../../auth.json" }), "deny");
+  assert.equal(k("Bash", { command: 'git commit -m "explain auth.json in the readme"' }), "pass");
+  // With permission checks off, a write outside the data folder is still a question to the owner.
+  store.saveSettings({ ...store.settings(), permissions: "all", permissionTimeoutMs: 40 });
+  const d = await askPermission(store, pam, "Write", { file_path: "/usr/local/x.txt" }, new AbortController().signal, 5);
+  assert.equal(d.allow, false);
+  assert.equal(store.permissionRequests().length, 1, "the owner was asked");
+});

@@ -31,7 +31,11 @@ const READ_ONLY = [
   "file", "nl", "tree", "cmp", "column", "seq", "sha256sum", "shasum", "md5sum", "printf", "awk",
 ];
 /** Text in a shell command that can only mean reaching for a secret. */
-const SECRET_WORDS = [".office-token", ".credentials.json", "CLAUDE_CODE_OAUTH_TOKEN", "OFFICE_PASSWORD", "/environ"];
+const SECRET_WORDS = [".office-token", ".credentials.json", "CLAUDE_CODE_OAUTH_TOKEN", "OFFICE_PASSWORD"];
+/** The environment of a running process, as Linux shows it in a file. */
+const PROC_ENVIRON = /\/proc\/[^\s/]+\/environ\b/;
+/** macOS disks do not tell upper from lower case, so paths are compared without it there. */
+const fold = (p: string) => (process.platform === "darwin" ? p.toLowerCase() : p);
 
 /** The path with links followed, as far as it exists: Claude Code names files by their real path. */
 function real(p: string): string {
@@ -46,7 +50,7 @@ function real(p: string): string {
   }
 }
 
-const inside = (dir: string, file: string) => { const d = real(dir); return file === d || file.startsWith(d + path.sep); };
+const inside = (dir: string, file: string) => { const d = fold(real(dir)); const f = fold(file); return f === d || f.startsWith(d + path.sep); };
 
 function deny(what: string): Verdict {
   return { kind: "deny", message: `The office does not allow this: ${what} Do not try another way around it. If the job needs it, tell your manager.` };
@@ -78,6 +82,8 @@ function sensitive(file: string): boolean {
 }
 
 function fileVerdict(store: Store, emp: Employee, file: string, write: boolean): Verdict {
+  // Claude Code keeps a session's own long tool results and transcript in its folder there, and tells the session to read them.
+  if (!write && inside(path.join(store.claudeHome(), "projects", emp.id), file)) return { kind: "pass" };
   if (secrets(store).some((s) => inside(s, file))) return deny("that path holds the office's login or keys.");
   if (ownDirs(store, emp).some((d) => inside(d, file))) return { kind: "pass" };
   if (inside(store.root, file)) {
@@ -94,20 +100,38 @@ function fileVerdict(store: Store, emp: Employee, file: string, write: boolean):
 export function boundary(store: Store, emp: Employee, tool: string, input: Record<string, unknown>, cwd?: string): Verdict {
   if (READ_TOOLS.has(tool) || WRITE_TOOLS.has(tool)) {
     const raw = input.file_path ?? input.notebook_path ?? input.path;
+    const base = cwd ?? ownDirs(store, emp).at(-1)!;
+    // A search may be given a folder, or a pattern that starts at one: it must not sweep over the office's keys.
+    if (tool === "Grep" || tool === "Glob") {
+      const pattern = tool === "Glob" && typeof input.pattern === "string" && path.isAbsolute(input.pattern) ? input.pattern.split(/[*?[{]/)[0]! : null;
+      for (const start of [typeof raw === "string" && raw ? raw : null, pattern]) {
+        if (!start) continue;
+        const top = real(path.resolve(base, start));
+        if (secrets(store).some((s) => inside(top, real(s)))) return deny("that search would sweep over the office's login and keys. Search a narrower folder: your working copy or your own folder.");
+      }
+    }
     if (typeof raw !== "string" || !raw) return { kind: "pass" }; // no path: the working copy
-    const file = real(path.resolve(cwd ?? ownDirs(store, emp).at(-1)!, raw));
+    const file = real(path.resolve(base, raw));
     return fileVerdict(store, emp, file, WRITE_TOOLS.has(tool));
   }
   if (tool !== "Bash" || typeof input.command !== "string") return { kind: "pass" };
   const cmd = input.command;
-  if (SECRET_WORDS.some((w) => cmd.includes(w)) || secrets(store).some((s) => cmd.includes(s) || cmd.includes(real(s)))) {
+  if (SECRET_WORDS.some((w) => cmd.includes(w)) || PROC_ENVIRON.test(cmd) || secrets(store).some((s) => fold(cmd).includes(fold(s)) || fold(cmd).includes(fold(real(s))))) {
     return deny("that command reaches for the office's login or keys.");
+  }
+  // A path written relative to the working copy (../../auth.json) is judged by where it lands.
+  const from = cwd ?? ownDirs(store, emp).at(-1)!;
+  for (const word of cmd.split(/[\s'"=;|&<>()`]+/)) {
+    if (!word.includes("..") || word.length > 1000) continue;
+    const lands = real(path.resolve(from, word));
+    if (secrets(store).some((s) => inside(s, lands))) return deny("that command reaches for the office's login or keys.");
   }
   // `env` or `printenv` with nothing to run prints every variable of the session.
   if (/(^|[;&|\n(]\s*)(env|printenv)\s*($|[;&|\n)>])/.test(cmd)) return { kind: "ask", why: "printing every environment variable" };
   // A colleague's folder or working copy, named in a command that does more than read.
   const others = store.employees().filter((e) => e.id !== emp.id).map((e) => e.id);
-  const names = others.some((id) => cmd.includes(store.p("employees", id)) || cmd.includes(real(store.p("employees", id))) || new RegExp(`/trees/${id}(/|\\s|$|["'])`).test(cmd));
+  // The id must end there: `michael` is not named by a path into `michael-temp-1`.
+  const names = others.some((id) => new RegExp(`/(employees|trees)/${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(/|\\s|$|["'])`).test(cmd));
   if (names && (!everyday(cmd, READ_ONLY) || /(?<![0-9&])>(?!&)/.test(cmd.replace(/[0-9]>\s*\/dev\/null/g, "")))) return { kind: "ask", why: "a command that may change another employee's folder or working copy" };
   return { kind: "pass" };
 }

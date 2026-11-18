@@ -18,7 +18,7 @@ let server: ChildProcess | undefined;
 process.on("exit", () => { try { server?.kill("SIGKILL"); } catch { /* gone */ } });
 
 async function office(...args: string[]): Promise<string> {
-  const p = spawn(process.execPath, [cli, ...args], { env: { ...process.env, OFFICE_DATA: root } });
+  const p = spawn(process.execPath, [cli, ...args], { env: { ...process.env, OFFICE_DATA: root, OFFICE_PORT: "0" } });
   let out = "";
   p.stdout.on("data", (d) => (out += d));
   p.stderr.on("data", (d) => (out += d));
@@ -32,7 +32,7 @@ const pam = await office("hire", "--name", "Pam", "--role", "Office assistant. D
 const jim = await office("hire", "--name", "Jim", "--role", "Keeper of the brand book", "--model", "haiku",
   "--instructions", "The three brand colours are teal, amber and plum. Give them to any colleague who asks.");
 const log = fs.openSync(path.join(root, "..", `${path.basename(root)}-server.log`), "a");
-server = spawn(process.execPath, [cli, "serve"], { env: { ...process.env, OFFICE_DATA: root }, stdio: ["ignore", log, log] });
+server = spawn(process.execPath, [cli, "serve"], { env: { ...process.env, OFFICE_DATA: root, OFFICE_PORT: "0" }, stdio: ["ignore", log, log] });
 
 await office("say", pam, "Ask Jim by mail for the three brand colours. When he answers, write them one per line into colours.txt in your folder, then tell me it is saved.");
 

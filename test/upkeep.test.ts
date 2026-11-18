@@ -84,9 +84,37 @@ test("a temp that goes quiet without reporting done is removed, and its starter 
   const { store, pam } = office();
   const temp = store.addEmployee({ kind: "temp", name: "Pam-temp-1", role: "Temp", startedBy: pam.id, reportsTo: pam.id, objective: "x", runtime: "sdk" });
   store.setState(temp.id, { lastTurnAt: new Date(Date.now() - 31 * 60_000).toISOString() });
+  store.saveSettings({ ...store.settings(), tempIdleMs: 40 });
   const engine = new Engine(store, new FakeRuntime(), { procs: noProcs });
   engine.tick();
+  assert.equal(store.employee(temp.id)?.status, "active", "quiet time from before the server started is not counted");
+  await new Promise((r) => setTimeout(r, 80));
+  store.setPause({ until: "9999-12-31T00:00:00.000Z", reason: "test", by: "owner" });
+  engine.housekeeping(Date.now());
+  assert.equal(store.employee(temp.id)?.status, "active", "nor while the floor is paused");
+  store.setPause(null);
+  engine.housekeeping(Date.now());
   assert.equal(store.employee(temp.id)?.status, "archived");
   assert.ok(store.messages().some((m) => m.to === pam.id && /removed without finishing/.test(m.subject)));
+  await engine.stop();
+});
+
+test("review fixes: the newest handoff section is never the one archived; a damaged state file does not stop the floor; a dead backup's hold is removed", async () => {
+  const { store, pam, file } = office();
+  store.saveSettings({ ...store.settings(), handoffKeep: 3 });
+  fs.writeFileSync(file("handoff.md"), "# Handoff\n\n## new | New\n_touched: 2026-11-18T00:00:00Z_\nState: now\n\n## none | No time\nState: old\n\n## a | A\n_touched: 2026-11-01T00:00:00Z_\n\n## b | B\n_touched: 2026-11-02T00:00:00Z_\n");
+  trimHandoff(store, pam.id);
+  const now = fs.readFileSync(file("handoff.md"), "utf8");
+  assert.ok(now.includes("## new | New") && !now.includes("## none |"));
+
+  fs.writeFileSync(path.join(store.employeeDir(pam.id), "state.json"), "{ broken");
+  assert.equal(store.state(pam.id).turns, 0);
+  fs.writeFileSync(store.p("hold.json"), JSON.stringify({ by: "backup", since: new Date().toISOString(), pid: 999_999_99 }));
+  const rt = new FakeRuntime();
+  const engine = new Engine(store, rt, { procs: noProcs });
+  ownerSay(store, pam.id, "hello");
+  await engine.settle();
+  assert.equal(rt.calls.length, 1, "the turn ran: the dead backup's hold was removed");
+  assert.equal(fs.existsSync(store.p("hold.json")), false);
   await engine.stop();
 });

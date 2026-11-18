@@ -230,7 +230,11 @@ export class Store {
     const gone = all.find((e) => e.id === id);
     if (!gone) throw new Error(`no such employee: ${id}`);
     if (gone.isFloorManager) throw new Error("the floor manager cannot be deleted");
-    const rest = all.filter((e) => e.id !== id).map((e) => (e.reportsTo === id ? { ...e, reportsTo: gone.reportsTo } : e));
+    const rest = all.filter((e) => e.id !== id).map((e) => ({
+      ...e,
+      ...(e.reportsTo === id ? { reportsTo: gone.reportsTo } : {}),
+      ...(e.startedBy === id ? { startedBy: gone.reportsTo } : {}), // its temps now answer to its manager
+    }));
     writeJson(this.p("registry.json"), { employees: rest });
     for (const e of rest) if (all.find((a) => a.id === e.id)!.reportsTo === id) this.writeIdentity(e);
     this.saveSchedules(this.schedules().filter((s) => s.employee !== id));
@@ -258,7 +262,14 @@ export class Store {
 
   // ---- live state ----
   state(id: string): EmployeeState {
-    return { ...EMPTY_STATE, ...readJson<Partial<EmployeeState>>(path.join(this.employeeDir(id), "state.json"), {}) };
+    const file = path.join(this.employeeDir(id), "state.json");
+    try { return { ...EMPTY_STATE, ...readJson<Partial<EmployeeState>>(file, {}) }; }
+    catch {
+      // A damaged state file (it sits in the employee's own folder) must not stop the whole floor: set it aside and start clean.
+      try { fs.renameSync(file, `${file}.damaged-${Date.now()}`); } catch { /* gone already */ }
+      this.log("state-damaged", { employee: id });
+      return { ...EMPTY_STATE };
+    }
   }
 
   setState(id: string, change: Partial<EmployeeState>): EmployeeState {

@@ -19,7 +19,7 @@ let server: ChildProcess | undefined;
 process.on("exit", () => { try { server?.kill("SIGKILL"); } catch { /* gone */ } });
 
 async function office(...args: string[]): Promise<string> {
-  const p = spawn(process.execPath, [cli, ...args], { env: { ...process.env, OFFICE_DATA: root } });
+  const p = spawn(process.execPath, [cli, ...args], { env: { ...process.env, OFFICE_DATA: root, OFFICE_PORT: "0" } });
   let out = "";
   p.stdout.on("data", (d) => (out += d));
   p.stderr.on("data", (d) => (out += d));
@@ -39,7 +39,7 @@ async function until(what: string, done: () => boolean, ms = 240_000): Promise<b
 await office("init");
 const pam = await office("hire", "--name", "Pam", "--role", "Office assistant. Does exactly what is asked, briefly.", "--model", "haiku");
 const log = fs.openSync(path.join(root, "..", `${path.basename(root)}-server.log`), "a");
-server = spawn(process.execPath, [cli, "serve"], { env: { ...process.env, OFFICE_DATA: root }, stdio: ["ignore", log, log] });
+server = spawn(process.execPath, [cli, "serve"], { env: { ...process.env, OFFICE_DATA: root, OFFICE_PORT: "0" }, stdio: ["ignore", log, log] });
 const st = () => store.state(pam);
 const idle = () => !st().lock && store.queue(pam).length === 0 && !st().compactDue && !st().clearDue;
 const record = (session: string | null) => store.readRecord(pam, session);

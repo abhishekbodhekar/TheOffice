@@ -121,6 +121,7 @@ export function repairWorktrees(store: Store): void {
 /**
  * Remove a finished employee's working copy. Anything left uncommitted is committed first.
  * Returns the branch when it holds work beyond where it started, else null (and the branch is deleted).
+ * If work is left that could not be committed, nothing is removed and this throws: work is never thrown away.
  */
 export function retireWorkspace(store: Store, emp: Employee): string | null {
   if (!emp.project) return null;
@@ -130,7 +131,13 @@ export function retireWorkspace(store: Store, emp: Employee): string | null {
   if (!isGit(repo) || !fs.existsSync(tree)) return null;
   if (tryGit(tree, ["status", "--porcelain"])) {
     tryGit(tree, ["add", "-A"]);
-    tryGit(tree, [...AS_OFFICE, "commit", "-q", "-m", `Work left by ${emp.name} (committed by The Office)`]);
+    // A git command killed half way leaves a lock behind; it would make the commit below fail.
+    const lock = tryGit(tree, ["rev-parse", "--git-path", "index.lock"]);
+    if (lock) fs.rmSync(path.resolve(tree, lock), { force: true });
+    tryGit(tree, ["add", "-A"]);
+    tryGit(tree, [...AS_OFFICE, "commit", "-q", "--no-verify", "-m", `Work left by ${emp.name} (committed by The Office)`]);
+    const left = tryGit(tree, ["status", "--porcelain"]);
+    if (left === null || left !== "") throw new Error(`work in ${tree} could not be committed, so the folder and its branch ${branch} are kept as they are`);
   }
   const base = tryGit(repo, ["rev-parse", "HEAD"]);
   const ahead = Number(tryGit(repo, ["rev-list", "--count", `${base}..${branch}`]) ?? "0");

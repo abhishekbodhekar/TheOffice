@@ -73,6 +73,7 @@ export class ClaudeRuntime implements Runtime {
     if (req.signal.aborted) abort.abort();
     req.signal.addEventListener("abort", onAbort, { once: true });
     let stderrTail = "";
+    const counted = new Set<string>();
 
     try {
       const stream = query({
@@ -128,6 +129,13 @@ export class ClaudeRuntime implements Runtime {
           if (u) {
             out.contextTokens = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
             if (u.output_tokens) emit({ type: "usage", outputTokens: u.output_tokens });
+            // Kept as a running sum, so a turn that is cut still counts; the final result replaces it.
+            const mid = String(m.message?.id ?? "");
+            if (!counted.has(mid)) {
+              counted.add(mid);
+              out.usage.input += u.input_tokens ?? 0; out.usage.output += u.output_tokens ?? 0;
+              out.usage.cacheRead += u.cache_read_input_tokens ?? 0; out.usage.cacheWrite += u.cache_creation_input_tokens ?? 0;
+            }
           }
           if (m.error === "rate_limit") out.limited ??= { resetsAt: null };
           for (const b of m.message?.content ?? []) {
@@ -143,7 +151,8 @@ export class ClaudeRuntime implements Runtime {
           }
         } else if (m.type === "rate_limit_event") {
           const info = m.rate_limit_info ?? {};
-          const reached = info.status === "rejected";
+          // With extra usage switched on, "rejected" arrives while turns still complete: that is not a reached limit.
+          const reached = info.status === "rejected" && !info.isUsingOverage;
           // The SDK gives the reset time in seconds since 1970.
           const resetsAt = typeof info.resetsAt === "number" ? (info.resetsAt < 1e12 ? info.resetsAt * 1000 : info.resetsAt) : null;
           if (reached) out.limited = { resetsAt };
@@ -162,6 +171,7 @@ export class ClaudeRuntime implements Runtime {
           };
           if (m.subtype === "success" && !m.is_error) {
             out.ok = true;
+            delete out.limited; // the turn finished, so no limit stopped it
             out.result = m.result ?? "";
             out.error = null;
           } else {

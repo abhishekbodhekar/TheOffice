@@ -20,7 +20,7 @@ let server: ChildProcess | undefined;
 process.on("exit", () => { try { server?.kill("SIGKILL"); } catch { /* gone */ } });
 
 async function office(...args: string[]): Promise<string> {
-  const p = spawn(process.execPath, [cli, ...args], { env: { ...process.env, OFFICE_DATA: root } });
+  const p = spawn(process.execPath, [cli, ...args], { env: { ...process.env, OFFICE_DATA: root, OFFICE_PORT: "0" } });
   let out = "";
   p.stdout.on("data", (d) => (out += d));
   p.stderr.on("data", (d) => (out += d));
@@ -49,7 +49,7 @@ await office("set", michael, "--model", "haiku");
 const stanley = await office("hire", "--name", "Stanley", "--role", "Manager of the writing team", "--model", "haiku", "--reports-to", michael);
 const pam = await office("hire", "--name", "Pam", "--role", "Writer on Stanley's team. Writes short copy into files in her own folder.", "--model", "haiku", "--reports-to", stanley);
 const log = fs.openSync(path.join(root, "..", `${path.basename(root)}-server.log`), "a");
-server = spawn(process.execPath, [cli, "serve"], { env: { ...process.env, OFFICE_DATA: root }, stdio: ["ignore", log, log] });
+server = spawn(process.execPath, [cli, "serve"], { env: { ...process.env, OFFICE_DATA: root, OFFICE_PORT: "0" }, stdio: ["ignore", log, log] });
 const checks: Record<string, unknown> = {};
 
 // 1. Down the line and back up.

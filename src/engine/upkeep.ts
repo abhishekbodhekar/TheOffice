@@ -40,7 +40,7 @@ export function trimHandoff(store: Store, id: string): number {
   const { top, list } = sections(read(file));
   if (list.length <= keep) return 0;
   // Newest by the touched line; a section without one counts by its place in the file (later is newer).
-  const order = list.map((s, i) => ({ s, i, t: touched(s) })).sort((a, b) => (a.t && b.t ? a.t.localeCompare(b.t) : 0) || a.i - b.i);
+  const order = list.map((s, i) => ({ s, i, t: touched(s) })).sort((a, b) => a.t.localeCompare(b.t) || a.i - b.i); // a section with no touched line counts as the oldest
   const out = new Set(order.slice(0, list.length - keep).map((o) => o.s));
   archive(path.join(store.employeeDir(id), "handoff-archive.md"), list.filter((s) => out.has(s)), "handoff.md");
   writeAtomic(file, join(top, list.filter((s) => !out.has(s))));

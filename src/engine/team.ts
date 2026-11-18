@@ -304,26 +304,29 @@ export function teamTools(store: Store, emp: Employee): OfficeTool[] {
 
 /** Has this temp reported `done` to the employee that started it? */
 export function tempDone(store: Store, temp: Employee): boolean {
-  return store.messages().some((m) => m.from === temp.id && m.to === temp.startedBy && m.type === "done");
+  return store.messages().some((m) => m.from === temp.id && m.type === "done" && (m.to === temp.startedBy || m.to === temp.reportsTo));
 }
 
 /** Remove a finished temp. Its branch is kept, and named to its starter, when it holds work. */
 export function retireTemp(store: Store, temp: Employee, why = ""): void {
   let branch: string | null = null;
-  try { branch = retireWorkspace(store, temp); } catch (e) { store.log("temp-cleanup-failed", { temp: temp.id, error: String(e) }); }
+  let stuck = "";
+  try { branch = retireWorkspace(store, temp); } catch (e) { stuck = String((e as Error)?.message ?? e); store.log("temp-cleanup-failed", { temp: temp.id, error: stuck }); }
   store.updateEmployee(temp.id, { status: "archived" });
   store.log("temp-removed", { temp: temp.id, startedBy: temp.startedBy, branch });
-  if (!temp.startedBy || !store.employee(temp.startedBy)) return;
+  // Its starter, or whoever it reports to when the starter is gone; failing both, the owner.
+  const to = [temp.startedBy, temp.reportsTo].find((x) => x && store.employee(x)) ?? "owner";
+  if (stuck) why = `${why || "it was finished"} (and ${stuck})`;
   const kept = branch ? ` Its commits are on the git branch \`${branch}\` of project ${temp.project}. Review that branch and merge it into yours if you want the work (git merge ${branch}).` : "";
   if (why) {
     // Removed by the office, not because it finished: its starter must know, with or without a branch.
     sendMessage(store, "office", {
-      to: temp.startedBy, type: "inform", work: `temp-${temp.id}`, subject: `${temp.name} was removed without finishing`,
+      to, type: "inform", work: `temp-${temp.id}`, subject: `${temp.name} was removed without finishing`,
       body: `The office removed ${temp.name} because ${why}. Its job may be unfinished.${kept || " It left no commits."}`,
     });
   } else if (branch) {
     sendMessage(store, "office", {
-      to: temp.startedBy, type: "note", work: `temp-${temp.id}`, subject: `${temp.name} was removed; its work is on branch ${branch}`,
+      to, type: "note", work: `temp-${temp.id}`, subject: `${temp.name} was removed; its work is on branch ${branch}`,
       body: `${temp.name} reported done and was removed.${kept}`,
     });
   }

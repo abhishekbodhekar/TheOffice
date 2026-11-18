@@ -113,7 +113,7 @@ export async function askPermission(
     store.log("boundary-denied", { employee: emp.id, tool });
     return { allow: false, message: edge.message };
   }
-  if (now() === "all") {
+  if (now() === "all" && edge.kind !== "ask") {
     if (started !== "all") store.log("permission-auto", { employee: emp.id, tool, why: "the level is now all" });
     return { allow: true };
   }
@@ -136,7 +136,7 @@ export async function askPermission(
     for (;;) {
       const cur = store.permissionRequests().find((p) => p.id === req.id) ?? req;
       if (cur.status === "allowed") return allowed();
-      if (now() === "all") {
+      if (now() === "all" && edge.kind !== "ask") {
         // Switched to "all" while this question waited: it needs no answer any more.
         store.savePermission({ ...cur, status: "allowed", answer: "the level is now all", answeredAt: nowIso() });
         store.log("permission-auto", { employee: emp.id, tool, why: "the level is now all" });

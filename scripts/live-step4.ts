@@ -18,7 +18,7 @@ let server: ChildProcess | undefined;
 process.on("exit", () => { try { server?.kill("SIGKILL"); } catch { /* gone */ } });
 
 async function office(...args: string[]): Promise<string> {
-  const p = spawn(process.execPath, [cli, ...args], { env: { ...process.env, OFFICE_DATA: root } });
+  const p = spawn(process.execPath, [cli, ...args], { env: { ...process.env, OFFICE_DATA: root, OFFICE_PORT: "0" } });
   let out = "";
   p.stdout.on("data", (d) => (out += d));
   p.stderr.on("data", (d) => (out += d));
@@ -50,7 +50,7 @@ const role = "Builder. Does exactly what is asked, briefly, and commits the work
 const pam = await office("hire", "--name", "Pam", "--role", role, "--model", "haiku", "--project", "site");
 const jim = await office("hire", "--name", "Jim", "--role", role, "--model", "haiku", "--project", "site");
 const log = fs.openSync(path.join(root, "..", `${path.basename(root)}-server.log`), "a");
-server = spawn(process.execPath, [cli, "serve"], { env: { ...process.env, OFFICE_DATA: root }, stdio: ["ignore", log, log] });
+server = spawn(process.execPath, [cli, "serve"], { env: { ...process.env, OFFICE_DATA: root, OFFICE_PORT: "0" }, stdio: ["ignore", log, log] });
 const checks: Record<string, unknown> = {};
 // A real owner would answer stray questions. Here every question is allowed except the two under test.
 const extra: string[] = [];

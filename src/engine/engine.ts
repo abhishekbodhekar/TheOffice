@@ -63,6 +63,7 @@ export class Engine {
   private readonly onEvent: EngineOptions["onEvent"];
   private readonly budget: Budget;
   private upkeepAt = 0;
+  private readonly startedAt = Date.now();
   private officeOverTold = false;
 
   constructor(store: Store, runtime: Runtime, opts: EngineOptions = {}) {
@@ -128,6 +129,22 @@ export class Engine {
     return [...this.running.keys()];
   }
 
+  /** Is a backup holding new turns? A hold left by a backup that was killed is removed, or no turn would ever start again. */
+  private held(now: number): boolean {
+    const file = this.store.p("hold.json");
+    if (!fs.existsSync(file)) return false;
+    let hold: { since?: string; pid?: number } = {};
+    try { hold = JSON.parse(fs.readFileSync(file, "utf8")); } catch { /* damaged: treated as stale below */ }
+    let alive = false;
+    if (hold.pid) { try { process.kill(hold.pid, 0); alive = true; } catch { /* gone */ } }
+    const age = now - (Date.parse(hold.since ?? "") || 0);
+    if (alive && age < 30 * 60_000) return true;
+    if (!hold.pid && age < 15 * 60_000) return true; // a hold from an older version, without a pid
+    fs.rmSync(file, { force: true });
+    this.store.log("hold-removed", { why: "the backup that set it is gone", since: hold.since ?? null });
+    return false;
+  }
+
   /** Work tokens used in the last 24 hours, by one employee or by the whole office. */
   tokensUsed(employeeId?: string): number {
     return this.budget.used(employeeId);
@@ -139,7 +156,7 @@ export class Engine {
   }
 
   /** Every ten minutes: trim notes, remove temps that went quiet or used too much, tidy the task list. */
-  private housekeeping(now: number): void {
+  housekeeping(now: number): void {
     const store = this.store;
     const set = store.settings();
     upkeep(store, (id) => this.running.has(id) || Boolean(store.state(id).lock));
@@ -149,7 +166,9 @@ export class Engine {
       if (st.lock) continue;
       let why = "";
       if (set.tempMaxTokens > 0 && this.budget.used(temp.id) >= set.tempMaxTokens) why = `it used more than its limit of ${set.tempMaxTokens} tokens`;
-      else if (!st.waitingOn && store.queue(temp.id).every((i) => i.quiet) && now - Date.parse(st.lastTurnAt ?? temp.createdAt) >= set.tempIdleMs) {
+      // Quiet time is not counted while the floor is paused or held, nor from before this server started.
+      else if (!store.pause() && !this.held(now) && !st.waitingOn && store.queue(temp.id).every((i) => i.quiet)
+        && now - Math.max(Date.parse(st.lastTurnAt ?? temp.createdAt), this.startedAt) >= set.tempIdleMs) {
         why = `it did nothing for ${Math.round(set.tempIdleMs / 60_000)} minutes without reporting done`;
       }
       if (why) retireTemp(store, temp, why);
@@ -249,7 +268,7 @@ export class Engine {
       this.cut(r, "stall");
     }
 
-    if (fs.existsSync(store.p("hold.json"))) return; // a backup is being made: no new turns until it is done
+    if (this.held(now)) return; // a backup is being made: no new turns until it is done
 
     const pause = store.pause();
     if (pause) {
@@ -695,7 +714,7 @@ export class Engine {
       return;
     }
 
-    if (outcome.limited || limit) {
+    if (!(outcome.ok && !entry.cut) && (outcome.limited || limit)) {
       // The Claude plan's usage limit. Nobody's fault: pause the floor, keep every queue, resume after the reset.
       const resetsAt = (outcome.limited ?? limit)?.resetsAt ?? null;
       const until = new Date(resetsAt ? resetsAt + 30_000 : Date.now() + 15 * 60_000).toISOString();
@@ -717,7 +736,12 @@ export class Engine {
         compactDue: cur.compactDue || this.wantsCompact(emp, outcome.contextTokens),
       });
       store.log("turn-end", { employee: id, turn: turnId, costUsd: outcome.costUsd, durationMs });
-      if (emp.kind === "temp" && tempDone(store, emp)) retireTemp(store, emp);
+      if (emp.kind === "temp") {
+        const max = store.settings().tempMaxTokens;
+        // Unread mail that would start a turn is answered first, so nothing is left unread in a removed temp.
+        if (tempDone(store, emp) && store.queue(id).every((i) => i.quiet)) retireTemp(store, emp);
+        else if (max > 0 && this.budget.used(id) >= max) retireTemp(store, emp, `it used more than its limit of ${max} tokens`);
+      }
       return;
     }
 

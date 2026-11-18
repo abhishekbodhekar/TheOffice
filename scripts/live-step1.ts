@@ -68,7 +68,7 @@ function pdf(text: string): Buffer {
 }
 
 async function office(...args: string[]): Promise<string> {
-  const p = spawn(process.execPath, [cli, ...args], { env: { ...process.env, OFFICE_DATA: root } });
+  const p = spawn(process.execPath, [cli, ...args], { env: { ...process.env, OFFICE_DATA: root, OFFICE_PORT: "0" } });
   let out = "";
   p.stdout.on("data", (d) => (out += d));
   p.stderr.on("data", (d) => (out += d));
@@ -79,7 +79,7 @@ async function office(...args: string[]): Promise<string> {
 
 function serve(): ChildProcess {
   const log = fs.openSync(path.join(root, "..", `${path.basename(root)}-server.log`), "a");
-  return spawn(process.execPath, [cli, "serve"], { env: { ...process.env, OFFICE_DATA: root }, stdio: ["ignore", log, log] });
+  return spawn(process.execPath, [cli, "serve"], { env: { ...process.env, OFFICE_DATA: root, OFFICE_PORT: "0" }, stdio: ["ignore", log, log] });
 }
 
 async function until<T>(what: string, f: () => T | undefined | false | null, ms = 180_000): Promise<T> {
