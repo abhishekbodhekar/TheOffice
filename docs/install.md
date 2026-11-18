@@ -156,3 +156,22 @@ made before this change, employees keep the way they ran; after updating, run `/
 - **Backups on a schedule** (Settings; off until you set the hours). The newest 7 scheduled backups are kept;
   backups you make yourself are never deleted.
 
+## Before you put it on the internet
+
+The server listens on this machine only (`127.0.0.1:4700`). To reach it from elsewhere, put a reverse proxy
+with https in front of it; do not set `OFFICE_HOST=0.0.0.0` on an open network.
+
+- **Tell the office it is behind https.** Either have the proxy send `X-Forwarded-Proto: https` (nginx:
+  `proxy_set_header X-Forwarded-Proto $scheme;`) or set `OFFICE_HTTPS=1` in the settings file. The login cookie
+  is then sent over https only.
+- **Pass the visitor's address.** Have the proxy send `X-Forwarded-For` (nginx:
+  `proxy_set_header X-Forwarded-For $remote_addr;`). Wrong passwords then lock only the address they came from.
+- **Pass WebSockets** for `/ws` and `/term` (nginx: `proxy_set_header Upgrade $http_upgrade;` and
+  `proxy_set_header Connection "upgrade";`), and keep the `Host` header (`proxy_set_header Host $host;`).
+- **Use a long password.** There is one owner and one password; five wrong tries lock that address for five minutes.
+- **Prefer the system install** on a shared or cloud machine: employees then run as their own user and cannot
+  reach your files. In both installs the service cannot gain root through sudo.
+- **Permission level.** Keep "ask" unless you trust every project and every instruction the employees read.
+  The file boundaries hold at every level, but they read each call as text and are not a sandbox.
+- **Backups.** Set a schedule in Settings and copy the files off the machine. A backup holds no token or password.
+

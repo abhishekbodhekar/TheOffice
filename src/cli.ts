@@ -405,11 +405,15 @@ async function main() {
         if (closing) return;
         closing = true;
         console.log("Stopping: cutting running turns.");
-        await engine.stop();
-        await web?.close();
-        fs.unlinkSync(lockFile);
+        // A stop that hangs must still end: the service manager would otherwise wait and then kill hard.
+        setTimeout(() => process.exit(0), 20_000).unref();
+        try { await engine.stop(); await web?.close(); } catch (e) { console.error(`[office] while stopping: ${String((e as Error)?.message ?? e)}`); }
+        fs.rmSync(lockFile, { force: true });
         process.exit(0);
       };
+      // A fault in one request or one timer is written down and the server carries on: ending here would cut every running turn.
+      process.on("unhandledRejection", (e) => { console.error(`[office] unhandled: ${String((e as Error)?.stack ?? e).slice(0, 2000)}`); try { store.log("server-fault", { error: String((e as Error)?.message ?? e).slice(0, 500) }); } catch { /* the log itself failed */ } });
+      process.on("uncaughtException", (e) => { console.error(`[office] uncaught: ${String(e?.stack ?? e).slice(0, 2000)}`); try { store.log("server-fault", { error: String(e?.message ?? e).slice(0, 500) }); } catch { /* the log itself failed */ } });
       process.on("SIGINT", close);
       process.on("SIGTERM", close);
       return;

@@ -40,6 +40,14 @@ const SETTING_KEYS: (keyof OfficeSettings)[] = [
 /** Number settings where 0 means "off" or "no limit". */
 const ZERO_OK = new Set<keyof OfficeSettings>(["budgetOfficeTokens", "budgetEmployeeTokens", "tempMaxTokens", "backupEveryHours"]);
 
+/** For the office's own pages: they load only from this server, and no other site may show them in a frame. */
+const PAGE_HEADERS = {
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "referrer-policy": "no-referrer",
+  "content-security-policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+};
+
 class HttpError extends Error {
   readonly status: number;
   constructor(status: number, message: string) {
@@ -221,7 +229,7 @@ export class WebServer {
         }
         const out = await h({ req, res, url, params: hit.slice(1).map(decodeURIComponent), body });
         if (res.writableEnded || res.headersSent) return;
-        res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+        res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" });
         res.end(JSON.stringify(out ?? { ok: true }));
         return;
       }
@@ -243,7 +251,7 @@ export class WebServer {
   private serveStatic(pathname: string, res: http.ServerResponse): void {
     const dir = this.opts.staticDir;
     const send = (file: string) => {
-      res.writeHead(200, { "content-type": TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream" });
+      res.writeHead(200, { "content-type": TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream", ...PAGE_HEADERS });
       this.pipe(file, res);
     };
     if (dir) {
