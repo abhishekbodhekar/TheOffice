@@ -57,6 +57,8 @@ function Limits({ view, onSaved }: { view: SettingsView; onSaved: () => Promise<
   const [model, setModel] = useState(view.settings.defaultModel);
   const [level, setLevel] = useState(view.settings.permissions);
   const [beat, setBeat] = useState(view.settings.heartbeat);
+  const rulesNow = view.settings.houseRules ?? view.defaultHouseRules;
+  const [rules, setRules] = useState(rulesNow);
   const [commands, setCommands] = useState(view.settings.allowedCommands.join("\n"));
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
@@ -83,6 +85,7 @@ function Limits({ view, onSaved }: { view: SettingsView; onSaved: () => Promise<
       body.permissions = level;
     }
     if (beat !== view.settings.heartbeat) body.heartbeat = beat;
+    if (rules !== rulesNow) body.houseRules = rules;
     const list = commands.split("\n").map((c) => c.trim()).filter(Boolean);
     if (list.join("\n") !== view.settings.allowedCommands.join("\n")) body.allowedCommands = list;
     setBusy(true);
@@ -119,6 +122,17 @@ function Limits({ view, onSaved }: { view: SettingsView; onSaved: () => Promise<
           </div>
         </fieldset>
       ))}
+      <fieldset>
+        <legend>House rules: how every employee works</legend>
+        <label>
+          Rules
+          <textarea className="big" value={rules} onChange={(e) => { setRules(e.target.value); setSaved(false); }} />
+        </label>
+        <p className="help">
+          Every employee gets these rules for every job, whether code, research or design. A change reaches each employee on its next turn.{" "}
+          <button type="button" className="link" onClick={() => { setRules(view.defaultHouseRules); setSaved(false); }}>Put the built-in rules back</button>
+        </p>
+      </fieldset>
       <fieldset>
         <legend>Floor heartbeat on or off</legend>
         <label>

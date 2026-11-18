@@ -35,7 +35,7 @@ function PermissionsPicker({ value, onChange }: { value: EmployeeValues["permiss
 }
 
 export const EMPTY_EMPLOYEE: EmployeeValues = {
-  name: "", role: "", instructions: "", model: "", reportsTo: "owner", project: "", isFloorManager: false, runtime: "sdk", permissions: "", status: "active",
+  name: "", role: "", instructions: "", model: "", reportsTo: "owner", project: "", isFloorManager: false, runtime: "terminal", permissions: "", status: "active",
 };
 
 export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, onCancel }: {

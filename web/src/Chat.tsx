@@ -338,6 +338,53 @@ function Composer({ employee, addFilesRef, onSent }: {
   );
 }
 
+// ---- what the employee remembers ----
+
+type View = "term" | "talk" | "notes";
+
+const MEMORY_FILES = [
+  { file: "memory.md", title: "Memory", what: "Durable facts and rules. It lasts across sessions; the employee writes it." },
+  { file: "handoff.md", title: "Handoff", what: "Work in flight: the spec, the state and what is next for each job. A fresh session starts from this." },
+  { file: "identity.md", title: "Identity", what: "Who the employee is. The app writes it from the employee's settings." },
+];
+
+/** The employee's own notes, read from its folder: what it carries from one session to the next. */
+function MemoryView({ employee, dataRoot }: { employee: EmployeeView; dataRoot: string }) {
+  const [texts, setTexts] = useState<Record<string, string | null>>({});
+  const [stamp, setStamp] = useState(0);
+  useEffect(() => {
+    let live = true;
+    for (const { file } of MEMORY_FILES) {
+      fetch(`${fileUrl(`employees/${employee.id}/${file}`)}&t=${stamp}`, { credentials: "same-origin" })
+        .then((r) => (r.ok ? r.text() : null), () => null)
+        .then((t) => { if (live) setTexts((old) => ({ ...old, [file]: t })); });
+    }
+    return () => { live = false; };
+  }, [employee.id, employee.lastTurnAt, stamp]);
+  return (
+    <div className="notes">
+      <p className="muted notes-top">
+        What {employee.name} carries from one session to the next. Read-only here; it changes as {employee.name} works.{" "}
+        <button className="link" onClick={() => setStamp((s) => s + 1)}>Reload</button>
+      </p>
+      {MEMORY_FILES.map(({ file, title, what }) => {
+        const text = texts[file];
+        return (
+          <section key={file} className="note-card">
+            <h2>{title} <code>{file}</code></h2>
+            <p className="muted small">{what}</p>
+            {text === undefined
+              ? <p className="muted">Loading…</p>
+              : text === null
+                ? <p className="muted">Could not read this file.</p>
+                : text.trim() ? <RichText text={text} employee={employee.id} dataRoot={dataRoot} /> : <p className="muted">Empty.</p>}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
 // ---- the chat ----
 
 export function Chat({ employee, session, floor, refresh }: {
@@ -470,12 +517,13 @@ export function Chat({ employee, session, floor, refresh }: {
   const items = useMemo(() => toItems(loaded.events), [loaded.events]);
 
   // What a terminal employee's page shows: its terminal or its conversation, one at a time. The choice is kept.
-  const [view, setViewState] = useState<"term" | "talk">(() => {
+  const [picked, setViewState] = useState<View>(() => {
     try { return localStorage.getItem("office.view") === "talk" ? "talk" : "term"; } catch { return "term"; }
   });
-  const setView = (v: "term" | "talk") => {
+  const setView = (v: View) => {
     setViewState(v);
-    try { localStorage.setItem("office.view", v); } catch { /* the choice just is not kept */ }
+    // Memory is a look, not a way of working: only the choice between the other two is kept.
+    if (v !== "notes") { try { localStorage.setItem("office.view", v); } catch { /* the choice just is not kept */ } }
   };
 
   // ---- the buttons ----
@@ -501,6 +549,8 @@ export function Chat({ employee, session, floor, refresh }: {
   const sessions = [...employee.pastSessions].reverse();
   // An employee that runs as a terminal has it one click away from its conversation.
   const hasTerminal = employee.runtime === "terminal" && !readOnly && employee.status === "active";
+  const view: View = picked === "term" && !hasTerminal ? "talk" : picked;
+  const views: View[] = hasTerminal ? ["talk", "term", "notes"] : ["talk", "notes"];
 
   return (
     <section
@@ -530,11 +580,11 @@ export function Chat({ employee, session, floor, refresh }: {
           <span className={`pill ${stateClass(employee.live)}`}><StateDot live={employee.live} />{employee.live}</span>
         </div>
         <div className="chat-tools">
-          {hasTerminal && (
+          {!readOnly && (
             <span className="seg" role="group" aria-label="What to show">
-              {(["talk", "term"] as const).map((v) => (
+              {views.map((v) => (
                 <button key={v} className={view === v ? "on" : ""} aria-pressed={view === v} onClick={() => setView(v)}>
-                  {v === "term" ? "Terminal" : "Conversation"}
+                  {v === "term" ? "Terminal" : v === "notes" ? "Memory" : "Conversation"}
                 </button>
               ))}
             </span>
@@ -593,7 +643,7 @@ export function Chat({ employee, session, floor, refresh }: {
         </div>
       )}
 
-      <div className={`chat-mid${hasTerminal ? ` with-term view-${view}` : ""}`}>
+      <div className={`chat-mid view-${view}${hasTerminal ? " with-term" : ""}`}>
       <div className="chat-scroll" ref={scroller} onScroll={onScroll}>
         <div className="chat-top">
           {loading
@@ -610,9 +660,10 @@ export function Chat({ employee, session, floor, refresh }: {
       </div>
       {!atBottom && <button className="to-bottom" onClick={toBottom}>Jump to newest</button>}
       {hasTerminal && <TerminalView key={id} employee={id} name={employee.name} />}
+      {view === "notes" && <MemoryView employee={employee} dataRoot={floor.dataRoot} />}
       </div>
 
-      {!readOnly && !(hasTerminal && view === "term") && <Composer employee={employee} addFilesRef={addFilesRef} onSent={toBottom} />}
+      {!readOnly && view === "talk" && <Composer employee={employee} addFilesRef={addFilesRef} onSent={toBottom} />}
       {hasTerminal && view === "term" && (
         <p className="term-hint">You are typing straight into {employee.name}'s session. Esc interrupts. To send a message with files, switch to Conversation.</p>
       )}

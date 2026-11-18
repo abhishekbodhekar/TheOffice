@@ -81,6 +81,8 @@ export interface SettingsView {
   /** When each schedule last fired, by schedule id. */
   scheduleState: Record<string, string>;
   username: string;
+  /** The built-in house rules, shown when the owner has not written their own. */
+  defaultHouseRules: string;
 }
 
 export interface UsageView {

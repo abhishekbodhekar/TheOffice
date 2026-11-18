@@ -69,7 +69,7 @@ function HireCard({ h, floor, refresh }: { h: HireAsk; floor: Floor; refresh: ()
             onSave={async (v) => {
               await api.post(`${path}/approve`, {
                 name: v.name.trim(), role: v.role.trim(), model: v.model.trim(), reportsTo: v.reportsTo,
-                instructions: v.instructions, project: v.project,
+                instructions: v.instructions, project: v.project, runtime: v.runtime, permissions: v.permissions || undefined,
               });
               await refresh();
             }}

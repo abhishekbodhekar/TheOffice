@@ -2,7 +2,7 @@
 import { newId, nowIso } from "../store/files.ts";
 import type { Store } from "../store/store.ts";
 import type { OfficeTool } from "../runtime/types.ts";
-import type { AskRequest, Employee, HireRequest, Task } from "../types.ts";
+import type { AskRequest, Employee, HireRequest, PermissionLevel, Task } from "../types.ts";
 import { resolveTo, sendMessage } from "./mail.ts";
 import { retireWorkspace } from "./projects.ts";
 
@@ -71,7 +71,7 @@ export function answerAsk(store: Store, askId: string, answer: string): AskReque
 }
 
 /** The owner creates the employee a request asked for. Only the owner's command calls this. */
-export function approveHire(store: Store, hireId: string, change: { name?: string; role?: string; model?: string; reportsTo?: string; instructions?: string; project?: string } = {}): Employee {
+export function approveHire(store: Store, hireId: string, change: { name?: string; role?: string; model?: string; reportsTo?: string; instructions?: string; project?: string; runtime?: "sdk" | "terminal"; permissions?: PermissionLevel } = {}): Employee {
   const req = store.hireRequests().find((h) => h.id === hireId);
   if (!req) throw new Error(`no such hire request: ${hireId}`);
   if (req.status !== "open") throw new Error(`hire request ${hireId} is already ${req.status}`);
@@ -82,6 +82,8 @@ export function approveHire(store: Store, hireId: string, change: { name?: strin
     instructions: change.instructions,
     reportsTo: change.reportsTo ?? req.reportsTo,
     project: change.project ?? null,
+    runtime: change.runtime,
+    permissions: change.permissions,
   });
   store.saveHire({ ...req, status: "approved", employee: emp.id, answeredAt: nowIso() });
   const boss = emp.reportsTo === "owner" ? "the owner" : (store.employee(emp.reportsTo)?.name ?? emp.reportsTo);

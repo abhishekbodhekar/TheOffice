@@ -1,4 +1,5 @@
 // The engine: decides who runs next, runs turns, keeps the lock, applies the guardrails, and recovers after a crash.
+import { houseText } from "./rules.ts";
 import fs from "node:fs";
 import { newId, nowIso } from "../store/files.ts";
 import type { Store } from "../store/store.ts";
@@ -373,7 +374,7 @@ export class Engine {
 
   private standing(emp: Employee): string {
     const boss = emp.reportsTo === "owner" ? "the owner" : (this.store.employee(emp.reportsTo)?.name ?? emp.reportsTo);
-    return [standingText(emp, boss), leadText(emp, reportsOf(this.store, emp.id).length > 0), tempText(this.store, emp)].filter(Boolean).join("\n\n");
+    return [standingText(emp, boss), houseText(this.store.settings().houseRules), leadText(emp, reportsOf(this.store, emp.id).length > 0), tempText(this.store, emp)].filter(Boolean).join("\n\n");
   }
 
   /** Is the context big enough to compact, and has enough time passed since the last one? */

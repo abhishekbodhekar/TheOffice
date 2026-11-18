@@ -1,5 +1,6 @@
 // The web server: login, the data routes the browser pages call, file upload and download, and one WebSocket for live events.
 // Every route is defined in `defineRoutes` below.
+import { DEFAULT_HOUSE_RULES } from "../engine/rules.ts";
 import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
@@ -31,7 +32,7 @@ const TYPES: Record<string, string> = {
 const SETTING_KEYS: (keyof OfficeSettings)[] = [
   "runSlots", "maxUploadBytes", "defaultModel", "permissions", "permissionTimeoutMs", "allowedCommands", "tempsPerEmployee", "tempsFloor",
   "loopLimit", "errorLimit", "outputTokensPerMinute", "stallMs", "compactAt200k", "compactAt1m", "compactEveryMs",
-  "heartbeat", "heartbeatQuietMs",
+  "heartbeat", "heartbeatQuietMs", "houseRules",
 ];
 
 class HttpError extends Error {
@@ -472,6 +473,8 @@ export class WebServer {
         name: body.name || undefined, role: body.role || undefined, model: body.model || undefined,
         reportsTo: body.reportsTo || undefined, instructions: body.instructions || undefined,
         project: body.project ? String(body.project) : undefined,
+        runtime: body.runtime === "terminal" ? "terminal" : body.runtime === "sdk" ? "sdk" : undefined,
+        permissions: ["ask", "auto", "all"].includes(body.permissions) ? body.permissions : undefined,
       });
       engine.tick();
       return this.view(store.employee(e.id)!);
@@ -493,7 +496,7 @@ export class WebServer {
 
     R("GET", "/api/tasks", () => ({ tasks: store.tasks().map((t) => ({ ...t, ownerName: t.owner ? (store.employee(t.owner)?.name ?? t.owner) : null })) }));
 
-    R("GET", "/api/settings", () => ({ settings: store.settings(), schedules: store.schedules(), scheduleState: store.scheduleState(), username: auth.username() }));
+    R("GET", "/api/settings", () => ({ defaultHouseRules: DEFAULT_HOUSE_RULES, settings: store.settings(), schedules: store.schedules(), scheduleState: store.scheduleState(), username: auth.username() }));
     R("PUT", "/api/settings", ({ body }) => {
       const cur = store.settings() as unknown as Record<string, unknown>;
       for (const k of SETTING_KEYS) {
@@ -503,6 +506,10 @@ export class WebServer {
           cur[k] = body[k];
         } else if (k === "defaultModel") cur[k] = String(body[k]);
         else if (k === "heartbeat") cur[k] = Boolean(body[k]);
+        else if (k === "houseRules") {
+          if (typeof body[k] !== "string" || body[k].length > 8000) bad("houseRules is text of at most 8000 characters");
+          cur[k] = body[k];
+        }
         else if (k === "permissions") {
           if (!["ask", "auto", "all"].includes(body[k])) bad("permissions is one of ask, auto, all");
           cur[k] = body[k];

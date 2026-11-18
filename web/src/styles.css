@@ -562,7 +562,7 @@ input, select, textarea { padding: 8px 10px; border-radius: 9px; }
 .floor-top h1 { margin: 0; }
 .floor-actions { margin-left: auto; display: flex; gap: 8px; }
 .floor {
-  flex: none;
+  flex: 1 0 auto;
   display: flex;
   flex-direction: column;
   padding: 20px;
@@ -575,7 +575,7 @@ input, select, textarea { padding: 8px 10px; border-radius: 9px; }
 .floor-row { display: flex; gap: 20px; align-items: stretch; }
 .floor-row.top > .room { flex: 1 1 0; }
 .floor-row.top > .manager-room { flex: 0 0 236px; align-items: center; }
-.floor-row.rooms { flex-wrap: wrap; }
+.floor-row.rooms { flex: 1 0 auto; flex-wrap: wrap; }
 .floor-row.rooms > .room { flex: 1 1 340px; }
 .room {
   position: relative;
@@ -683,22 +683,34 @@ input, select, textarea { padding: 8px 10px; border-radius: 9px; }
 .seg button.on { background: var(--panel); color: var(--text); box-shadow: 0 1px 2px rgba(22, 27, 38, 0.2); }
 
 .chat-scroll { align-items: center; padding: 12px 18px 18px; gap: 8px; }
-.chat-scroll > * { max-width: 860px; }
+.chat-scroll > * { max-width: 1200px; }
 .wake { border-radius: 14px 14px 14px 4px; padding: 10px 14px; }
-.wake.from-owner { width: auto; max-width: min(78%, 680px); margin-left: auto; margin-right: max(0px, calc((100% - 860px) / 2)); border: 0; border-radius: 14px 14px 4px 14px; background: var(--accent); color: var(--accent-text); }
+.wake.from-owner { width: auto; max-width: min(78%, 680px); margin-left: auto; margin-right: max(0px, calc((100% - 1200px) / 2)); border: 0; border-radius: 14px 14px 4px 14px; background: var(--accent); color: var(--accent-text); }
 .wake.from-owner .wake-head, .wake.from-owner .source.owner, .wake.from-owner a, .wake.from-owner .muted { color: inherit; }
 .wake.from-owner a { text-decoration: underline; }
 .wake.from-owner code, .wake.from-owner .code-block { background: rgba(255, 255, 255, 0.18); color: inherit; }
 .tool { border-radius: 10px; }
 .tool-head { padding: 7px 10px; border-radius: 10px; }
 .composer { padding: 12px 18px 14px; }
-.composer-row, .chips, .composer .hint, .composer .error { max-width: 860px; margin-left: auto; margin-right: auto; }
+.composer-row, .chips, .composer .hint, .composer .error { max-width: 1200px; margin-left: auto; margin-right: auto; }
 .composer textarea { min-height: 44px; }
 .composer-row button { min-height: 44px; }
 
 .term-pane { margin: 12px 14px 0; border-left: 0; border-radius: 12px; overflow: hidden; background: #10141d; }
 .term-bar { padding: 8px 14px; background: #1a2030; }
 .term-hint { flex: none; margin: 0; padding: 9px 20px 13px; font-size: 13px; color: var(--muted); }
+
+/* The other pages use the whole window; only forms and prose keep a readable width. */
+.page > *, .page.wide > * { max-width: none; }
+.page .form:not(.add), .page > p, .page section > p { max-width: 1000px; }
+.chat-mid.view-notes .chat-scroll, .chat-mid.view-notes .to-bottom, .chat-mid.view-notes .term-pane { display: none; }
+.chat-mid.view-talk .term-pane { display: none; }
+.notes { flex: 1; min-width: 0; overflow-y: auto; padding: 14px 18px 20px; display: flex; flex-direction: column; gap: 12px; }
+.notes-top { margin: 0; }
+.note-card { margin: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.note-card h2 { margin: 0 0 2px; }
+.note-card h2 code { font-weight: 400; color: var(--muted); }
+@media (min-width: 1100px) { .notes { display: grid; grid-template-columns: 1fr 1fr; align-content: start; } .notes-top, .note-card:last-child { grid-column: 1 / -1; } }
 
 /* ---- phones and narrow windows ---- */
 @media (max-width: 899px) {
@@ -740,7 +752,7 @@ input, select, textarea { padding: 8px 10px; border-radius: 9px; }
   .chat-head { padding: 8px 10px; }
   .chat-tools { width: 100%; }
   .seg { flex: 1 1 100%; }
-  .seg button, .seg button:first-child, .seg button:last-child { flex: 1; min-width: 0; min-height: 44px; }
+  .seg button, .seg button:first-child, .seg button:last-child { flex: 1; min-width: 0; min-height: 44px; padding: 0 4px; }
   .chat-role { display: block; }
   .wake.from-owner { max-width: 88%; margin-right: 0; }
   .term-pane { margin: 8px 0 0; border-radius: 0; }

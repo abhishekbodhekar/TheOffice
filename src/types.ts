@@ -202,6 +202,8 @@ export interface OfficeSettings {
   /** Largest attached file, in bytes. */
   maxUploadBytes: number;
   defaultModel: string;
+  /** How every employee works, whatever the job; part of each one's standing text. Unset means the built-in rules. */
+  houseRules?: string;
   /**
    * How tool calls are checked. "ask": everyday commands run, the rest is a question to the owner.
    * "auto": Claude Code's own classifier decides each call and asks the owner only when it cannot.
