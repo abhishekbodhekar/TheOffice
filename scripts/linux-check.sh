@@ -11,7 +11,12 @@ docker run --rm -e CLAUDE_CODE_OAUTH_TOKEN -e ONLY -e OFFICE_DEFAULT_RUNTIME=sdk
   mkdir /work && cd /src && tar --exclude=node_modules --exclude=.git --exclude=poc -cf - . | tar -xf - -C /work
   cd /work && npm ci --no-audit --no-fund >/dev/null
   node --version && uname -sm
-  npm test 2>&1 | tail -8
+  # The totals, and for a failing test its name and the reason.
+  # The switches below are for the live scripts only: the tests check the real defaults.
+  env -u OFFICE_DEFAULT_RUNTIME -u OFFICE_TERMINAL_TOKEN -u OFFICE_PORT npm test > /tmp/test.out 2>&1 || true
+  grep -E -A14 "^not ok|✖" /tmp/test.out | head -80 || true
+  tail -8 /tmp/test.out
+  if [ "${ONLY:-}" = root ]; then node scripts/live-boundary.ts /tmp/office-linux-edge; node scripts/live-level.ts /tmp/office-linux-level; exit $?; fi
   if [ "${ONLY:-}" = terminal ]; then node scripts/live-terminal.ts /tmp/office-linux-term; exit $?; fi
   node scripts/live-step1.ts /tmp/office-linux
   node scripts/live-step2.ts /tmp/office-linux2

@@ -16,6 +16,9 @@ import { fileURLToPath } from "node:url";
 import type { LooseEvent, Runtime, RuntimeEvent, SessionSpec, TurnOutcome, TurnRequest } from "./types.ts";
 import { PASS_ENV, blockText } from "./claude.ts";
 
+/** True when the office runs as root (a server set up without its own user). */
+const AS_ROOT = process.getuid?.() === 0;
+
 /** The part of node-pty this file uses. */
 interface Pty {
   pid: number;
@@ -364,7 +367,7 @@ export class TerminalRuntime implements Runtime {
     try { cwd = fs.realpathSync(spec.cwd); } catch { /* use it as given */ }
     // Trusted ahead of time: the folder it works in and every folder added to it, so the terminal never stops to ask.
     const dirs = [cwd, ...spec.extraDirs.map((d) => { try { return fs.realpathSync(d); } catch { return d; } })];
-    const want = spec.permissions === "all";
+    const want = spec.permissions === "all" && !AS_ROOT;
     if (cur.hasCompletedOnboarding && dirs.every((d) => cur.projects?.[d]?.hasTrustDialogAccepted) && (!want || cur.bypassPermissionsModeAccepted)) return;
     const projects = { ...(cur.projects ?? {}) };
     for (const d of dirs) projects[d] = { ...(projects[d] ?? {}), hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true };
@@ -403,7 +406,8 @@ export class TerminalRuntime implements Runtime {
       "--append-system-prompt", spec.standing,
       "--settings", JSON.stringify(settings),
       "--mcp-config", JSON.stringify(mcp), "--strict-mcp-config",
-      ...(spec.permissions === "all" ? ["--dangerously-skip-permissions"]
+      // Claude Code refuses to skip permissions when run by root: there the office answers every question itself, with yes.
+      ...(spec.permissions === "all" && !AS_ROOT ? ["--dangerously-skip-permissions"]
         : ["--permission-mode", spec.permissions === "auto" ? "auto" : "acceptEdits", ...(spec.allowedTools.length ? ["--allowedTools", spec.allowedTools.join(",")] : [])]),
       ...spec.extraDirs.flatMap((d) => ["--add-dir", d]),
     ];

@@ -4,6 +4,9 @@ import { createSdkMcpServer, query, tool } from "@anthropic-ai/claude-agent-sdk"
 import { z } from "zod";
 import type { OfficeTool, Runtime, RuntimeEvent, TurnOutcome, TurnRequest } from "./types.ts";
 
+/** True when the office runs as root (a server set up without its own user). */
+const AS_ROOT = process.getuid?.() === 0;
+
 /** Turn the office's own tool descriptions into an in-process tool server for the SDK. */
 function toolServer(tools: OfficeTool[]) {
   return createSdkMcpServer({
@@ -83,7 +86,8 @@ export class ClaudeRuntime implements Runtime {
           env,
           model: req.model,
           // The owner chooses the level in Settings. "all" is Claude Code's bypass mode: nothing is asked.
-          ...(req.permissions === "all" ? { permissionMode: "bypassPermissions" as const, allowDangerouslySkipPermissions: true }
+          // Claude Code refuses that mode when run by root: there the office answers every question itself, with yes.
+          ...(req.permissions === "all" && !AS_ROOT ? { permissionMode: "bypassPermissions" as const, allowDangerouslySkipPermissions: true }
             : { permissionMode: req.permissions === "auto" ? "auto" as const : "acceptEdits" as const }),
           allowedTools: req.allowedTools,
           settingSources: [],
