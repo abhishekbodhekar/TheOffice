@@ -49,6 +49,8 @@ async function prompt(text) {
     setTimeout(() => line({ type: "system", subtype: "compact_boundary", compactMetadata: { preTokens: 5000, postTokens: 400 } }), 600);
     return;
   }
+  // /model answers with one line and no reply, as Claude Code does.
+  if (text.startsWith("/model ")) { line({ type: "user", message: { role: "user", content: `<local-command-stdout>Set model to \`${text.slice(7).trim()}\` and saved as your default for new sessions</local-command-stdout>` } }); return; }
   hook("UserPromptSubmit", { prompt: text });
   line({ type: "user", message: { role: "user", content: text } });
   const model = /MODEL (\S+)/.exec(text)?.[1];

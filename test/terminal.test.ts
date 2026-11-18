@@ -74,6 +74,10 @@ test("an employee set to run as a terminal: turns, a permission question, an off
   ownerSay(store, jan.id, "Now on MODEL claude-opus-5-5 please.");
   await until(turns(5), "the fifth turn");
   assert.equal(store.employee(jan.id)!.model, "opus");
+  // /model typed by the owner, with no turn after it: the setting follows from what the command printed.
+  terminals.input(jan.id, "/model Haiku 5.5\r");
+  await until(() => store.employee(jan.id)!.model === "haiku", "the model switch to be seen");
+  assert.equal(store.state(jan.id).turns, 5, "no turn was needed");
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(store.state(jan.id).sessionId, session, "the same session and terminal");
   assert.ok(terminals.has(jan.id));

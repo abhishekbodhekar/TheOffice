@@ -302,8 +302,21 @@ export class TerminalRuntime implements Runtime {
     this.onLoose?.(t.id, { type: "model", model });
   }
 
+  /** What /model prints when the owner switches: the office follows at once, before the next reply names the model. */
+  private seeModelSwitch(t: Term, text: string): void {
+    const name = /<local-command-stdout>Set model to `?([^`<\n]+)/.exec(text)?.[1];
+    const family = name && /\b(haiku|sonnet|opus)\b/i.exec(name)?.[1]?.toLowerCase();
+    if (!family) return; // another model: its full id comes with the next reply
+    t.liveModel = null;
+    if (t.spec.model.replace(/\[1m\]/i, "").toLowerCase() === family) return;
+    t.spec = { ...t.spec, model: family };
+    t.launchKey = this.launchKey(t.spec);
+    this.onLoose?.(t.id, { type: "model", model: family });
+  }
+
   private onLine(t: Term, m: any): void {
     if (m.isSidechain) return; // a subagent's own steps
+    if (m.type === "user" && typeof m.message?.content === "string" && m.message.content.includes("Set model to")) this.seeModelSwitch(t, m.message.content);
     const out = t.turn?.out;
     if (m.type === "assistant" && m.message) {
       this.seeModel(t, m.message.model);
