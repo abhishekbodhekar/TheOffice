@@ -77,6 +77,8 @@ export interface Schedule {
   everyMinutes: number;
   text: string;
   createdAt: string;
+  /** The employee who made it with the schedule_add tool. Absent: the owner made it. */
+  createdBy?: string;
   /** "standup": the floor manager's review. It carries a digest of the floor and is skipped when nobody has worked since the last one. */
   kind?: "standup";
 }

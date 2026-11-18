@@ -1,5 +1,6 @@
 // Messages: the checks, the delivery, and the tool an employee sends with.
 import { notesTools } from "./upkeep.ts";
+import { scheduleTools } from "./schedules.ts";
 import { newId, nowIso } from "../store/files.ts";
 import type { Store } from "../store/store.ts";
 import type { OfficeTool } from "../runtime/types.ts";
@@ -150,5 +151,6 @@ export function officeTools(store: Store, emp: Employee): OfficeTool[] {
       },
     },
     ...notesTools(store, emp),
+    ...scheduleTools(store, emp),
   ];
 }

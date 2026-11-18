@@ -230,7 +230,7 @@ function Schedules({ view, floor, reload }: { view: SettingsView; floor: Floor; 
                 <tr key={s.id}>
                   <td>{nameOf(s.employee)}</td>
                   <td className="nowrap">{s.everyMinutes} min</td>
-                  <td className="wrap">{s.kind === "standup" && <span className="tag">stand-up</span>} {s.text}</td>
+                  <td className="wrap">{s.kind === "standup" && <span className="tag">stand-up</span>}{s.createdBy && <span className="tag">made by {nameOf(s.createdBy)}</span>} {s.text}</td>
                   <td className="nowrap" title={fullTime(view.scheduleState[s.id])}>{view.scheduleState[s.id] ? when(view.scheduleState[s.id]) : <span className="muted">not yet</span>}</td>
                   <td>
                     <button
