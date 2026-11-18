@@ -10,7 +10,8 @@ import { onLive } from "./live.ts";
 import { chatHash, go } from "./App.tsx";
 import { RichText } from "./RichText.tsx";
 import { TerminalView } from "./TerminalView.tsx";
-import { StateDot } from "./Tree.tsx";
+import { StateDot, stateClass } from "./Tree.tsx";
+import { shirtOf } from "./Floor.tsx";
 
 // ---- keeping the list of events right ----
 
@@ -468,8 +469,14 @@ export function Chat({ employee, session, floor, refresh }: {
 
   const items = useMemo(() => toItems(loaded.events), [loaded.events]);
 
-  // What a terminal employee's page shows: its terminal, its conversation, or both side by side.
-  const [view, setView] = useState<"both" | "term" | "talk">(() => (window.innerWidth >= 1100 ? "both" : "term"));
+  // What a terminal employee's page shows: its terminal or its conversation, one at a time. The choice is kept.
+  const [view, setViewState] = useState<"term" | "talk">(() => {
+    try { return localStorage.getItem("office.view") === "talk" ? "talk" : "term"; } catch { return "term"; }
+  });
+  const setView = (v: "term" | "talk") => {
+    setViewState(v);
+    try { localStorage.setItem("office.view", v); } catch { /* the choice just is not kept */ }
+  };
 
   // ---- the buttons ----
 
@@ -492,7 +499,7 @@ export function Chat({ employee, session, floor, refresh }: {
   const running = floor.running.includes(id) || employee.live === "running";
 
   const sessions = [...employee.pastSessions].reverse();
-  // An employee that runs as a terminal has it on screen all the time, beside its conversation.
+  // An employee that runs as a terminal has it one click away from its conversation.
   const hasTerminal = employee.runtime === "terminal" && !readOnly && employee.status === "active";
 
   return (
@@ -515,17 +522,19 @@ export function Chat({ employee, session, floor, refresh }: {
     >
       <header className="chat-head">
         <div className="chat-who">
-          <StateDot live={employee.live} />
-          <span className="chat-name">{employee.name}</span>
-          <span className="muted chat-role">{employee.role}</span>
-          <span className="muted small">· {employee.live}</span>
+          <span className="avatar" style={{ background: employee.isFloorManager ? "#161B26" : shirtOf(id) }} aria-hidden="true">{employee.name.charAt(0).toUpperCase()}</span>
+          <span className="chat-id">
+            <span className="chat-name">{employee.name}</span>
+            <span className="muted chat-role">{employee.role}</span>
+          </span>
+          <span className={`pill ${stateClass(employee.live)}`}><StateDot live={employee.live} />{employee.live}</span>
         </div>
         <div className="chat-tools">
           {hasTerminal && (
             <span className="seg" role="group" aria-label="What to show">
-              {(["both", "term", "talk"] as const).map((v) => (
-                <button key={v} className={view === v ? "on" : ""} onClick={() => setView(v)}>
-                  {v === "both" ? "Both" : v === "term" ? "Terminal" : "Conversation"}
+              {(["talk", "term"] as const).map((v) => (
+                <button key={v} className={view === v ? "on" : ""} aria-pressed={view === v} onClick={() => setView(v)}>
+                  {v === "term" ? "Terminal" : "Conversation"}
                 </button>
               ))}
             </span>
@@ -603,7 +612,10 @@ export function Chat({ employee, session, floor, refresh }: {
       {hasTerminal && <TerminalView key={id} employee={id} name={employee.name} />}
       </div>
 
-      {!readOnly && <Composer employee={employee} addFilesRef={addFilesRef} onSent={toBottom} />}
+      {!readOnly && !(hasTerminal && view === "term") && <Composer employee={employee} addFilesRef={addFilesRef} onSent={toBottom} />}
+      {hasTerminal && view === "term" && (
+        <p className="term-hint">You are typing straight into {employee.name}'s session. Esc interrupts. To send a message with files, switch to Conversation.</p>
+      )}
       {dragging && <div className="drop-veil">Drop files to attach them</div>}
     </section>
   );

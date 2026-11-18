@@ -7,6 +7,7 @@ import { onLive, startLive, stopLive } from "./live.ts";
 import { Tree } from "./Tree.tsx";
 import { Chat } from "./Chat.tsx";
 import { Feed } from "./Feed.tsx";
+import { FloorPage } from "./Floor.tsx";
 import { AsksPage } from "./Asks.tsx";
 import { EmployeesPage } from "./Employees.tsx";
 import { SettingsPage } from "./Settings.tsx";
@@ -14,7 +15,7 @@ import { SettingsPage } from "./Settings.tsx";
 // ---- the address after the # says which page shows, so a reload shows the same thing ----
 
 export interface Route {
-  page: "chat" | "feed" | "asks" | "employees" | "settings";
+  page: "floor" | "chat" | "feed" | "asks" | "employees" | "settings";
   /** The parts after the page name, e.g. an employee id and a session id. */
   parts: string[];
   query: URLSearchParams;
@@ -25,7 +26,8 @@ function readRoute(): Route {
   const [pathPart = "", queryPart = ""] = raw.split("?");
   const parts = pathPart.split("/").filter(Boolean).map((p) => { try { return decodeURIComponent(p); } catch { return p; } });
   const first = parts[0];
-  const page = first === "feed" || first === "asks" || first === "employees" || first === "settings" ? first : "chat";
+  const page = first === "chat" || first === "feed" || first === "asks" || first === "employees" || first === "settings" ? first : "floor";
+  if (page === "floor") return { page, parts: [], query: new URLSearchParams(queryPart) };
   return { page, parts: parts.slice(1), query: new URLSearchParams(queryPart) };
 }
 
@@ -166,9 +168,11 @@ export function App() {
     : null;
   const chosenEmployee = chosen ? [...employees, ...(floor?.archived ?? [])].find((e) => e.id === chosen) ?? null : null;
   const waiting = floor?.waitingOnOwner ?? 0;
+  const working = employees.filter((e) => e.live === "running").length;
+  const onDesk = route.page === "chat";
 
   const link = (page: Route["page"], label: string, badge?: number) => (
-    <a href={page === "chat" ? "#/" : `#/${page}`} className={route.page === page ? "on" : ""}>
+    <a href={page === "floor" ? "#/" : `#/${page}`} className={route.page === page || (page === "floor" && onDesk) ? "on" : ""} aria-current={route.page === page ? "page" : undefined}>
       {label}
       {badge ? <span className="badge" aria-label={`${badge} waiting`}>{badge}</span> : null}
     </a>
@@ -177,6 +181,8 @@ export function App() {
   let main: React.ReactNode;
   if (!floor || !asks) {
     main = <div className="page"><p className="muted">{loadError ? "" : "Loading…"}</p></div>;
+  } else if (route.page === "floor") {
+    main = <FloorPage floor={floor} asks={asks} tick={tick} refresh={refresh} />;
   } else if (route.page === "feed") {
     main = <Feed floor={floor} tick={tick} query={route.query} />;
   } else if (route.page === "asks") {
@@ -216,15 +222,20 @@ export function App() {
   return (
     <div className="app">
       <header className="topbar">
-        <button className="menu-btn" onClick={() => setDrawer((d) => !d)} aria-expanded={drawer} aria-controls="team">Team</button>
-        <a className="brand" href="#/">The Office</a>
+        {onDesk && <button className="menu-btn" onClick={() => setDrawer((d) => !d)} aria-expanded={drawer} aria-controls="team">Desks</button>}
+        <a className="brand" href="#/">
+          <svg aria-hidden="true" width="24" height="24" viewBox="0 0 26 26" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"><path d="M3 23V8l10-5 10 5v15" /><path d="M9 23v-7h8v7" /><path d="M3 23h20" /></svg>
+          The Office
+        </a>
         <nav>
-          {link("chat", "Floor")}
+          {link("floor", "Floor")}
           {link("feed", "Feed")}
-          {link("asks", "Asks", waiting)}
-          {link("employees", "Employees")}
+          {link("asks", "Front desk", waiting)}
+          {link("employees", "Team")}
           {link("settings", "Settings")}
         </nav>
+        {floor && <span className="pulse-count"><span className="dot running" aria-hidden="true" />{working} working</span>}
+        {waiting > 0 && <a className="pulse-count waiting" href="#/asks"><span className="dot waiting" aria-hidden="true" />{waiting} waiting on you</a>}
         <span className={`conn ${connected ? "ok" : "off"}`} title={connected ? "Live updates are on" : "Trying to reconnect to the server"}>
           {connected ? "Live" : "Reconnecting…"}
         </span>
@@ -253,10 +264,22 @@ export function App() {
       )}
 
       <div className="body">
-        <aside id="team" className={`team${drawer ? " open" : ""}`}>
-          {floor ? <Tree floor={floor} selected={chosen} /> : <p className="muted pad">Loading…</p>}
-        </aside>
-        {drawer && <div className="scrim" onClick={() => setDrawer(false)} />}
+        {onDesk && (
+          <aside id="team" className={`team${drawer ? " open" : ""}`}>
+            <a className="button back" href="#/">
+              <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M10 3L5 8l5 5" /></svg>
+              Back to the floor
+            </a>
+            {floor ? <Tree floor={floor} selected={chosen} /> : <p className="muted pad">Loading…</p>}
+            {waiting > 0 && (
+              <a className="rail-front" href="#/asks">
+                <strong>Front desk</strong>
+                <span>{waiting} waiting on you</span>
+              </a>
+            )}
+          </aside>
+        )}
+        {onDesk && drawer && <div className="scrim" onClick={() => setDrawer(false)} />}
         <main>{main}</main>
       </div>
     </div>
