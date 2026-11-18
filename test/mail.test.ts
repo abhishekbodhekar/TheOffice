@@ -9,6 +9,7 @@ import { Engine } from "../src/engine/engine.ts";
 import { FakeRuntime } from "../src/runtime/fake.ts";
 import { HOP_CAP, ownerSay, sendMessage } from "../src/engine/mail.ts";
 import { standingText } from "../src/engine/wake.ts";
+import { houseText } from "../src/engine/rules.ts";
 import type { Procs } from "../src/engine/proc.ts";
 import type { TurnRequest } from "../src/runtime/types.ts";
 
@@ -135,7 +136,7 @@ test("the wake names who is on the floor; the standing text holds no path, time 
   const call = rt.calls[0]!;
   assert.match(call.prompt, /On the floor:\n- Jim \(jim-\w+\): Picker of colours/);
   assert.ok(call.allowedTools.includes("mcp__office__send_message"));
-  assert.equal(call.standing, standingText(store.employee(pam.id)!, "the owner"));
+  assert.equal(call.standing, `${standingText(store.employee(pam.id)!, "the owner")}\n\n${houseText(undefined)}`);
   assert.ok(!call.standing.includes(store.root));
   assert.ok(!call.standing.includes("Jim"));
 });
