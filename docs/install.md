@@ -153,5 +153,6 @@ made before this change, employees keep the way they ran; after updating, run `/
   employee yourself.
 - **Temps.** A temp that does nothing for 30 minutes without reporting done is removed; its work stays on its
   branch and its starter is told.
-- **Backups on a schedule** (Settings; off until you set the hours).
+- **Backups on a schedule** (Settings; off until you set the hours). The newest 7 scheduled backups are kept;
+  backups you make yourself are never deleted.
 

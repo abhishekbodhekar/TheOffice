@@ -41,7 +41,7 @@ const GROUPS: { title: string; fields: Field[] }[] = [
   ] },
   { title: "Backups on a schedule", fields: [
     { key: "backupEveryHours", label: "Make a backup every (hours)", zero: true, help: "0 means only when you ask. A backup waits for a quiet floor; if the floor is never quiet it is made after twice this time, and running turns are then cut and resumed." },
-    { key: "backupsKeep", label: "Backups kept", help: "With a schedule on, older backups beyond this number are deleted." },
+    { key: "backupsKeep", label: "Backups kept", help: "Only backups the schedule made are counted and deleted; the ones you make yourself are never removed." },
   ] },
   { title: "Compacting", fields: [
     { key: "compactAt200k", label: "Compact at (tokens, 200k window)", help: "Compact when a turn ends with the context at or over this." },

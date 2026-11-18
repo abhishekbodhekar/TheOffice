@@ -455,13 +455,15 @@ export class WebServer {
       if (!set.backupEveryHours || this.backingUp) return;
       const dir = store.p("backups");
       let names: string[] = [];
-      try { names = fs.readdirSync(dir).filter((n) => /^office-[\w.-]+\.tar\.gz$/.test(n)); } catch { /* none yet */ }
+      // Only the backups this schedule made are counted and pruned; the owner's own are never touched.
+      try { names = fs.readdirSync(dir).filter((n) => /^office-auto-[\w.-]+\.tar\.gz$/.test(n)); } catch { /* none yet */ }
       const times = names.map((n) => ({ n, t: fs.statSync(path.join(dir, n)).mtimeMs })).sort((a, b) => b.t - a.t);
       const age = Date.now() - (times[0]?.t ?? 0);
       const every = set.backupEveryHours * 3600_000;
       if (age < every || (engine.runningIds().length > 0 && age < 2 * every)) return;
       this.backingUp = true;
-      backup(store, { pidStarted })
+      const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..*/, "Z");
+      backup(store, { pidStarted, out: path.join(dir, `office-auto-${stamp}.tar.gz`) })
         .then((r) => {
           store.log("backup-scheduled", { file: path.basename(r.file) });
           for (const old of times.slice(Math.max(0, set.backupsKeep - 1))) fs.rmSync(path.join(dir, old.n), { force: true });
