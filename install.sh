@@ -16,7 +16,8 @@
 #   settings in /etc/the-office/office.env, a systemd service run by the user "office". Uses sudo.
 #   Employees then cannot reach your own account's files.
 #
-# It asks for the Claude token and the owner's password when they are not set yet. Both can also be
+# A first install asks for the data folder (home installs), the owner's user name and password, and
+# the Claude token (optional). Each shows its default; Enter takes it. All can also be
 # given in the environment (CLAUDE_CODE_OAUTH_TOKEN, OFFICE_USER, OFFICE_PASSWORD, OFFICE_PORT,
 # OFFICE_HOST, OFFICE_DATA). Nothing secret is printed, and nothing secret goes into the data folder.
 set -euo pipefail
@@ -70,9 +71,27 @@ env_line() {
   fi
 }
 
+# The data folder. Kept when it is already known (the environment, or the settings file of an earlier install);
+# asked on a first install, with the default shown. Sets DATA.
+#   pick_data KNOWN DEFAULT
+pick_data() {
+  DATA="$1"
+  if [ -z "$DATA" ]; then
+    DATA="$2"
+    if [ -t 0 ]; then
+      local reply
+      read -r -p "   Data folder, where the office keeps everything [$2]: " reply
+      DATA="${reply:-$2}"
+    fi
+  else note "Data folder: $DATA"
+  fi
+  case "$DATA" in "~") DATA="$HOME" ;; "~/"*) DATA="$HOME/${DATA#\~/}" ;; esac
+  case "$DATA" in /*) ;; *) DATA="$PWD/$DATA" ;; esac
+}
+
 # Ask for what is missing. Sets TOKEN, OWNER, PASSWORD. Never prints a secret.
 ask_secrets() {
-  local file="$1" need_password="$2"
+  local file="$1" need_password="$2" reply
   TOKEN="${CLAUDE_CODE_OAUTH_TOKEN:-$(env_get "$file" CLAUDE_CODE_OAUTH_TOKEN)}"
   OWNER="${OFFICE_USER:-$(env_get "$file" OFFICE_USER)}"; OWNER="${OWNER:-owner}"
   PASSWORD="${OFFICE_PASSWORD:-$(env_get "$file" OFFICE_PASSWORD)}"
@@ -80,7 +99,12 @@ ask_secrets() {
     note "The Claude plan token, only needed for employees that run as SDK. Make one with: claude setup-token   (Enter to skip; you can save it in Settings later)"
     read -r -s -p "   Token: " TOKEN; echo
   fi
-  if [ "$need_password" = 1 ] && [ -z "$PASSWORD" ] && [ -t 0 ]; then
+  if [ "$need_password" = 0 ]; then
+    note "This office already has an owner's login; it is kept. Change the password in the browser, under Settings."
+  elif [ -n "$PASSWORD" ]; then
+    note "Using the owner's user name ($OWNER) and password already set in $file or the environment."
+    note "To be asked again, remove the OFFICE_USER and OFFICE_PASSWORD lines from that file."
+  elif [ -t 0 ]; then
     read -r -p "   Owner's user name for the browser [$OWNER]: " reply; OWNER="${reply:-$OWNER}"
     while :; do
       read -r -s -p "   Owner's password (8 characters or more): " PASSWORD; echo
@@ -157,13 +181,14 @@ wait_up() {
 # ------------------------------------------------------------------ macOS
 mac() {
   SUDO=""
-  local data="${OFFICE_DATA:-$HOME/office-data}" envfile="${OFFICE_ENV_FILE:-$HOME/.the-office/office.env}"
+  local envfile="${OFFICE_ENV_FILE:-$HOME/.the-office/office.env}"
+  local data="${OFFICE_DATA:-$(env_get "$envfile" OFFICE_DATA)}"
   local plist="$HOME/Library/LaunchAgents/com.theoffice.server.plist" label="com.theoffice.server"
 
   if [ "$UNINSTALL" = 1 ]; then
     launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
     rm -f "$plist"
-    say "The login service is removed. Your data in $data and your settings in $envfile are untouched."
+    say "The login service is removed. Your data in ${data:-$HOME/office-data} and your settings in $envfile are untouched."
     return
   fi
 
@@ -180,6 +205,7 @@ mac() {
   build "$HERE"
 
   say "Settings"
+  pick_data "$data" "$HOME/office-data"; data="$DATA"
   local fresh=1; { [ -f "$data/auth.json" ] || [ -n "$RESTORE" ]; } && fresh=0   # a backup brings the owner's password with it
   ask_secrets "$envfile" "$fresh"
   write_env "$envfile" "$data"
@@ -308,13 +334,15 @@ linux() {
 # In the home folder of whoever runs this, from this clone.
 linux_home() {
   local systemd="$1" me; me="$(id -un)"
-  local data="${OFFICE_DATA:-$HOME/office-data}" envfile="${OFFICE_ENV_FILE:-$HOME/.the-office/office.env}"
+  local envfile="${OFFICE_ENV_FILE:-$HOME/.the-office/office.env}"
+  local data="${OFFICE_DATA:-$(env_get "$envfile" OFFICE_DATA)}"
   [ "$ROOT" = false ] && ! { node_ok && command -v git >/dev/null && command -v curl >/dev/null; } && die "Node.js, git or curl is missing and there is no sudo to install it"
   linux_needs
   SUDO=""
   build "$HERE"
 
   say "Settings"
+  pick_data "$data" "$HOME/office-data"; data="$DATA"
   local fresh=1; { [ -f "$data/auth.json" ] || [ -n "$RESTORE" ]; } && fresh=0   # a backup brings the owner's password with it
   ask_secrets "$envfile" "$fresh"
   write_env "$envfile" "$data"
@@ -399,6 +427,7 @@ linux_system() {
   build "$dir"
 
   say "Settings"
+  note "Data folder: $data"
   id office >/dev/null 2>&1 || useradd --system --create-home --home-dir /var/lib/the-office --shell /usr/sbin/nologin office
   mkdir -p "$data" && chown -R office:office "$data"
   local fresh=1; { [ -f "$data/auth.json" ] || [ -n "$RESTORE" ]; } && fresh=0   # a backup brings the owner's password with it

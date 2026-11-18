@@ -8,11 +8,13 @@ cd TheOffice
 ./install.sh
 ```
 
-It installs Node.js when it is missing or too old, builds the browser pages, asks for the
-Claude token (`claude setup-token`) and the owner's password, and makes the office.
+It installs Node.js when it is missing or too old, builds the browser pages, and makes the office. A first
+install asks for the data folder (home installs; the default is `~/office-data`), the owner's user name and
+password, and the Claude token (optional; Enter skips it). Each question shows its default. A later run keeps
+what is in the settings file and does not ask again; to be asked again, remove that line from the file.
 
 - **In your home (macOS always, Ubuntu/Debian by default):** it runs from the clone as you, the
-  data in `~/office-data`, the settings in `~/.the-office/office.env`. A service keeps it running:
+  data in the folder you chose (`~/office-data` by default), the settings in `~/.the-office/office.env`. A service keeps it running:
   at login on macOS, at boot on Linux (systemd, which needs sudo once). `--service` or
   `--no-service` skips the question.
 - **System folders (Ubuntu/Debian, `./install.sh --system`, or answer 2 when asked):** the code goes
