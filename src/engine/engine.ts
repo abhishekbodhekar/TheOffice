@@ -106,8 +106,10 @@ export class Engine {
     this.stopping = false;
     const n = this.recover();
     this.store.log("server-start", { run: this.serverRunId, recovered: n });
-    this.tick();
-    this.timer = setInterval(() => this.tick(), this.pollMs);
+    // One round that throws (a full disk, a damaged file) must not end the server: say so and try again next round.
+    const round = () => { try { this.tick(); } catch (e) { console.error(`[office] a round failed: ${String((e as Error)?.stack ?? e).slice(0, 1000)}`); } };
+    round();
+    this.timer = setInterval(round, this.pollMs);
   }
 
   /** Stop taking turns and cut the running ones. Their locks stay, so the next start recovers them. */
@@ -445,6 +447,13 @@ export class Engine {
       }
       case "problem":
         store.log("terminal-problem", { employee: id, error: e.text.slice(0, 300) });
+        break;
+      case "model":
+        // Changed inside the terminal with /model: the employee's setting follows, so every page shows the same.
+        if (store.employee(id)?.model !== e.model) {
+          store.updateEmployee(id, { model: e.model });
+          store.log("terminal-model", { employee: id, model: e.model });
+        }
         break;
       default:
         break;

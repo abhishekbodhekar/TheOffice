@@ -170,7 +170,8 @@ export class Store {
       status: "active",
       createdAt: nowIso(),
       // A live terminal unless SDK is asked for. A temp is short-lived and nobody watches it, so it runs as SDK when there is a token for that.
-      runtime: input.runtime ?? (input.kind === "temp" && process.env.CLAUDE_CODE_OAUTH_TOKEN ? "sdk" : "terminal"),
+      // (OFFICE_DEFAULT_RUNTIME=sdk is for the live test scripts.)
+      runtime: input.runtime ?? ((input.kind === "temp" && process.env.CLAUDE_CODE_OAUTH_TOKEN) || process.env.OFFICE_DEFAULT_RUNTIME === "sdk" ? "sdk" : "terminal"),
       ...(input.permissions ? { permissions: input.permissions } : {}),
       ...(input.startedBy ? { startedBy: input.startedBy } : {}),
       ...(input.objective ? { objective: input.objective } : {}),
@@ -321,7 +322,7 @@ export class Store {
     let names: string[];
     try { names = fs.readdirSync(this.p("messages")); } catch { return []; }
     return names.filter((n) => n.endsWith(".json"))
-      .map((n) => readJson<Message>(this.p("messages", n), null as never))
+      .map((n) => { try { return readJson<Message>(this.p("messages", n), null as never); } catch { return null as never; } }) // a damaged file is skipped
       .filter(Boolean)
       .sort((a, b) => a.time.localeCompare(b.time) || a.id.localeCompare(b.id));
   }
@@ -394,7 +395,7 @@ export class Store {
     let names: string[];
     try { names = fs.readdirSync(this.p("requests", kind)); } catch { return []; }
     return names.filter((n) => n.endsWith(".json"))
-      .map((n) => readJson<T>(this.p("requests", kind, n), null as never))
+      .map((n) => { try { return readJson<T>(this.p("requests", kind, n), null as never); } catch { return null as never; } })
       .filter(Boolean)
       .sort((a, b) => a.time.localeCompare(b.time));
   }

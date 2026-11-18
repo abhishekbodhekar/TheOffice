@@ -42,6 +42,8 @@ interface Term {
   id: string;
   spec: SessionSpec;
   launchKey: string;
+  /** The model the last reply came from, as the transcript names it. */
+  liveModel: string | null;
   pty: Pty;
   sessionId: string;
   /** A new session that no prompt has been given to yet. */
@@ -228,7 +230,7 @@ export class TerminalRuntime implements Runtime {
 
   /** Give an event to the running turn, or to the engine as something that happened between turns. */
   private say(t: Term, e: LooseEvent): void {
-    if (t.turn && e.type !== "typed" && e.type !== "idle" && e.type !== "problem") t.turn.emit(e);
+    if (t.turn && e.type !== "typed" && e.type !== "idle" && e.type !== "problem" && e.type !== "model") t.turn.emit(e);
     else this.onLoose?.(t.id, e);
   }
 
@@ -267,10 +269,28 @@ export class TerminalRuntime implements Runtime {
     }
   }
 
+  /**
+   * The owner can change the model inside the terminal (/model). The transcript names the model of every reply,
+   * so the office follows: the employee's setting is changed to match, and the terminal is not started again for it.
+   */
+  private seeModel(t: Term, id: unknown): void {
+    if (typeof id !== "string" || !id.startsWith("claude") || id === t.liveModel) return;
+    t.liveModel = id;
+    const set = t.spec.model.replace(/\[1m\]/i, "").toLowerCase();
+    const family = /^claude-(haiku|sonnet|opus)\b/.exec(id)?.[1];
+    // The setting already means this model: the same name, a dated form of it, or the family's short name.
+    if (id === set || id.startsWith(`${set}-`) || set.startsWith(`${id}-`) || (family && set === family)) return;
+    const model = family ?? id;
+    t.spec = { ...t.spec, model };
+    t.launchKey = this.launchKey(t.spec);
+    this.onLoose?.(t.id, { type: "model", model });
+  }
+
   private onLine(t: Term, m: any): void {
     if (m.isSidechain) return; // a subagent's own steps
     const out = t.turn?.out;
     if (m.type === "assistant" && m.message) {
+      this.seeModel(t, m.message.model);
       const u = m.message.usage;
       const mid = String(m.message.id ?? m.uuid ?? "");
       if (u && !t.tail.counted.has(mid)) {
@@ -381,6 +401,8 @@ export class TerminalRuntime implements Runtime {
       // Terminals use the office's own login (/login). The token is never passed: it would win over the login, and Remote Control refuses it.
       CLAUDE_CONFIG_DIR: spec.configDir,
       CLAUDE_CODE_PROJECT_DIR_NAME: id, // fixed transcript folder, not made from the path
+      // For the live test scripts only, which cannot type /login: OFFICE_TERMINAL_TOKEN=1 hands the token to terminals.
+      ...(process.env.OFFICE_TERMINAL_TOKEN === "1" && process.env.CLAUDE_CODE_OAUTH_TOKEN ? { CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN } : {}),
     });
     this.seed(spec);
     const old = this.terms.get(id);
@@ -393,7 +415,7 @@ export class TerminalRuntime implements Runtime {
     let pos = 0;
     try { pos = fs.statSync(file).size; } catch { /* a new session */ }
     const t: Term = {
-      id, spec, launchKey: this.launchKey(spec), pty, sessionId, fresh: !spec.resume, busy: false, exited: false,
+      id, spec, launchKey: this.launchKey(spec), liveModel: null, pty, sessionId, fresh: !spec.resume, busy: false, exited: false,
       started, markStarted, turn: null, buffer: "", viewers: old?.viewers ?? new Set(), cols, rows,
       tail: { file, pos, rest: "", counted: new Set() }, waiters: [], spawnedAt: Date.now(), skipBoundary: false,
     };

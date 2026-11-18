@@ -51,7 +51,8 @@ async function prompt(text) {
   }
   hook("UserPromptSubmit", { prompt: text });
   line({ type: "user", message: { role: "user", content: text } });
-  const reply = (blocks) => line({ type: "assistant", message: { id: `msg-${++n}`, content: blocks, usage: { input_tokens: 5, output_tokens: 7, cache_read_input_tokens: 100, cache_creation_input_tokens: 0 } } });
+  const model = /MODEL (\S+)/.exec(text)?.[1];
+  const reply = (blocks) => line({ type: "assistant", message: { id: `msg-${++n}`, ...(model ? { model } : {}), content: blocks, usage: { input_tokens: 5, output_tokens: 7, cache_read_input_tokens: 100, cache_creation_input_tokens: 0 } } });
   let said = `echo: ${text.slice(0, 60)}`;
   if (/PERMISSION/.test(text)) {
     const d = hook("PermissionRequest", { tool_name: "Bash", tool_input: { command: "docker ps" } });

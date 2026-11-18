@@ -84,10 +84,14 @@ export class WebServer {
     this.engine = engine;
     this.opts = opts;
     this.auth = new Auth(store);
-    this.server = http.createServer((req, res) => void this.handle(req, res));
+    this.server = http.createServer((req, res) => {
+      this.handle(req, res).catch(() => { try { if (!res.headersSent) res.writeHead(400); res.end(); } catch { /* the socket is gone */ } });
+    });
     this.wss = new WebSocketServer({ noServer: true });
     this.server.on("upgrade", (req, socket, head) => {
-      const url = new URL(req.url ?? "/", "http://x");
+      let url: URL;
+      try { url = new URL(req.url ?? "/", "http://x"); } catch { socket.write("HTTP/1.1 400 Bad Request\r\n\r\n"); socket.destroy(); return; }
+      socket.on("error", () => { /* a client that went away must not end the server */ });
       // A page on another site may open a socket with the owner's cookie; it cannot fake the page's own address.
       const origin = req.headers.origin;
       const sameSite = !origin || (() => { try { return new URL(origin).host === req.headers.host; } catch { return false; } })();
@@ -197,7 +201,8 @@ export class WebServer {
   }
 
   private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-    const url = new URL(req.url ?? "/", "http://x");
+    let url: URL;
+    try { url = new URL(req.url ?? "/", "http://x"); } catch { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "bad address" })); return; }
     try {
       if (!url.pathname.startsWith("/api/")) return this.serveStatic(url.pathname, res);
       const method = req.method ?? "GET";
@@ -230,11 +235,16 @@ export class WebServer {
     }
   }
 
+  /** Send a file. A file that cannot be read ends the answer; it must never end the server. */
+  private pipe(file: string, res: http.ServerResponse): void {
+    fs.createReadStream(file).on("error", () => res.destroy()).pipe(res);
+  }
+
   private serveStatic(pathname: string, res: http.ServerResponse): void {
     const dir = this.opts.staticDir;
     const send = (file: string) => {
       res.writeHead(200, { "content-type": TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream" });
-      fs.createReadStream(file).pipe(res);
+      this.pipe(file, res);
     };
     if (dir) {
       const file = path.join(dir, path.normalize(pathname).replace(/^(\.\.[/\\])+/, ""));
@@ -244,6 +254,14 @@ export class WebServer {
     }
     res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
     res.end("The Office is running. The browser pages are not built yet: run `npm run build:web`.");
+  }
+
+  /** Who is asking, for the login lockout: the address the proxy names when the request comes from this machine. */
+  private client(req: http.IncomingMessage): string {
+    const direct = req.socket.remoteAddress ?? "";
+    const local = direct === "127.0.0.1" || direct === "::1" || direct === "::ffff:127.0.0.1";
+    const said = String(req.headers["x-forwarded-for"] ?? "").split(",")[0]!.trim();
+    return (local && said ? said : direct).slice(0, 64);
   }
 
   private emp(id: string): Employee {
@@ -304,9 +322,10 @@ export class WebServer {
     const R = this.route.bind(this);
 
     R("POST", "/api/login", ({ body, req, res }) => {
-      const r = auth.login(String(body.username ?? ""), String(body.password ?? ""));
+      const r = auth.login(String(body.username ?? ""), String(body.password ?? ""), this.client(req));
       if ("error" in r) throw new HttpError(r.locked ? 429 : 401, r.error);
-      const secure = req.headers["x-forwarded-proto"] === "https" ? "; Secure" : "";
+      // Behind a proxy that does not say so, OFFICE_HTTPS=1 marks the cookie for https only.
+      const secure = req.headers["x-forwarded-proto"] === "https" || process.env.OFFICE_HTTPS === "1" ? "; Secure" : "";
       res.setHeader("set-cookie", `${COOKIE}=${r.token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${30 * 24 * 3600}${secure}`);
       return { ok: true, username: auth.username() };
     });
@@ -314,7 +333,10 @@ export class WebServer {
       auth.logout(this.cookie(req));
       res.setHeader("set-cookie", `${COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`);
     });
-    R("GET", "/api/me", ({ req }) => ({ loggedIn: auth.check(this.cookie(req)), username: auth.username(), ownerSet: auth.isSet() }));
+    R("GET", "/api/me", ({ req }) => {
+      const loggedIn = auth.check(this.cookie(req));
+      return { loggedIn, username: loggedIn ? auth.username() : "", ownerSet: auth.isSet() }; // the name is not for strangers
+    });
 
     // The floor: every employee with live state, what waits on the owner, and whether the floor is paused.
     R("GET", "/api/floor", () => {
@@ -338,6 +360,7 @@ export class WebServer {
       const e = this.emp(params[0]!);
       const st = store.state(e.id);
       const session = url.searchParams.get("session") || st.sessionId;
+      if (session && !/^[\w-]+$/.test(session)) bad("bad session id");
       const all = store.readRecord(e.id, session);
       const limit = Math.min(Number(url.searchParams.get("limit")) || 300, 2000);
       const end = url.searchParams.has("before") ? Math.max(0, Number(url.searchParams.get("before"))) : all.length;
@@ -487,7 +510,7 @@ export class WebServer {
       const file = store.p("backups", name);
       if (!/^[\w.-]+\.tar\.gz$/.test(name) || !fs.existsSync(file)) throw new HttpError(404, "no such backup");
       res.writeHead(200, { "content-type": "application/gzip", "content-length": fs.statSync(file).size, "content-disposition": `attachment; filename="${name}"` });
-      fs.createReadStream(file).pipe(res);
+      this.pipe(file, res);
     });
     R("DELETE", "/api/backups/:name", ({ params }) => {
       const name = params[0]!;
@@ -582,9 +605,9 @@ export class WebServer {
       store.log("settings-changed", { by: "owner" });
       return { settings: store.settings() };
     });
-    R("POST", "/api/password", ({ body }) => {
-      const r = auth.login(auth.username(), String(body.current ?? ""));
-      if ("error" in r) throw new HttpError(403, "the current password is wrong");
+    R("POST", "/api/password", ({ body, req }) => {
+      const r = auth.login(auth.username(), String(body.current ?? ""), this.client(req));
+      if ("error" in r) throw new HttpError(r.locked ? 429 : 403, r.locked ? r.error : "the current password is wrong");
       auth.setOwner(auth.username(), String(body.next ?? ""));
     });
 
@@ -624,12 +647,15 @@ export class WebServer {
     R("GET", "/api/file", ({ url, res }) => {
       const file = this.dataFile(url.searchParams.get("path") ?? "");
       const type = TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream";
-      const inline = /^(image\/|text\/plain|application\/pdf)/.test(type) && !url.searchParams.has("download");
+      // Only kinds that cannot run script are shown in the browser. An SVG can, so it is downloaded like any other file.
+      const inline = /^(image\/(png|jpeg|gif|webp|x-icon)|text\/plain|application\/pdf)/.test(type) && !url.searchParams.has("download");
+      try { fs.closeSync(fs.openSync(file, "r")); } catch { throw new HttpError(403, "that file cannot be read"); }
       res.writeHead(200, {
         "content-type": type, "content-length": fs.statSync(file).size, "x-content-type-options": "nosniff",
+        "content-security-policy": "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'",
         "content-disposition": `${inline ? "inline" : "attachment"}; filename="${path.basename(file).replace(/"/g, "")}"`,
       });
-      fs.createReadStream(file).pipe(res);
+      this.pipe(file, res);
     });
     R("GET", "/api/file-exists", ({ url }) => {
       try {

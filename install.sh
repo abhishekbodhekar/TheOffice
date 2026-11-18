@@ -389,6 +389,8 @@ Restart=always
 RestartSec=5
 KillMode=control-group
 TimeoutStopSec=30
+# Employees cannot become root through sudo, even when this user may.
+NoNewPrivileges=true
 
 [Install]
 WantedBy=multi-user.target

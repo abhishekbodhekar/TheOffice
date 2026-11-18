@@ -41,7 +41,11 @@ async function hook() {
     const answer = await call("/hook", event, event.hook_event_name === "PermissionRequest" ? 24 * 3600_000 : 10_000);
     if (answer && answer.output) process.stdout.write(JSON.stringify(answer.output));
   } catch {
-    // The server is gone or busy: say nothing, and Claude Code carries on as if there were no hook.
+    // The server is gone or busy. For most hooks: say nothing, and Claude Code carries on as if there were no hook.
+    // The check before a tool call is the office's file boundary, so that one refuses rather than let the call through.
+    if (event.hook_event_name === "PreToolUse") {
+      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "The office could not be reached to check this call. Wait a moment and try again." } }));
+    }
   }
 }
 

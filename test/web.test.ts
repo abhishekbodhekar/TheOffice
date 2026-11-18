@@ -282,3 +282,45 @@ test("permissions per employee: its own level, changed mid-way, and back to the 
   assert.equal((await o.api("PATCH", "/api/employees/michael", { permissions: "all" })).status, 200, "the floor manager's level can be changed");
   await o.stop();
 });
+
+test("hardening: a bad address, an unreadable file, an SVG, a climbing session id and a stranger's wrong passwords", async () => {
+  const o = await office();
+  // A request line that is not an address must not end the server.
+  const net = await import("node:net");
+  const raw = (text: string) => new Promise<string>((resolve) => {
+    const s = net.connect(Number(new URL(o.base).port), "127.0.0.1", () => s.write(text));
+    let out = "";
+    s.on("data", (d) => (out += d)).on("close", () => resolve(out)).on("error", () => resolve(out));
+    setTimeout(() => s.destroy(), 500);
+  });
+  assert.match(await raw("GET // HTTP/1.1\r\nHost: x\r\n\r\n"), /^HTTP\/1\.1 400/);
+  assert.match(await raw("GET // HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"), /^HTTP\/1\.1 400/);
+  // The owner's name is not told to someone who is not logged in.
+  assert.equal((await o.api("GET", "/api/me")).body.username, "");
+  // Wrong passwords from one address lock that address, not the owner's.
+  for (let i = 0; i < 5; i++) await fetch(`${o.base}/api/login`, { method: "POST", headers: { "x-office": "1", "content-type": "application/json", "x-forwarded-for": "203.0.113.9" }, body: JSON.stringify({ username: "abhi", password: "nope" }) });
+  const stranger = await fetch(`${o.base}/api/login`, { method: "POST", headers: { "x-office": "1", "content-type": "application/json", "x-forwarded-for": "203.0.113.9" }, body: JSON.stringify({ username: "abhi", password: "correct horse" }) });
+  assert.equal(stranger.status, 429);
+  assert.equal((await o.login()).status, 200, "the owner, from another address, still gets in");
+  assert.equal((await o.api("GET", "/api/me")).body.username, "abhi");
+
+  const pam = o.store.addEmployee({ name: "Pam", role: "Builder", runtime: "sdk" });
+  const dir = o.store.employeeDir(pam.id);
+  // An SVG can carry script: it is downloaded, never shown, and every file answer is sandboxed.
+  fs.writeFileSync(path.join(dir, "logo.svg"), "<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>");
+  const svg = await o.api("GET", `/api/file?path=${encodeURIComponent(`employees/${pam.id}/logo.svg`)}`);
+  assert.match(svg.headers.get("content-disposition") ?? "", /^attachment/);
+  assert.match(svg.headers.get("content-security-policy") ?? "", /sandbox/);
+  // A file that cannot be opened is an error answer, and the server carries on.
+  fs.writeFileSync(path.join(dir, "locked.txt"), "x");
+  fs.chmodSync(path.join(dir, "locked.txt"), 0o000);
+  if (process.getuid?.() !== 0) assert.equal((await o.api("GET", `/api/file?path=${encodeURIComponent(`employees/${pam.id}/locked.txt`)}`)).status, 403);
+  // A session id cannot climb out of the employee's record folder.
+  assert.equal((await o.api("GET", `/api/employees/${pam.id}/record?session=${encodeURIComponent("../../../log")}`)).status, 400);
+  // A damaged message file does not break the pages that list messages.
+  fs.mkdirSync(o.store.p("messages"), { recursive: true });
+  fs.writeFileSync(o.store.p("messages", "m-broken.json"), "{ not json");
+  assert.equal((await o.api("GET", "/api/feed")).status, 200);
+  assert.equal((await o.api("GET", "/api/floor")).status, 200);
+  await o.stop();
+});

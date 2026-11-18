@@ -66,6 +66,18 @@ test("an employee set to run as a terminal: turns, a permission question, an off
   assert.ok(rec.some((e) => e.type === "tool_use" && e.name === "mcp__office__task_update"));
   assert.ok(rec.some((e) => e.type === "tool_result" && !e.isError));
 
+  // The model changed inside the terminal (/model): the employee's setting follows and the terminal is not started again.
+  assert.equal(store.employee(jan.id)!.model, "sonnet");
+  ownerSay(store, jan.id, "Now on MODEL claude-sonnet-5-5 as before.");
+  await until(turns(4), "the fourth turn");
+  assert.equal(store.employee(jan.id)!.model, "sonnet", "the same family: nothing changes");
+  ownerSay(store, jan.id, "Now on MODEL claude-opus-5-5 please.");
+  await until(turns(5), "the fifth turn");
+  assert.equal(store.employee(jan.id)!.model, "opus");
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(store.state(jan.id).sessionId, session, "the same session and terminal");
+  assert.ok(terminals.has(jan.id));
+
   // Compact, asked for by the owner, is typed as the slash command.
   store.setState(jan.id, { compactDue: true });
   await until(() => Boolean(store.state(jan.id).lastCompactAt) && !store.state(jan.id).lock, "the compact");
@@ -81,7 +93,7 @@ test("an employee set to run as a terminal: turns, a permission question, an off
   assert.match(seen, /echo: hello from the keyboard/);
   const wakes = store.readRecord(jan.id, session).filter((e) => e.type === "wake");
   assert.match((wakes.at(-1) as { text: string }).text, /Typed into the terminal by the owner[\s\S]*hello from the keyboard/);
-  assert.equal(store.state(jan.id).turns, 3, "what the owner types is not counted as a turn of the office");
+  assert.equal(store.state(jan.id).turns, 5, "what the owner types is not counted as a turn of the office");
   view.detach();
 
   // Set back to the SDK: the terminal is closed and the next turn goes to the SDK runtime, on the same session.

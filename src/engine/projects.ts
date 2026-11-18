@@ -7,10 +7,15 @@ import type { Employee } from "../types.ts";
 
 const NAME = /^[a-z0-9][a-z0-9._-]{0,60}$/;
 
-function git(cwd: string, args: string[]): string {
-  return execFileSync("git", args, {
-    cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+/** What the office's own git calls may see of the server's environment: never its token or passwords. */
+const GIT_ENV = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "SSH_AUTH_SOCK", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR", "GIT_SSL_CAINFO"];
+
+function git(cwd: string, args: string[], timeoutMs = 120_000): string {
+  const env: Record<string, string> = { GIT_TERMINAL_PROMPT: "0" };
+  for (const k of GIT_ENV) if (process.env[k]) env[k] = process.env[k]!;
+  // An employee can write the repository's git settings. The office's own calls run no hook and no helper from them.
+  return execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], {
+    cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env, timeout: timeoutMs,
   }).trim();
 }
 
@@ -41,7 +46,9 @@ export function addProject(store: Store, name: string, opts: { git?: string; pla
   if (fs.existsSync(repo)) throw new Error(`project ${name} already exists`);
   fs.mkdirSync(path.dirname(repo), { recursive: true });
   if (opts.git) {
-    git(path.dirname(repo), ["clone", opts.git, "repo"]);
+    if (/^-/.test(opts.git)) throw new Error("that is not a git address");
+    try { git(path.dirname(repo), ["clone", "--", opts.git, "repo"], 10 * 60_000); }
+    catch (e) { fs.rmSync(repo, { recursive: true, force: true }); throw new Error(`the clone failed: ${String((e as { stderr?: string }).stderr ?? (e as Error).message).trim().slice(-300)}`); }
   } else {
     fs.mkdirSync(repo);
     if (!opts.plain) git(repo, ["init", "-q", "-b", "main"]);

@@ -394,6 +394,7 @@ async function main() {
         if (!web.auth.isSet() && process.env.OFFICE_USER && process.env.OFFICE_PASSWORD) {
           web.auth.setOwner(process.env.OFFICE_USER, process.env.OFFICE_PASSWORD);
         }
+        delete process.env.OFFICE_PASSWORD; // nothing the server starts may read it
         const at = await web.listen();
         console.log(`Browser: http://${at.host}:${at.port}${web.auth.isSet() ? "" : "  (no owner yet: start once with OFFICE_USER and OFFICE_PASSWORD set)"}`);
       }

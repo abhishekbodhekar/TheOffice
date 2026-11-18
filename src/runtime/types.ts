@@ -76,6 +76,8 @@ export type SessionSpec = Omit<TurnRequest, "prompt" | "signal">;
 /** Something that happened in a live terminal outside a turn the office started. */
 export type LooseEvent =
   | RuntimeEvent
+  /** The model was changed inside the terminal (/model). `model` is the name to keep for the employee. */
+  | { type: "model"; model: string }
   /** The owner typed a prompt into the terminal. */
   | { type: "typed"; text: string }
   /** The terminal finished what the owner typed, or reported how full its context is. */

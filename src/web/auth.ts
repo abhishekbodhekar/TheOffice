@@ -18,8 +18,8 @@ const scrypt = (password: string, salt: string) => crypto.scryptSync(password, B
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
 
 export class Auth {
-  private wrong = 0;
-  private lockedUntil = 0;
+  /** Wrong passwords and lockouts, counted per client address so a stranger cannot lock the owner out. */
+  private readonly tries = new Map<string, { wrong: number; lockedUntil: number }>();
   private readonly file: string;
   private readonly store: Store;
 
@@ -46,25 +46,28 @@ export class Auth {
   }
 
   /** Returns a session token, or the reason login was refused. */
-  login(username: string, password: string): { token: string } | { error: string; locked?: boolean } {
+  login(username: string, password: string, client = "local"): { token: string } | { error: string; locked?: boolean } {
     const now = Date.now();
-    if (now < this.lockedUntil) {
-      return { error: `Too many wrong passwords. Try again in ${Math.ceil((this.lockedUntil - now) / 60_000)} minute(s).`, locked: true };
+    if (this.tries.size > 5000) for (const [k, v] of this.tries) if (v.lockedUntil < now) this.tries.delete(k);
+    const mine = this.tries.get(client) ?? { wrong: 0, lockedUntil: 0 };
+    if (now < mine.lockedUntil) {
+      return { error: `Too many wrong passwords. Try again in ${Math.ceil((mine.lockedUntil - now) / 60_000)} minute(s).`, locked: true };
     }
     const a = this.read();
     if (!a) return { error: "No owner is set up. Start the server with OFFICE_USER and OFFICE_PASSWORD once." };
     const good = crypto.timingSafeEqual(Buffer.from(scrypt(password, a.salt), "hex"), Buffer.from(a.hash, "hex")) && username.trim() === a.username;
     if (!good) {
-      this.wrong++;
-      this.store.log("login-failed", { wrong: this.wrong });
-      if (this.wrong >= MAX_WRONG) {
-        this.wrong = 0;
-        this.lockedUntil = now + LOCK_MS;
+      mine.wrong++;
+      this.tries.set(client, mine);
+      this.store.log("login-failed", { wrong: mine.wrong, client });
+      if (mine.wrong >= MAX_WRONG) {
+        mine.wrong = 0;
+        mine.lockedUntil = now + LOCK_MS;
         return { error: "Too many wrong passwords. Login is locked for 5 minutes.", locked: true };
       }
       return { error: "Wrong username or password." };
     }
-    this.wrong = 0;
+    this.tries.delete(client);
     const token = crypto.randomBytes(32).toString("hex");
     const sessions = a.sessions.filter((s) => Date.parse(s.expires) > now).slice(-20);
     sessions.push({ tokenHash: sha(token), expires: new Date(now + SESSION_MS).toISOString() });
@@ -93,7 +96,6 @@ export class Auth {
 
   /** For tests. */
   unlock(): void {
-    this.lockedUntil = 0;
-    this.wrong = 0;
+    this.tries.clear();
   }
 }
