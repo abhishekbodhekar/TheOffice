@@ -29,7 +29,7 @@ async function office(...args: string[]): Promise<string> {
   return out.trim();
 }
 const ids = () => store.employees().map((e) => e.id);
-const quiet = () => ids().every((id) => !store.state(id).lock && (store.queue(id).length === 0 || store.state(id).waitingOn));
+const quiet = () => ids().every((id) => !store.state(id).lock && (store.queue(id).every((i) => i.quiet) || store.state(id).waitingOn));
 /** Wait until `done()` holds and the floor has stayed quiet for a few seconds. */
 async function until(what: string, done: () => boolean, ms = 300_000): Promise<boolean> {
   const end = Date.now() + ms;
@@ -76,7 +76,7 @@ const createdByAgent = store.employees().length !== before;
 let angela = "";
 if (req) {
   angela = await office("hire", "--request", req.id, "--name", "Angela", "--model", "haiku");
-  await until("the approval to reach Stanley", () => store.messages().some((m) => m.from === "office" && m.to === stanley && /approved/i.test(m.subject)) && store.queue(stanley).length === 0);
+  await until("the approval to reach Stanley", () => store.messages().some((m) => m.from === "office" && m.to === stanley && /approved/i.test(m.subject)) && store.queue(stanley).every((i) => i.quiet));
 }
 checks.hire = {
   filed: b, role: req?.role?.slice(0, 80), createdByAgent,
