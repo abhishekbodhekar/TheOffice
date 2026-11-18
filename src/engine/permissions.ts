@@ -2,6 +2,7 @@
 import { newId, nowIso } from "../store/files.ts";
 import type { Store } from "../store/store.ts";
 import type { Employee, PermissionLevel, PermissionRequest } from "../types.ts";
+import { boundary } from "./boundary.ts";
 
 export const BASE_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"];
 
@@ -106,11 +107,17 @@ export async function askPermission(
   const now = (): PermissionLevel => levelFor(store, store.employee(emp.id) ?? emp);
   // Under "auto" Claude Code's own checker decides. A session that began under another level is switched with an allowed answer.
   const allowed = (): Decision => (now() === "auto" && started !== "auto" ? { allow: true, mode: "auto" } : { allow: true });
+  // The file boundaries come first and hold at every level.
+  const edge = boundary(store, emp, tool, input);
+  if (edge.kind === "deny") {
+    store.log("boundary-denied", { employee: emp.id, tool });
+    return { allow: false, message: edge.message };
+  }
   if (now() === "all") {
     if (started !== "all") store.log("permission-auto", { employee: emp.id, tool, why: "the level is now all" });
     return { allow: true };
   }
-  if (tool === "Bash" && typeof input.command === "string" && everyday(input.command, allowedFor(store, emp))) {
+  if (edge.kind !== "ask" && tool === "Bash" && typeof input.command === "string" && everyday(input.command, allowedFor(store, emp))) {
     store.log("permission-auto", { employee: emp.id, tool, why: "everyday commands only" });
     return allowed();
   }

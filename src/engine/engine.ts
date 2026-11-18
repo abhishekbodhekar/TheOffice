@@ -13,6 +13,7 @@ import { leadText, reportsOf, retireTemp, roster, teamTools, tellManager, tempDo
 import { ensureWorkspace } from "./projects.ts";
 import { digest, floorMoved, heartbeatDue } from "./heartbeat.ts";
 import { BASE_TOOLS, askPermission, commandRules, levelFor } from "./permissions.ts";
+import { boundary } from "./boundary.ts";
 import { CLEAR_TEXT, KEEP_NOTE, TurnGuard, guardNotice, type Trip } from "./guard.ts";
 
 const MAX_RESULT_CHARS = 20_000;
@@ -287,6 +288,12 @@ export class Engine {
       extraDirs: work.cwd === store.employeeDir(emp.id) ? [] : [store.employeeDir(emp.id)],
       permissions: level,
       askPermission: (tool, input, sig) => askPermission(store, emp, tool, input, sig, undefined, level),
+      checkTool: (tool, input) => {
+        const v = boundary(store, emp, tool, input, work.cwd);
+        if (v.kind === "pass") return null;
+        if (v.kind === "deny") store.log("boundary-denied", { employee: emp.id, tool });
+        return v.kind === "deny" ? { decision: "deny", reason: v.message } : { decision: "ask", reason: v.why };
+      },
       configDir: store.claudeHome(),
       resume,
       model: emp.model,

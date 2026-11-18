@@ -24,6 +24,8 @@ export interface TurnRequest {
   /** How tool calls are checked: see `OfficeSettings.permissions`. */
   permissions: "ask" | "auto" | "all";
   /** Called for a tool call the rules do not allow. The answer is the owner's. */
+  /** The office's file boundaries, looked at before every tool call at every level. Null: nothing to say. */
+  checkTool?(tool: string, input: Record<string, unknown>): { decision: "deny" | "ask"; reason: string } | null;
   askPermission(tool: string, input: Record<string, unknown>, signal: AbortSignal): Promise<{ allow: true; mode?: "auto" } | { allow: false; message: string }>;
 }
 

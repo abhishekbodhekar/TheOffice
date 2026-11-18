@@ -209,6 +209,10 @@ export class TerminalRuntime implements Runtime {
     } else if (name === "Stop") {
       this.readTail(t);
       this.endTurn(t, { ok: true, result: String(ev.last_assistant_message ?? "") });
+    } else if (name === "PreToolUse") {
+      const v = t.spec.checkTool?.(String(ev.tool_name ?? ""), (ev.tool_input ?? {}) as Record<string, unknown>);
+      if (!v) return undefined;
+      return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: v.decision, permissionDecisionReason: v.reason } };
     } else if (name === "PermissionRequest") {
       const signal = new AbortController().signal; // the question ends with the owner's answer or its time limit
       const d = await t.spec.askPermission(String(ev.tool_name ?? ""), (ev.tool_input ?? {}) as Record<string, unknown>, signal);
@@ -354,6 +358,8 @@ export class TerminalRuntime implements Runtime {
       hooks: {
         SessionStart: hook(), UserPromptSubmit: hook(), Stop: hook(), PreCompact: hook(), PostCompact: hook(),
         PermissionRequest: hook({ timeout: 24 * 3600 }), // waits for the owner
+        // The office's file boundaries: looked at before every call that touches files, at every permission level.
+        PreToolUse: [{ matcher: "Bash|Read|Write|Edit|MultiEdit|NotebookEdit|Glob|Grep", hooks: [{ type: "command", command: hookCmd }] }],
       },
     };
     const mcp = { mcpServers: { office: { command: process.execPath, args: [this.client, "mcp"], env: bridgeEnv } } };

@@ -92,6 +92,15 @@ export class ClaudeRuntime implements Runtime {
           ...(req.resume ? { resume: req.resume } : {}),
           ...(req.tools.length ? { mcpServers: { office: toolServer(req.tools) } } : {}),
           additionalDirectories: req.extraDirs,
+          // The office's file boundaries, before every call and at every permission level.
+          hooks: {
+            PreToolUse: [{
+              hooks: [async (input: any) => {
+                const v = req.checkTool?.(String(input?.tool_name ?? ""), (input?.tool_input ?? {}) as Record<string, unknown>);
+                return v ? { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: v.decision, permissionDecisionReason: v.reason } } : {};
+              }],
+            }],
+          },
           // What the rules (or, in "auto", the classifier) do not settle goes to the owner.
           canUseTool: async (toolName, input, o) => {
             const d = await req.askPermission(toolName, input, o.signal);
