@@ -57,6 +57,7 @@ function Limits({ view, onSaved }: { view: SettingsView; onSaved: () => Promise<
   const [model, setModel] = useState(view.settings.defaultModel);
   const [level, setLevel] = useState(view.settings.permissions);
   const [beat, setBeat] = useState(view.settings.heartbeat);
+  const [ownLogin, setOwnLogin] = useState(view.settings.terminalOwnLogin === true);
   const rulesNow = view.settings.houseRules ?? view.defaultHouseRules;
   const [rules, setRules] = useState(rulesNow);
   const [commands, setCommands] = useState(view.settings.allowedCommands.join("\n"));
@@ -85,6 +86,7 @@ function Limits({ view, onSaved }: { view: SettingsView; onSaved: () => Promise<
       body.permissions = level;
     }
     if (beat !== view.settings.heartbeat) body.heartbeat = beat;
+    if (ownLogin !== (view.settings.terminalOwnLogin === true)) body.terminalOwnLogin = ownLogin;
     if (rules !== rulesNow) body.houseRules = rules;
     const list = commands.split("\n").map((c) => c.trim()).filter(Boolean);
     if (list.join("\n") !== view.settings.allowedCommands.join("\n")) body.allowedCommands = list;
@@ -131,6 +133,21 @@ function Limits({ view, onSaved }: { view: SettingsView; onSaved: () => Promise<
         <p className="help">
           Every employee gets these rules for every job, whether code, research or design. A change reaches each employee on its next turn.{" "}
           <button type="button" className="link" onClick={() => { setRules(view.defaultHouseRules); setSaved(false); }}>Put the built-in rules back</button>
+        </p>
+      </fieldset>
+      <fieldset>
+        <legend>Login for terminal employees</legend>
+        <label>
+          Terminal employees log in with
+          <select value={ownLogin ? "own" : "token"} onChange={(e) => { setOwnLogin(e.target.value === "own"); setSaved(false); }}>
+            <option value="token">The long-lived token (CLAUDE_CODE_OAUTH_TOKEN)</option>
+            <option value="own">The office's own Claude login (needed for Remote Control)</option>
+          </select>
+        </label>
+        <p className="help">
+          For the office's own login, run <code>/login</code> once in any employee's terminal; every terminal employee then shares it.
+          A change reaches a terminal the next time it starts: stop and start the employee, or restart the server.
+          Employees that run as SDK always need the long-lived token.
         </p>
       </fieldset>
       <fieldset>

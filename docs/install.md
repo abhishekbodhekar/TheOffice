@@ -118,3 +118,17 @@ bin/office restore /path/to/office-<time>.tar.gz --replace    # home install
 `--replace` is needed when the data folder is not empty; the old folder is kept beside it.
 On a system install the user `office` cannot rename `/var/lib/the-office`, so use the
 installer there, or move the old folder away as root first and restore without `--replace`.
+
+## Remote Control and the office's own Claude login
+
+Terminal employees normally log in with the long-lived token (`CLAUDE_CODE_OAUTH_TOKEN`). That token can only
+run the model, so Claude Code's Remote Control refuses it. To use Remote Control:
+
+1. Open any terminal employee, switch to **Terminal**, and run `/login` once. The login is kept in the office's
+   own Claude folder (`claude-home` in the data folder; on macOS the secret goes to the keychain) and every
+   terminal employee shares it. It is not copied into backups.
+2. In **Settings**, set **Login for terminal employees** to **The office's own Claude login**.
+3. Stop and start the employee, or restart the server, so its terminal starts again without the token.
+
+With that setting on, the server also starts without `CLAUDE_CODE_OAUTH_TOKEN`; only employees that run as SDK
+still need it.

@@ -364,7 +364,11 @@ async function main() {
       }
     }
     case "serve": {
-      if (!process.env.CLAUDE_CODE_OAUTH_TOKEN) fail("CLAUDE_CODE_OAUTH_TOKEN is not set");
+      const ownLogin = () => store.settings().terminalOwnLogin === true;
+      if (!process.env.CLAUDE_CODE_OAUTH_TOKEN) {
+        if (!ownLogin()) fail("CLAUDE_CODE_OAUTH_TOKEN is not set");
+        console.log("CLAUDE_CODE_OAUTH_TOKEN is not set: terminal employees use the office's own Claude login; employees that run as SDK cannot work.");
+      }
       // One server per data folder.
       const lockFile = store.p("server.lock");
       const old = readJson<{ pid: number; started: string | null } | null>(lockFile, null);
@@ -373,7 +377,7 @@ async function main() {
       }
       writeJson(lockFile, { pid: process.pid, started: pidStarted(process.pid) });
       let web: WebServer | null = null;
-      const terminals = new TerminalRuntime();
+      const terminals = new TerminalRuntime({ ownLogin });
       const engine = new Engine(store, new RouterRuntime(new ClaudeRuntime(), terminals), {
         onEvent: (id, ev) => {
           web?.onRecord(id, ev);

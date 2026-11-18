@@ -257,9 +257,14 @@ export function App() {
           >Resume now</button>
         </div>
       )}
-      {floor && !floor.tokenSet && (
+      {floor && !floor.tokenSet && !floor.ownLogin && (
         <div className="banner warn" role="status">
           The Claude login token is not set on the server, so employees cannot work. Set CLAUDE_CODE_OAUTH_TOKEN and start the server again.
+        </div>
+      )}
+      {floor && !floor.tokenSet && floor.ownLogin && employees.some((e) => e.runtime !== "terminal" && e.status === "active") && (
+        <div className="banner warn" role="status">
+          The long-lived token is not set, so employees that run as SDK cannot work. Switch them to Terminal on the Team page, or set CLAUDE_CODE_OAUTH_TOKEN and start the server again.
         </div>
       )}
 

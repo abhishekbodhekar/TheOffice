@@ -205,6 +205,11 @@ export interface OfficeSettings {
   /** How every employee works, whatever the job; part of each one's standing text. Unset means the built-in rules. */
   houseRules?: string;
   /**
+   * Terminal employees use the login kept in the office's own Claude folder (made by running /login in any employee's
+   * terminal) and are not handed the long-lived token. A full login is what Remote Control needs.
+   */
+  terminalOwnLogin?: boolean;
+  /**
    * How tool calls are checked. "ask": everyday commands run, the rest is a question to the owner.
    * "auto": Claude Code's own classifier decides each call and asks the owner only when it cannot.
    * "all": nothing is checked or asked (Claude Code's bypass mode).

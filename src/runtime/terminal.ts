@@ -84,6 +84,8 @@ export function claudeBinary(): string {
 }
 
 export interface TerminalOptions {
+  /** True when terminals use the office's own Claude login, so the long-lived token is neither needed nor passed. */
+  ownLogin?: () => boolean;
   /** The program to run in the terminal. Tests pass a stand-in. */
   bin?: string;
   /** Extra arguments placed before the office's own. Tests use it to run a script with node. */
@@ -102,6 +104,10 @@ export class TerminalRuntime implements Runtime {
   private closed = false;
   private readonly opts: TerminalOptions;
   private readonly client = path.join(path.dirname(fileURLToPath(import.meta.url)), "bridge-client.mjs");
+
+  private ownLogin(): boolean { return this.opts.ownLogin?.() === true; }
+  /** There is a way for a terminal to reach Claude: the office's own login, or the long-lived token. */
+  private canLogIn(): boolean { return this.ownLogin() || Boolean(process.env.CLAUDE_CODE_OAUTH_TOKEN); }
 
   constructor(opts: TerminalOptions = {}) {
     this.opts = opts;
@@ -372,7 +378,8 @@ export class TerminalRuntime implements Runtime {
     for (const k of PASS_ENV) if (process.env[k]) env[k] = process.env[k]!;
     Object.assign(env, bridgeEnv, {
       TERM: "xterm-256color", COLORTERM: "truecolor",
-      CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN ?? "",
+      // With the office's own login the token is left out: a set token would win over the login, and Remote Control refuses it.
+      ...(this.ownLogin() ? {} : { CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN ?? "" }),
       CLAUDE_CONFIG_DIR: spec.configDir,
       CLAUDE_CODE_PROJECT_DIR_NAME: id, // fixed transcript folder, not made from the path
     });
@@ -444,7 +451,7 @@ export class TerminalRuntime implements Runtime {
 
   /** Keep a terminal open for each of these employees, and close the terminals of everyone else. */
   keep(specs: SessionSpec[]): void {
-    if (this.closed || !process.env.CLAUDE_CODE_OAUTH_TOKEN) return;
+    if (this.closed || !this.canLogIn()) return;
     void this.ready().then(() => {
       if (this.closed) return;
       const want = new Set(specs.map((s) => s.employeeId));
@@ -464,7 +471,7 @@ export class TerminalRuntime implements Runtime {
       ok: false, sessionId: req.resume, result: "", error: null, costUsd: 0,
       usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null,
     };
-    if (!process.env.CLAUDE_CODE_OAUTH_TOKEN) return { ...out, error: "The Claude login token is not set (CLAUDE_CODE_OAUTH_TOKEN)." };
+    if (!this.canLogIn()) return { ...out, error: "The Claude login token is not set (CLAUDE_CODE_OAUTH_TOKEN)." };
     const { prompt, signal, ...spec } = req;
     try {
       await this.ready();
