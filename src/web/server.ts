@@ -19,6 +19,7 @@ import { STANDUP_TEXT } from "../engine/heartbeat.ts";
 import { addProject, isGit, projects, repoDir, retireWorkspace, treeDir } from "../engine/projects.ts";
 import { pidStarted } from "../engine/proc.ts";
 import { backup } from "../backup.ts";
+import { askedBackup } from "../backup-asked.ts";
 import type { TerminalRuntime } from "../runtime/terminal.ts";
 import type { Attachment, Employee, OfficeSettings, RecordEvent, Schedule } from "../types.ts";
 
@@ -241,6 +242,11 @@ export class WebServer {
       res.writeHead(status, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: String((e as Error)?.message ?? e) }));
     }
+  }
+
+  /** Make the backup an employee asked for, when the time is right. One backup at a time, whoever starts it. */
+  backupAsked(now = Date.now()): Promise<void> | void {
+    return askedBackup(this.store, this.engine, { busy: () => this.backingUp, set: (b) => { this.backingUp = b; } }, now);
   }
 
   /** Send a file. A file that cannot be read ends the answer; it must never end the server. */

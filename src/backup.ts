@@ -10,7 +10,7 @@ import { repairWorktrees } from "./engine/projects.ts";
 
 export const APP_VERSION = "0.1.0";
 /** Never part of a backup: other backups, and files that belong to one running server. */
-const SKIP_TOP = new Set(["backups", "server.lock", "hold.json", "control", "restore-report.json", "office-manifest.json"]);
+const SKIP_TOP = new Set(["backups", "server.lock", "hold.json", "control", "restore-report.json", "office-manifest.json", "backup-request.json"]);
 /** Build folders left out inside projects. They are rebuilt, not restored. The owner can change the list. */
 export const DEFAULT_LEAVE_OUT = ["node_modules", ".venv", "venv", "dist", "build", "target", ".next", "__pycache__", ".cache"];
 

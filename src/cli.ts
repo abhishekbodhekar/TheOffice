@@ -12,6 +12,7 @@ import { newId, readJson, readLines, writeJson } from "./store/files.ts";
 import { pidStarted } from "./engine/proc.ts";
 import { fileURLToPath } from "node:url";
 import { WebServer } from "./web/server.ts";
+import { askedBackup } from "./backup-asked.ts";
 import { backup, restore } from "./backup.ts";
 import { ownerSay, sendMessage } from "./engine/mail.ts";
 import { answerAsk, approveHire, declineHire, rosterLine } from "./engine/team.ts";
@@ -382,6 +383,12 @@ async function main() {
           if (ev.type !== "text" && ev.type !== "tool_result") console.log(`${id} ${showEvent(ev).trim().split("\n")[0]}`);
         },
       });
+      // Backups employees ask for are made here, with or without the browser pages.
+      let ownBusy = false;
+      setInterval(() => {
+        try { void (web ? web.backupAsked() : askedBackup(store, engine, { busy: () => ownBusy, set: (b) => { ownBusy = b; } })); }
+        catch (e) { store.log("backup-failed", { error: String((e as Error)?.message ?? e).slice(0, 300) }); }
+      }, 15_000).unref();
       // The browser. OFFICE_PORT=0 switches it off.
       const port = Number(process.env.OFFICE_PORT ?? 4700);
       if (port > 0) {
