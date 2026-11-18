@@ -262,7 +262,7 @@ export function App() {
           First time here? Open <a href={chatHash(employees.find((e) => e.isFloorManager)?.id ?? employees[0]!.id)}>Michael</a>, switch to Terminal and run <code>/login</code> once. Every terminal employee then works on your Claude plan.
         </div>
       )}
-      {floor && !floor.tokenSet && floor.ownLogin && employees.some((e) => e.runtime !== "terminal" && e.status === "active") && (
+      {floor && !floor.tokenSet && employees.some((e) => e.runtime !== "terminal" && e.status === "active") && (
         <div className="banner warn" role="status">
           No Claude token is set, so employees that run as SDK cannot work. Switch them to Terminal on the Team page, or <a href="#/settings">save a token in Settings</a>.
         </div>

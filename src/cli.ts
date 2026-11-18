@@ -366,8 +366,6 @@ async function main() {
     }
     case "serve": {
       loadToken(store);
-      // Terminals use the office's own login when the owner chose that, or when there is no token to give them.
-      const ownLogin = () => store.settings().terminalOwnLogin === true || !hasToken();
       if (!hasToken()) console.log("No Claude token is set: terminal employees use the office's own Claude login (run /login once in a terminal). Employees that run as SDK need a token; save one in Settings.");
       // One server per data folder.
       const lockFile = store.p("server.lock");
@@ -377,7 +375,7 @@ async function main() {
       }
       writeJson(lockFile, { pid: process.pid, started: pidStarted(process.pid) });
       let web: WebServer | null = null;
-      const terminals = new TerminalRuntime({ ownLogin });
+      const terminals = new TerminalRuntime();
       const engine = new Engine(store, new RouterRuntime(new ClaudeRuntime(), terminals), {
         onEvent: (id, ev) => {
           web?.onRecord(id, ev);

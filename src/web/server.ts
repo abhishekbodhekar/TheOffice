@@ -34,7 +34,7 @@ const NEEDS_TOKEN = "An employee that runs as SDK needs the Claude token, and no
 const SETTING_KEYS: (keyof OfficeSettings)[] = [
   "runSlots", "maxUploadBytes", "defaultModel", "permissions", "permissionTimeoutMs", "allowedCommands", "tempsPerEmployee", "tempsFloor",
   "loopLimit", "errorLimit", "outputTokensPerMinute", "stallMs", "compactAt200k", "compactAt1m", "compactEveryMs",
-  "heartbeat", "heartbeatQuietMs", "houseRules", "terminalOwnLogin",
+  "heartbeat", "heartbeatQuietMs", "houseRules",
 ];
 
 class HttpError extends Error {
@@ -320,7 +320,6 @@ export class WebServer {
         pause: store.pause(),
         tokenSet: hasToken(),
         tokenSource: tokenSource(store),
-        ownLogin: store.settings().terminalOwnLogin === true || !hasToken(),
         projects: projects(store).map((p) => ({ name: p, git: isGit(repoDir(store, p)) })),
         running: engine.runningIds(),
         dataRoot: store.root,
@@ -525,7 +524,7 @@ export class WebServer {
           if (!Array.isArray(body[k]) || body[k].some((c: unknown) => typeof c !== "string" || !/^[\w./-]+$/.test(c))) bad("allowedCommands is a list of command names");
           cur[k] = body[k];
         } else if (k === "defaultModel") cur[k] = String(body[k]);
-        else if (k === "heartbeat" || k === "terminalOwnLogin") cur[k] = Boolean(body[k]);
+        else if (k === "heartbeat") cur[k] = Boolean(body[k]);
         else if (k === "houseRules") {
           if (typeof body[k] !== "string" || body[k].length > 8000) bad("houseRules is text of at most 8000 characters");
           cur[k] = body[k];

@@ -29,7 +29,6 @@ test("a new office: Michael and new employees run as terminals on the office's o
   store.init();
   store.ensureFloorManager();
   assert.equal(store.employees().find((e) => e.isFloorManager)?.runtime, "terminal");
-  assert.equal(store.settings().terminalOwnLogin, true);
   assert.equal(store.addEmployee({ name: "Pam", role: "Builder" }).runtime, "terminal");
   assert.equal(store.addEmployee({ name: "Jim", role: "Builder", runtime: "sdk" }).runtime, "sdk");
 });

@@ -134,6 +134,5 @@ Save it in **Settings → Claude token**; it is kept in `claude-home/.office-tok
 server's user, never shown again and left out of backups. A token in the server's environment still works; a
 saved one wins. Choosing SDK for an employee while no token is set is refused with a message.
 
-An office made before this change keeps its settings: its employees stay as they were, and its terminals keep
-using the token until you set **Settings → Login for terminal employees** to **The office's own Claude login**
-(then stop and start each employee, or restart the server).
+Terminal employees never use the token, in any office: they always use the office's own login. In an office
+made before this change, employees keep the way they ran; after updating, run `/login` once in a terminal.

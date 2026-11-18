@@ -37,7 +37,6 @@ export interface Floor {
   /** Where the token comes from: saved in the browser, set on the server, or not there. */
   tokenSource: "saved" | "server" | "none";
   /** Terminal employees use the office's own Claude login, not the long-lived token. */
-  ownLogin: boolean;
   projects: { name: string; git: boolean }[];
   running: string[];
   dataRoot: string;

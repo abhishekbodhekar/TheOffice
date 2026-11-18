@@ -104,8 +104,6 @@ export class Store {
     let fm = this.employees().find((e) => e.isFloorManager);
     if (!fm) {
       fm = this.addEmployee({ ...FLOOR_MANAGER, id: FLOOR_MANAGER_ID, isFloorManager: true, reportsTo: "owner" }, "office");
-      // A new office: terminals use the office's own Claude login, so no token is needed and Remote Control works.
-      this.saveSettings({ ...this.settings(), terminalOwnLogin: true });
     }
     // His hourly stand-up comes with him, once. The owner may delete it; it is not made again.
     const set = this.settings();
