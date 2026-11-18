@@ -35,7 +35,10 @@ const SETTING_KEYS: (keyof OfficeSettings)[] = [
   "runSlots", "maxUploadBytes", "defaultModel", "permissions", "permissionTimeoutMs", "allowedCommands", "tempsPerEmployee", "tempsFloor",
   "loopLimit", "errorLimit", "outputTokensPerMinute", "stallMs", "compactAt200k", "compactAt1m", "compactEveryMs",
   "heartbeat", "heartbeatQuietMs", "houseRules",
+  "handoffKeep", "memoryCapKb", "budgetOfficeTokens", "budgetEmployeeTokens", "tempIdleMs", "tempMaxTokens", "taskDoneKeepDays", "backupEveryHours", "backupsKeep",
 ];
+/** Number settings where 0 means "off" or "no limit". */
+const ZERO_OK = new Set<keyof OfficeSettings>(["budgetOfficeTokens", "budgetEmployeeTokens", "tempMaxTokens", "backupEveryHours"]);
 
 class HttpError extends Error {
   readonly status: number;
@@ -74,6 +77,7 @@ export class WebServer {
   private readonly engine: Engine;
   private readonly opts: WebOptions;
   private backingUp = false;
+  private backupTimer: NodeJS.Timeout | null = null;
 
   constructor(store: Store, engine: Engine, opts: WebOptions = {}) {
     this.store = store;
@@ -161,6 +165,7 @@ export class WebServer {
 
   async close(): Promise<void> {
     this.store.onLog = null;
+    if (this.backupTimer) clearInterval(this.backupTimer);
     for (const ws of this.sockets) ws.terminate();
     await new Promise<void>((r) => this.server.close(() => r()));
   }
@@ -252,7 +257,8 @@ export class WebServer {
       ...e,
       runtime: e.runtime ?? "sdk",
       terminalOpen: Boolean(this.opts.terminals?.has(e.id)),
-      live: e.status !== "active" ? e.status : st.lock ? (st.waitingOn ? "waiting on the owner" : "running") : st.waitingOn ? "waiting on the owner" : "idle",
+      live: e.status !== "active" ? e.status : st.lock ? (st.waitingOn ? "waiting on the owner" : "running") : st.waitingOn ? "waiting on the owner" : st.overBudget ? "over budget" : "idle",
+      tokensToday: this.engine.tokensUsed(e.id), tokenBudget: this.engine.budgetOf(e),
       sessionId: st.sessionId, pastSessions: st.pastSessions,
       contextTokens: st.contextTokens, contextWindow: window,
       waiting: this.store.waitingCount(e.id), turns: st.turns, failures: st.failures, lastTurnAt: st.lastTurnAt,
@@ -320,6 +326,7 @@ export class WebServer {
         pause: store.pause(),
         tokenSet: hasToken(),
         tokenSource: tokenSource(store),
+        budget: { used: engine.tokensUsed(), limit: store.settings().budgetOfficeTokens },
         projects: projects(store).map((p) => ({ name: p, git: isGit(repoDir(store, p)) })),
         running: engine.runningIds(),
         dataRoot: store.root,
@@ -373,6 +380,8 @@ export class WebServer {
         runtime: body.runtime === "sdk" ? "sdk" : "terminal",
         permissions: ["ask", "auto", "all"].includes(body.permissions) ? body.permissions : undefined,
       });
+      const budget = Number(body.tokensPerDay);
+      if (body.tokensPerDay !== undefined && body.tokensPerDay !== "" && Number.isFinite(budget) && budget >= 0) return this.view(store.updateEmployee(e.id, { tokensPerDay: budget }));
       return this.view(e);
     });
 
@@ -394,6 +403,12 @@ export class WebServer {
         change.permissions = body.permissions && body.permissions !== "office" ? body.permissions : undefined;
       }
       if (Array.isArray(body.allowedTools)) change.allowedTools = body.allowedTools.map(String);
+      if ("tokensPerDay" in body) {
+        // Empty goes back to the office's number for every employee.
+        const n = body.tokensPerDay === null || body.tokensPerDay === "" ? undefined : Number(body.tokensPerDay);
+        if (n !== undefined && (!Number.isFinite(n) || n < 0)) bad("tokensPerDay is a number of 0 or more, or empty");
+        change.tokensPerDay = n;
+      }
       if (change.status && !["active", "paused", "stopped", "archived"].includes(change.status)) bad("bad status");
       const next = store.updateEmployee(e.id, change);
       if (change.status === "active") store.setState(e.id, { failures: 0, retryAt: null, guardLevel: 0 });
@@ -434,6 +449,28 @@ export class WebServer {
       const names = fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => n.endsWith(".tar.gz")) : [];
       return { backups: names.map((n) => { const st = fs.statSync(path.join(dir, n)); return { name: n, bytes: st.size, time: st.mtime.toISOString() }; }).sort((a, b) => b.time.localeCompare(a.time)), busy: this.backingUp };
     });
+    // Backups on a schedule, when the owner set one. Made when the floor is idle; when it never is, after twice the time.
+    this.backupTimer = setInterval(() => {
+      const set = store.settings();
+      if (!set.backupEveryHours || this.backingUp) return;
+      const dir = store.p("backups");
+      let names: string[] = [];
+      try { names = fs.readdirSync(dir).filter((n) => /^office-[\w.-]+\.tar\.gz$/.test(n)); } catch { /* none yet */ }
+      const times = names.map((n) => ({ n, t: fs.statSync(path.join(dir, n)).mtimeMs })).sort((a, b) => b.t - a.t);
+      const age = Date.now() - (times[0]?.t ?? 0);
+      const every = set.backupEveryHours * 3600_000;
+      if (age < every || (engine.runningIds().length > 0 && age < 2 * every)) return;
+      this.backingUp = true;
+      backup(store, { pidStarted })
+        .then((r) => {
+          store.log("backup-scheduled", { file: path.basename(r.file) });
+          for (const old of times.slice(Math.max(0, set.backupsKeep - 1))) fs.rmSync(path.join(dir, old.n), { force: true });
+        })
+        .catch((e) => store.log("backup-failed", { error: String(e?.message ?? e).slice(0, 300) }))
+        .finally(() => { this.backingUp = false; });
+    }, 5 * 60_000);
+    this.backupTimer.unref();
+
     R("POST", "/api/backups", async ({ body }) => {
       if (this.backingUp) throw new HttpError(409, "a backup is already being made");
       this.backingUp = true;
@@ -535,7 +572,7 @@ export class WebServer {
         }
         else {
           const n = Number(body[k]);
-          if (!Number.isFinite(n) || n < 1) bad(`${k} must be a number of 1 or more`);
+          if (!Number.isFinite(n) || n < (ZERO_OK.has(k) ? 0 : 1)) bad(`${k} must be a number of ${ZERO_OK.has(k) ? 0 : 1} or more`);
           cur[k] = n;
         }
       }

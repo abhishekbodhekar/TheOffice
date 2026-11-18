@@ -25,6 +25,9 @@ export interface EmployeeView extends Employee {
   lastError: string | null;
   guardLevel: number;
   waitingOn: string | null;
+  /** Work tokens used in the last 24 hours, and the budget that holds for it (0: none). */
+  tokensToday: number;
+  tokenBudget: number;
 }
 
 export interface Floor {
@@ -36,6 +39,8 @@ export interface Floor {
   tokenSet: boolean;
   /** Where the token comes from: saved in the browser, set on the server, or not there. */
   tokenSource: "saved" | "server" | "none";
+  /** The office's work tokens in the last 24 hours, and its budget (0: none). */
+  budget: { used: number; limit: number };
   /** Terminal employees use the office's own Claude login, not the long-lived token. */
   projects: { name: string; git: boolean }[];
   running: string[];

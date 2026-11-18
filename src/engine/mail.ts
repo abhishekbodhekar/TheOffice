@@ -1,4 +1,5 @@
 // Messages: the checks, the delivery, and the tool an employee sends with.
+import { notesTools } from "./upkeep.ts";
 import { newId, nowIso } from "../store/files.ts";
 import type { Store } from "../store/store.ts";
 import type { OfficeTool } from "../runtime/types.ts";
@@ -143,8 +144,11 @@ export function officeTools(store: Store, emp: Employee): OfficeTool[] {
         if (!r.ok) return { text: `Not sent. ${r.reason}`, isError: true };
         const m = r.message;
         const who = m.to === "owner" ? "the owner" : (store.employee(m.to)?.name ?? m.to);
-        return { text: `Sent to ${who} as ${m.id} (${m.type}). ${expectsReply(m.type) ? "You will be woken when the reply comes; do not wait in this turn." : "This ends the thread; no reply will come."}` };
+        const there = m.to === "owner" ? undefined : store.employee(m.to);
+        const away = there && there.status !== "active" ? ` Note: ${there.name} is ${there.status} and takes no turns now; the message waits until the owner starts them again. If it is urgent, tell your manager.` : "";
+        return { text: `Sent to ${who} as ${m.id} (${m.type}).${away} ${expectsReply(m.type) ? "You will be woken when the reply comes; do not wait in this turn." : "This ends the thread; no reply will come."}` };
       },
     },
+    ...notesTools(store, emp),
   ];
 }

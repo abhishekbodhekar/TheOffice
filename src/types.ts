@@ -14,6 +14,8 @@ export interface Employee {
   runtime?: "sdk" | "terminal";
   /** How this employee's tool calls are checked. Unset: the office setting. The owner may change it at any time, during a turn too. */
   permissions?: PermissionLevel;
+  /** This employee's own token budget for 24 hours. Unset: the office's number for every employee. 0: no limit. */
+  tokensPerDay?: number;
   model: string;
   project: string | null;
   /** Extra tools this employee may use without asking. */
@@ -62,6 +64,9 @@ export interface EmployeeState {
   compactDue: boolean;
   /** The session is to be ended and a fresh one started, after the handoff is brought up to date. */
   clearDue: boolean;
+  lastClearAt?: string | null;
+  /** Over its token budget: it takes no turn, except on the owner's word, until its use falls under the budget. */
+  overBudget?: boolean;
   lastCompactAt: string | null;
 }
 
@@ -233,6 +238,23 @@ export interface OfficeSettings {
   heartbeatQuietMs: number;
   /** The floor manager's stand-up schedule was made once; deleting it is the owner's choice and it is not made again. */
   standupSeeded?: boolean;
+  /** handoff.md keeps this many of its newest sections; older ones move to handoff-archive.md. */
+  handoffKeep: number;
+  /** memory.md is kept under this size; older notes move to memory-archive.md. The Rules section never moves. */
+  memoryCapKb: number;
+  /** Work tokens (input + output + cache writes) the whole office may use in 24 hours. 0: no limit. */
+  budgetOfficeTokens: number;
+  /** The same for each employee, unless the employee has its own number. 0: no limit. */
+  budgetEmployeeTokens: number;
+  /** A temp that has done nothing for this long without reporting done is removed. */
+  tempIdleMs: number;
+  /** Most work tokens one temp may use. 0: no limit. */
+  tempMaxTokens: number;
+  /** Done tasks leave the task list after this many days (kept in tasks-archive.jsonl). */
+  taskDoneKeepDays: number;
+  /** Make a backup this often, in hours, and keep this many. 0 hours: only when the owner asks. */
+  backupEveryHours: number;
+  backupsKeep: number;
   /** Build folders inside projects that a backup leaves out. */
   backupLeaveOut?: string[];
 }

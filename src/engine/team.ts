@@ -274,6 +274,23 @@ export function teamTools(store: Store, emp: Employee): OfficeTool[] {
       },
     });
     tools.push({
+      name: "request_clear",
+      description: "Ask the office to end the session of someone you lead and start them a fresh one, when they move to different work or their context is beyond what a compact helps. They first bring handoff.md and memory.md up to date. At most once in thirty minutes for one employee.",
+      params: { employee: { type: "string", description: "The id or name of someone you lead." } },
+      async run(args) {
+        const r = resolveTo(store, emp, String(args.employee ?? ""));
+        if ("reason" in r) return { text: `Not done. ${r.reason}`, isError: true };
+        const target = store.employee(r.id);
+        if (!target || (!emp.isFloorManager && target.reportsTo !== emp.id)) return { text: "Not done. You can only ask this for someone you lead.", isError: true };
+        const st = store.state(target.id);
+        if (st.lastClearAt && Date.now() - Date.parse(st.lastClearAt) < 30 * 60_000) return { text: `Not done. ${target.name} was cleared less than thirty minutes ago.`, isError: true };
+        if (!st.sessionId) return { text: `Not done. ${target.name} has no session to clear.`, isError: true };
+        store.setState(target.id, { clearDue: true });
+        store.log("clear-requested", { employee: target.id, by: emp.id });
+        return { text: `${target.name} will write a handoff and start a fresh session before their next turn.` };
+      },
+    });
+    tools.push({
       name: "roster",
       description: "The live state of the people you lead: running, idle, waiting, stopped; context size; mail waiting; last turn.",
       params: {},
@@ -291,15 +308,23 @@ export function tempDone(store: Store, temp: Employee): boolean {
 }
 
 /** Remove a finished temp. Its branch is kept, and named to its starter, when it holds work. */
-export function retireTemp(store: Store, temp: Employee): void {
+export function retireTemp(store: Store, temp: Employee, why = ""): void {
   let branch: string | null = null;
   try { branch = retireWorkspace(store, temp); } catch (e) { store.log("temp-cleanup-failed", { temp: temp.id, error: String(e) }); }
   store.updateEmployee(temp.id, { status: "archived" });
   store.log("temp-removed", { temp: temp.id, startedBy: temp.startedBy, branch });
-  if (branch && temp.startedBy && store.employee(temp.startedBy)) {
+  if (!temp.startedBy || !store.employee(temp.startedBy)) return;
+  const kept = branch ? ` Its commits are on the git branch \`${branch}\` of project ${temp.project}. Review that branch and merge it into yours if you want the work (git merge ${branch}).` : "";
+  if (why) {
+    // Removed by the office, not because it finished: its starter must know, with or without a branch.
+    sendMessage(store, "office", {
+      to: temp.startedBy, type: "inform", work: `temp-${temp.id}`, subject: `${temp.name} was removed without finishing`,
+      body: `The office removed ${temp.name} because ${why}. Its job may be unfinished.${kept || " It left no commits."}`,
+    });
+  } else if (branch) {
     sendMessage(store, "office", {
       to: temp.startedBy, type: "note", work: `temp-${temp.id}`, subject: `${temp.name} was removed; its work is on branch ${branch}`,
-      body: `${temp.name} reported done and was removed. Its commits are on the git branch \`${branch}\` of project ${temp.project}. Merge that branch into yours if you want the work (git merge ${branch}).`,
+      body: `${temp.name} reported done and was removed.${kept}`,
     });
   }
 }
@@ -324,6 +349,7 @@ export function leadText(e: Employee, hasReports: boolean): string {
       "REVIEW every piece of work the people you lead report as done, before you count it done or pass it on. On a git project their branch is `office/<their id>` in the same repository: read the change (git log and git diff from your branch to theirs), and run its done checks yourself. " +
       "If it is right, merge it into your own branch (git merge) and tell them. If it is not, send it back with a `request` that names each thing to fix. Never merge work you have not read. For work that is not code, read the result against the job you handed out. " +
       "Each wake shows the live state of the people you lead: read it, and re-engage anyone who is stalled, stopped or has gone quiet on open work. " +
+      "When someone you lead has a large context, ask for a compact with request_compact; when they move to different work, ask for a fresh session with request_clear. " +
       "Keep the shared task list true with task_update. If the floor cannot cover a job, ask the owner for a new employee with request_hire; you cannot create one yourself.",
     );
   }

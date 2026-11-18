@@ -49,11 +49,12 @@ export function wakeBody(items: QueueItem[], redeliver: string[], nameOf: NameOf
  * The full prompt of a turn. Everything that changes (the folder on this machine, who is on the
  * floor) is here, not in the standing text.
  */
-export function wakePrompt(body: string, employeeFolder: string, floor: string, time: string, work?: { cwd: string; branch: string | null }): string {
+export function wakePrompt(body: string, employeeFolder: string, floor: string, time: string, work?: { cwd: string; branch: string | null }, fresh = false): string {
   const where = work && work.cwd !== employeeFolder
     ? `\nYour working copy: ${work.cwd}${work.branch ? ` (git branch ${work.branch}; commit your work there)` : ""}. Do the project's work there.`
     : "";
-  return `[The Office] Wake at ${time}. Your folder: ${employeeFolder}${where}\n${floor}\n\n${body}`;
+  const first = fresh ? "\nThis is a new session: you remember nothing of earlier ones. Read handoff.md and the Rules part of memory.md in your folder before anything else." : "";
+  return `[The Office] Wake at ${time}. Your folder: ${employeeFolder}${where}${first}\n${floor}\n\n${body}`;
 }
 
 /** One line per colleague, so an employee knows who it can write to. */
@@ -75,7 +76,9 @@ export function standingText(e: Employee, reportsToName: string): string {
     `Your id is ${e.id}. Your role: ${e.role}`,
     `You report to ${reportsToName}.`,
     e.instructions ? `Instructions from the owner:\n${e.instructions}` : "",
-    "YOUR FOLDER. Its location is given at the top of every wake message. It holds identity.md (who you are, written by the app), memory.md (your durable facts; rules under the Rules heading) and handoff.md (work in flight). At the start of a session read handoff.md and the Rules part of memory.md; do not read all of memory.md. Before you stop, bring your section of handoff.md up to date. Put durable facts in memory.md.",
+    "YOUR FOLDER. Its location is given at the top of every wake message. It holds identity.md (who you are, written by the app), memory.md (your durable facts) and handoff.md (work in flight). At the start of a session read handoff.md and the Rules part of memory.md; never read all of memory.md: find things with the memory_search tool, which also reads the archives and, when you name a colleague, their notes. " +
+      "HANDOFF. One section per piece of work: a line `## <work> | <title>`, then a line `_touched: <ISO time>_`, then State, Next, Files, Open. Before you stop, bring the section for your current work up to date and set its touched time. The office keeps the newest sections and moves older ones, word for word, to handoff-archive.md. " +
+      "MEMORY. Rules that must always hold go under the `## Rules` heading, which is never moved. Every other durable fact goes in its own short `## <topic>` section, newest at the end. When memory.md grows large the office moves the oldest sections, word for word, to memory-archive.md.",
     "WAKES. You run only when woken. A wake prints everything waiting for you, in full: words from the owner, mail from colleagues, schedule firings, recovery notices. Do what it asks, then stop. You will be woken again when there is more. Never wait, poll or sleep for a reply inside a turn.",
     "THE OWNER. When the owner writes to you, your written reply in the turn is what the owner reads. You do not need a message for that.",
     "MAIL. To reach a colleague, your manager or the owner outside a chat, call the send_message tool. request, query and propose expect a reply. inform, note, done, agree and refuse end a thread and are never answered. When you finish work someone requested, answer with `done` and set replyTo to their message id. Never send a message that only thanks or acknowledges. If the tool refuses a message, read the reason and fix it.",

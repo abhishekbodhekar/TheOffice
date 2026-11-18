@@ -138,3 +138,20 @@ saved one wins. Choosing SDK for an employee while no token is set is refused wi
 
 Terminal employees never use the token, in any office: they always use the office's own login. In an office
 made before this change, employees keep the way they ran; after updating, run `/login` once in a terminal.
+
+## What the office enforces in code
+
+- **File boundaries.** Before every tool call, at every permission level: an employee may write only in its own
+  folder and working copy; colleagues' folders and the office's own files are read-only; the office's login,
+  saved token and password file cannot be read; a write outside the data folder is a question to you. This
+  reads the call as text. It is not an operating-system sandbox: a shell command that hides a path is not seen.
+- **Notes upkeep.** `handoff.md` keeps its newest 12 sections and `memory.md` stays under 48 KB. What is taken
+  out moves, word for word, to `handoff-archive.md` and `memory-archive.md` beside it; the Rules section never
+  moves. Employees search notes and archives with the `memory_search` tool.
+- **Token budgets** (Settings; off until you set a number). Per 24 hours, for the office and for each employee,
+  counted as input + output + cache-write tokens. Over a budget no turn starts, except when you write to the
+  employee yourself.
+- **Temps.** A temp that does nothing for 30 minutes without reporting done is removed; its work stays on its
+  branch and its starter is told.
+- **Backups on a schedule** (Settings; off until you set the hours).
+

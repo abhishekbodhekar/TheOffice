@@ -244,6 +244,11 @@ export function App() {
 
       {loadError && <div className="banner bad" role="alert">Could not load the floor: {loadError}</div>}
       {actionError && <div className="banner bad" role="alert">{actionError}</div>}
+      {floor && floor.budget.limit > 0 && floor.budget.used >= floor.budget.limit && (
+        <div className="banner warn" role="status">
+          The office reached its token budget for 24 hours ({floor.budget.used.toLocaleString()} of {floor.budget.limit.toLocaleString()}). No turn starts unless you write to an employee yourself. <a href="#/settings">Change the budget in Settings</a>.
+        </div>
+      )}
       {floor?.pause && (
         <div className="banner warn" role="status">
           {floor.pause.by === "owner"

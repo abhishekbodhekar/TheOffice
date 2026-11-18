@@ -11,7 +11,7 @@ import {
 
 /** The settings that are plain numbers. */
 type NumberKey = { [K in keyof OfficeSettings]-?: OfficeSettings[K] extends number ? K : never }[keyof OfficeSettings];
-interface Field { key: NumberKey; label: string; help?: string; unit?: "minutes" | "megabytes" }
+interface Field { key: NumberKey; label: string; help?: string; unit?: "minutes" | "megabytes"; zero?: boolean }
 
 const GROUPS: { title: string; fields: Field[] }[] = [
   { title: "Running", fields: [
@@ -27,6 +27,21 @@ const GROUPS: { title: string; fields: Field[] }[] = [
   { title: "Temps", fields: [
     { key: "tempsPerEmployee", label: "Temps per employee", help: "Most temps one employee may have at once." },
     { key: "tempsFloor", label: "Temps on the whole floor" },
+    { key: "tempIdleMs", label: "Remove a quiet temp after (minutes)", unit: "minutes", help: "A temp that does nothing for this long without reporting done is removed. Its work is kept on its branch and its starter is told." },
+    { key: "tempMaxTokens", label: "Most tokens for one temp", zero: true, help: "0 means no limit." },
+  ] },
+  { title: "Token budgets (per 24 hours)", fields: [
+    { key: "budgetOfficeTokens", label: "The whole office", zero: true, help: "Input, output and cache-write tokens; cache reads are not counted. 0 means no limit. Over the budget, no turn starts unless you write to an employee yourself." },
+    { key: "budgetEmployeeTokens", label: "Each employee", zero: true, help: "0 means no limit. One employee can have its own number on the Team page." },
+  ] },
+  { title: "Notes and tasks", fields: [
+    { key: "handoffKeep", label: "Sections kept in handoff.md", help: "Older sections move, word for word, to handoff-archive.md in the employee's folder." },
+    { key: "memoryCapKb", label: "Largest memory.md (KB)", help: "Past this, the oldest notes move, word for word, to memory-archive.md. The Rules section never moves." },
+    { key: "taskDoneKeepDays", label: "Done tasks stay on the list (days)" },
+  ] },
+  { title: "Backups on a schedule", fields: [
+    { key: "backupEveryHours", label: "Make a backup every (hours)", zero: true, help: "0 means only when you ask. A backup waits for a quiet floor; if the floor is never quiet it is made after twice this time, and running turns are then cut and resumed." },
+    { key: "backupsKeep", label: "Backups kept", help: "With a schedule on, older backups beyond this number are deleted." },
   ] },
   { title: "Compacting", fields: [
     { key: "compactAt200k", label: "Compact at (tokens, 200k window)", help: "Compact when a turn ends with the context at or over this." },
@@ -74,7 +89,7 @@ function Limits({ view, onSaved }: { view: SettingsView; onSaved: () => Promise<
         // Only what was changed is sent, so a value shown rounded (minutes) is not saved back rounded.
         if (boxes[f.key] === toBox(view.settings[f.key], f.unit)) continue;
         const n = Number(boxes[f.key]);
-        if (!Number.isFinite(n) || n <= 0) { setError(`“${f.label}” must be a number above 0.`); return; }
+        if (!Number.isFinite(n) || n < 0 || (n === 0 && !f.zero)) { setError(`“${f.label}” must be a number ${f.zero ? "of 0 or more" : "above 0"}.`); return; }
         body[f.key] = f.unit ? Math.round(n * FACTOR[f.unit]) : n;
       }
     }

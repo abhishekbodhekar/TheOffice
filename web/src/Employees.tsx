@@ -17,6 +17,8 @@ export interface EmployeeValues {
   runtime: "sdk" | "terminal";
   /** "" is the office setting. */
   permissions: "" | "ask" | "auto" | "all";
+  /** "" is the office's number for every employee. */
+  tokensPerDay: string;
   status: string;
 }
 
@@ -35,7 +37,7 @@ function PermissionsPicker({ value, onChange }: { value: EmployeeValues["permiss
 }
 
 export const EMPTY_EMPLOYEE: EmployeeValues = {
-  name: "", role: "", instructions: "", model: "", reportsTo: "owner", project: "", isFloorManager: false, runtime: "terminal", permissions: "", status: "active",
+  name: "", role: "", instructions: "", model: "", reportsTo: "owner", project: "", isFloorManager: false, runtime: "terminal", permissions: "", tokensPerDay: "", status: "active",
 };
 
 export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, onCancel }: {
@@ -89,6 +91,11 @@ export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, 
           {v.runtime === "sdk" && !floor.tokenSet && <span className="error">SDK needs the Claude token, and none is set. <a href="#/settings">Save one in Settings</a>, or choose Terminal.</span>}
         </label>
           <PermissionsPicker value={v.permissions} onChange={(p) => set("permissions", p)} />
+          <label>
+            Token budget per 24 hours
+            <input type="number" min="0" value={v.tokensPerDay} placeholder="the office setting" onChange={(e) => set("tokensPerDay", e.target.value)} />
+            <span className="help">Empty: the office's number for every employee. 0: no limit.</span>
+          </label>
         </div>
         <label>
           Role
@@ -132,6 +139,11 @@ export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, 
           {v.runtime === "sdk" && !floor.tokenSet && <span className="error">SDK needs the Claude token, and none is set. <a href="#/settings">Save one in Settings</a>, or choose Terminal.</span>}
         </label>
           <PermissionsPicker value={v.permissions} onChange={(p) => set("permissions", p)} />
+          <label>
+            Token budget per 24 hours
+            <input type="number" min="0" value={v.tokensPerDay} placeholder="the office setting" onChange={(e) => set("tokensPerDay", e.target.value)} />
+            <span className="help">Empty: the office's number for every employee. 0: no limit.</span>
+          </label>
         <label>
           Reports to
           <select value={v.reportsTo} onChange={(e) => set("reportsTo", e.target.value)}>
@@ -177,7 +189,7 @@ export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, 
 function valuesOf(e: EmployeeView): EmployeeValues {
   return {
     name: e.name, role: e.role, instructions: e.instructions, model: e.model, reportsTo: e.reportsTo,
-    project: e.project ?? "", isFloorManager: e.isFloorManager, runtime: e.runtime ?? "sdk", permissions: e.permissions ?? "", status: e.status,
+    project: e.project ?? "", isFloorManager: e.isFloorManager, runtime: e.runtime ?? "sdk", permissions: e.permissions ?? "", tokensPerDay: e.tokensPerDay == null ? "" : String(e.tokensPerDay), status: e.status,
   };
 }
 
@@ -204,7 +216,7 @@ export function EmployeesPage({ floor, editing, refresh }: {
           onSave={async (v) => {
             const made = await api.post<EmployeeView>("/api/employees", {
               name: v.name, role: v.role, instructions: v.instructions, model: v.model.trim(), reportsTo: v.reportsTo,
-              project: v.project || null, runtime: v.runtime, permissions: v.permissions || undefined,
+              project: v.project || null, runtime: v.runtime, permissions: v.permissions || undefined, ...(v.tokensPerDay.trim() ? { tokensPerDay: Number(v.tokensPerDay) } : {}),
             });
             await refresh();
             go(chatHash(made.id));
@@ -248,6 +260,7 @@ export function EmployeesPage({ floor, editing, refresh }: {
             if (v.status !== before.status) change.status = v.status;
             if (v.runtime !== before.runtime) change.runtime = v.runtime;
             if (v.permissions !== before.permissions) change.permissions = v.permissions || "office";
+            if (v.tokensPerDay.trim() !== before.tokensPerDay) change.tokensPerDay = v.tokensPerDay.trim() === "" ? null : Number(v.tokensPerDay);
             if (Object.keys(change).length) await api.patch(`/api/employees/${encodeURIComponent(e.id)}`, change);
             await refresh();
             go("#/employees");

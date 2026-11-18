@@ -113,7 +113,7 @@ test("a temp does one job on its own branch, reports done, and is removed with i
   assert.equal(temp.status, "archived");
   assert.equal(temp.startedBy, pam.id);
   assert.equal(temp.project, "site");
-  assert.deepEqual(tempTools, ["ask_owner", "send_message", "task_list", "task_update"], "a temp cannot start a temp or ask for a hire");
+  assert.deepEqual(tempTools, ["ask_owner", "memory_search", "send_message", "task_list", "task_update"], "a temp cannot start a temp or ask for a hire");
   assert.match(tempStanding, /TEMP\. You are a temp/);
   assert.ok(!fs.existsSync(treeDir(store, "site", temp.id)), "its working copy is removed");
   assert.match(git(repoDir(store, "site"), "show", "--stat", "--oneline", branchOf(temp.id)), /footer\.txt/);

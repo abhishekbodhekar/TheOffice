@@ -14,10 +14,15 @@ import { ensureWorkspace } from "./projects.ts";
 import { digest, floorMoved, heartbeatDue } from "./heartbeat.ts";
 import { BASE_TOOLS, askPermission, commandRules, levelFor } from "./permissions.ts";
 import { boundary } from "./boundary.ts";
+import { Budget } from "./budget.ts";
+import { upkeep } from "./upkeep.ts";
+import path from "node:path";
 import { CLEAR_TEXT, KEEP_NOTE, TurnGuard, guardNotice, type Trip } from "./guard.ts";
 
 const MAX_RESULT_CHARS = 20_000;
 const MAX_FAILURES = 5;
+/** A waiting item longer than this goes into the wake as its start and a file path. */
+const MAX_ITEM_CHARS = 16_000;
 
 export interface EngineOptions {
   pollMs?: number;
@@ -56,6 +61,9 @@ export class Engine {
   private readonly store: Store;
   private readonly runtime: Runtime;
   private readonly onEvent: EngineOptions["onEvent"];
+  private readonly budget: Budget;
+  private upkeepAt = 0;
+  private officeOverTold = false;
 
   constructor(store: Store, runtime: Runtime, opts: EngineOptions = {}) {
     this.store = store;
@@ -64,6 +72,7 @@ export class Engine {
     this.procs = opts.procs ?? realProcs;
     this.retryBaseMs = opts.retryBaseMs ?? 30_000;
     this.onEvent = opts.onEvent;
+    this.budget = new Budget(store);
     this.runtime.onLoose = (id, e) => this.loose(id, e);
   }
 
@@ -117,6 +126,72 @@ export class Engine {
     return [...this.running.keys()];
   }
 
+  /** Work tokens used in the last 24 hours, by one employee or by the whole office. */
+  tokensUsed(employeeId?: string): number {
+    return this.budget.used(employeeId);
+  }
+
+  /** An employee's token budget for 24 hours: its own number, else the office's number for everyone. 0: none. */
+  budgetOf(emp: Employee): number {
+    return emp.tokensPerDay ?? this.store.settings().budgetEmployeeTokens;
+  }
+
+  /** Every ten minutes: trim notes, remove temps that went quiet or used too much, tidy the task list. */
+  private housekeeping(now: number): void {
+    const store = this.store;
+    const set = store.settings();
+    upkeep(store, (id) => this.running.has(id) || Boolean(store.state(id).lock));
+    for (const temp of store.employees()) {
+      if (temp.kind !== "temp" || temp.status !== "active" || this.running.has(temp.id)) continue;
+      const st = store.state(temp.id);
+      if (st.lock) continue;
+      let why = "";
+      if (set.tempMaxTokens > 0 && this.budget.used(temp.id) >= set.tempMaxTokens) why = `it used more than its limit of ${set.tempMaxTokens} tokens`;
+      else if (!st.waitingOn && store.queue(temp.id).every((i) => i.quiet) && now - Date.parse(st.lastTurnAt ?? temp.createdAt) >= set.tempIdleMs) {
+        why = `it did nothing for ${Math.round(set.tempIdleMs / 60_000)} minutes without reporting done`;
+      }
+      if (why) retireTemp(store, temp, why);
+    }
+    // Done tasks leave the list after a while; they are kept in tasks-archive.jsonl.
+    const tasks = store.tasks();
+    const old = tasks.filter((t) => t.status === "done" && now - Date.parse(t.updatedAt) >= set.taskDoneKeepDays * 24 * 3600_000);
+    if (old.length) {
+      for (const t of old) fs.appendFileSync(store.p("tasks-archive.jsonl"), `${JSON.stringify(t)}\n`);
+      store.saveTasks(tasks.filter((t) => !old.includes(t)));
+      store.log("tasks-archived", { count: old.length });
+    }
+  }
+
+  /** Who may not start a turn now because of a token budget. Tells the manager and the owner once per crossing. */
+  private overBudget(): { office: boolean; employees: Set<string> } {
+    const store = this.store;
+    const set = store.settings();
+    const office = set.budgetOfficeTokens > 0 && this.budget.used() >= set.budgetOfficeTokens;
+    if (office !== this.officeOverTold) {
+      this.officeOverTold = office;
+      store.log(office ? "budget-office-over" : "budget-office-clear", { used: this.budget.used(), limit: set.budgetOfficeTokens });
+      if (office) {
+        sendMessage(store, "office", {
+          to: "owner", type: "note", work: "budget", subject: "The office reached its token budget",
+          body: `The office used ${this.budget.used()} tokens in the last 24 hours; the budget is ${set.budgetOfficeTokens}. Employees take no new turns until the use falls under the budget, except when you write to one yourself. Change the budget in Settings.`,
+        });
+      }
+    }
+    const employees = new Set<string>();
+    for (const emp of store.employees()) {
+      if (emp.status !== "active") continue;
+      const limit = this.budgetOf(emp);
+      const over = limit > 0 && this.budget.used(emp.id) >= limit;
+      if (over) employees.add(emp.id);
+      if (over !== Boolean(store.state(emp.id).overBudget)) {
+        store.setState(emp.id, { overBudget: over });
+        store.log(over ? "budget-over" : "budget-clear", { employee: emp.id, used: this.budget.used(emp.id), limit });
+        if (over) tellManager(store, emp, `${emp.name} reached its token budget`, `${emp.name} (${emp.id}) used ${this.budget.used(emp.id)} tokens in the last 24 hours; its budget is ${limit}. It takes no new turns until its use falls under the budget, except on the owner's word. Its mail is kept.`);
+      }
+    }
+    return { office, employees };
+  }
+
   /** Cut an employee's running turn on the owner's word. True when a turn was running. */
   interrupt(employeeId: string): boolean {
     const r = this.running.get(employeeId);
@@ -161,6 +236,11 @@ export class Engine {
 
     this.fireSchedules(now);
 
+    if (now - this.upkeepAt >= 10 * 60_000) {
+      this.upkeepAt = now;
+      try { this.housekeeping(now); } catch (e) { store.log("engine-error", { error: String((e as Error)?.stack ?? e).slice(0, 2000) }); }
+    }
+
     for (const [id, r] of this.running) {
       if (r.cut || now - r.lastEventAt < set.stallMs) continue;
       if (store.state(id).waitingOn?.startsWith("perm-")) { r.lastEventAt = now; continue; } // waiting on the owner is not a stall
@@ -176,6 +256,7 @@ export class Engine {
       store.log("floor-resumed", { after: pause.reason });
     }
 
+    const over = this.overBudget();
     const ready: { emp: Employee; mode: Mode; oldest: string; owner: boolean }[] = [];
     for (const emp of store.employees()) {
       if (emp.status !== "active" || this.running.has(emp.id)) continue;
@@ -189,7 +270,9 @@ export class Engine {
       const q = store.queue(emp.id);
       if (q.every((i) => i.quiet)) continue; // nothing, or only notices that wait for the next wake
       if (st.retryAt && Date.parse(st.retryAt) > now) continue;
-      ready.push({ emp, mode: "work", oldest: q[0]!.time, owner: q.some((i) => i.source === "owner") });
+      const owner = q.some((i) => i.source === "owner");
+      if (!owner && (over.office || over.employees.has(emp.id))) continue; // over a token budget: only the owner's word starts a turn
+      ready.push({ emp, mode: "work", oldest: q[0]!.time, owner });
     }
     // The owner's words go first, then whoever has waited longest.
     ready.sort((a, b) => Number(b.owner) - Number(a.owner) || a.oldest.localeCompare(b.oldest));
@@ -429,6 +512,7 @@ export class Engine {
     });
 
     store.logUsage({ employee: id, turn: turnId, session: sessionId, ok: outcome.ok, kind: mode, costUsd: outcome.costUsd, ...outcome.usage, durationMs: Date.now() - started });
+    this.budget.add(id, outcome.usage);
     if (entry.cut === "stop") return; // the lock stays; the next start recovers
     const cur = store.state(id);
     if (mode === "compact") {
@@ -443,7 +527,7 @@ export class Engine {
     // Clear: the old session is kept and listed; the next wake starts a fresh one.
     rec({ ...stamp(), type: "turn_ended", result: "Session cleared by The Office.", costUsd: outcome.costUsd, usage: outcome.usage, contextTokens: outcome.contextTokens, durationMs: Date.now() - started });
     store.setState(id, {
-      lock: null, clearDue: false, compactDue: false, sessionId: null, contextTokens: null,
+      lock: null, clearDue: false, compactDue: false, sessionId: null, contextTokens: null, lastClearAt: nowIso(),
       pastSessions: [...cur.pastSessions, sessionId],
     });
     store.log("cleared", { employee: id, session: sessionId, handoffUpdated: outcome.ok });
@@ -475,7 +559,15 @@ export class Engine {
     const stamp = () => ({ t: nowIso(), turn: turnId });
 
     const nameOf = (x: string) => (x === "owner" ? "the owner" : x === "office" ? "The Office" : (store.employee(x)?.name ?? x));
-    const body = wakeBody(items, st.redeliver, nameOf);
+    // A very long item is kept as a file, and the wake carries its start and the path.
+    const shown = items.map((it) => {
+      if (it.text.length <= MAX_ITEM_CHARS) return it;
+      const file = path.join(store.employeeDir(id), "uploads", `wake-${it.id}.txt`);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, it.text);
+      return { ...it, text: `${it.text.slice(0, 3000)}\n\n[This is the start. The whole text (${it.text.length} characters) is in ${file}; read that file before you act on it.]` };
+    });
+    const body = wakeBody(shown, st.redeliver, nameOf);
     const tools = [...officeTools(store, emp), ...teamTools(store, emp)];
     const floor = [floorLines(emp, store.employees()), roster(store, emp)].filter(Boolean).join("\n");
     rec({
@@ -536,12 +628,13 @@ export class Engine {
 
     const outcome: TurnOutcome = await this.runtime.runTurn({
       ...this.spec(emp, sessionId, work, tools),
-      prompt: wakePrompt(body, store.employeeDir(id), floor, nowIso(), work),
+      prompt: wakePrompt(body, store.employeeDir(id), floor, nowIso(), work, !resumed),
       signal: entry.abort.signal,
     }, emit);
 
     const durationMs = Date.now() - started;
     store.logUsage({ employee: id, turn: turnId, session: outcome.sessionId, ok: outcome.ok, costUsd: outcome.costUsd, ...outcome.usage, durationMs });
+    this.budget.add(id, outcome.usage);
     const cur = store.state(id);
     const again = [...new Set([...cur.redeliver, ...lock.items])];
 

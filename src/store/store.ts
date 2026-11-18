@@ -35,6 +35,15 @@ const DEFAULT_SETTINGS: OfficeSettings = {
   compactEveryMs: 10 * 60_000,
   heartbeat: true,
   heartbeatQuietMs: 5 * 60_000,
+  handoffKeep: 12,
+  memoryCapKb: 48,
+  budgetOfficeTokens: 0,
+  budgetEmployeeTokens: 0,
+  tempIdleMs: 30 * 60_000,
+  tempMaxTokens: 0,
+  taskDoneKeepDays: 7,
+  backupEveryHours: 0,
+  backupsKeep: 7,
 };
 
 const EMPTY_STATE: EmployeeState = {
@@ -177,7 +186,7 @@ export class Store {
     for (const d of ["inbox/done", "events", "uploads"]) fs.mkdirSync(path.join(dir, d), { recursive: true });
     this.writeIdentity(emp);
     if (!fs.existsSync(path.join(dir, "memory.md"))) {
-      writeAtomic(path.join(dir, "memory.md"), "# Memory\n\n## Rules\n\n## Facts\n");
+      writeAtomic(path.join(dir, "memory.md"), "# Memory\n\n## Rules (never moved)\n\n## Facts\n");
     }
     if (!fs.existsSync(path.join(dir, "handoff.md"))) writeAtomic(path.join(dir, "handoff.md"), "# Handoff\n");
     this.log("employee-created", { employee: emp.id, kind: emp.kind, by });
@@ -190,7 +199,7 @@ export class Store {
     if (i < 0) throw new Error(`no such employee: ${id}`);
     if (all[i]!.isFloorManager) {
       // The floor manager is fixed. The owner may change its model, and pause or start it; nothing else.
-      const fixed = Object.keys(change).filter((k) => !["model", "runtime", "permissions", "status", "allowedTools"].includes(k));
+      const fixed = Object.keys(change).filter((k) => !["model", "runtime", "permissions", "status", "allowedTools", "tokensPerDay"].includes(k));
       if (fixed.length) throw new Error(`the floor manager's ${fixed.join(", ")} cannot be changed; only its model, how it runs and its permissions can`);
       if (change.status === "archived") throw new Error("the floor manager cannot be archived");
     } else if ((change as Partial<Employee>).isFloorManager) throw new Error("an employee cannot be made the floor manager");
