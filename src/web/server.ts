@@ -1,5 +1,6 @@
 // The web server: login, the data routes the browser pages call, file upload and download, and one WebSocket for live events.
 // Every route is defined in `defineRoutes` below.
+import { clearToken, hasToken, saveToken, tokenSource } from "../token.ts";
 import { DEFAULT_HOUSE_RULES } from "../engine/rules.ts";
 import http from "node:http";
 import fs from "node:fs";
@@ -28,6 +29,7 @@ const TYPES: Record<string, string> = {
   ".gif": "image/gif", ".webp": "image/webp", ".ico": "image/x-icon", ".txt": "text/plain; charset=utf-8",
   ".md": "text/plain; charset=utf-8", ".pdf": "application/pdf", ".woff2": "font/woff2",
 };
+const NEEDS_TOKEN = "An employee that runs as SDK needs the Claude token, and none is set. Save one in Settings, or choose Terminal.";
 /** Settings the owner may change from the browser. */
 const SETTING_KEYS: (keyof OfficeSettings)[] = [
   "runSlots", "maxUploadBytes", "defaultModel", "permissions", "permissionTimeoutMs", "allowedCommands", "tempsPerEmployee", "tempsFloor",
@@ -316,8 +318,9 @@ export class WebServer {
         archived: store.employees().filter((e) => e.status === "archived").map((e) => this.view(e)),
         waitingOnOwner: asks.hires.length + asks.asks.length + asks.permissions.length + asks.unreadMail,
         pause: store.pause(),
-        tokenSet: Boolean(process.env.CLAUDE_CODE_OAUTH_TOKEN),
-        ownLogin: store.settings().terminalOwnLogin === true,
+        tokenSet: hasToken(),
+        tokenSource: tokenSource(store),
+        ownLogin: store.settings().terminalOwnLogin === true || !hasToken(),
         projects: projects(store).map((p) => ({ name: p, git: isGit(repoDir(store, p)) })),
         running: engine.runningIds(),
         dataRoot: store.root,
@@ -364,10 +367,11 @@ export class WebServer {
     R("POST", "/api/employees", ({ body }) => {
       if (!String(body.name ?? "").trim() || !String(body.role ?? "").trim()) bad("a name and a role are needed");
       if (body.isFloorManager) bad("there is one floor manager, Michael; another cannot be created");
+      if (body.runtime === "sdk" && !hasToken()) bad(NEEDS_TOKEN);
       const e = store.addEmployee({
         name: String(body.name).trim(), role: String(body.role).trim(), instructions: String(body.instructions ?? ""),
         model: body.model || undefined, reportsTo: body.reportsTo || "owner", project: body.project || null,
-        runtime: body.runtime === "terminal" ? "terminal" : undefined,
+        runtime: body.runtime === "sdk" ? "sdk" : "terminal",
         permissions: ["ask", "auto", "all"].includes(body.permissions) ? body.permissions : undefined,
       });
       return this.view(e);
@@ -382,6 +386,7 @@ export class WebServer {
       if ("project" in body) change.project = body.project || null;
       if ("runtime" in body) {
         if (body.runtime !== "sdk" && body.runtime !== "terminal") bad("runtime is sdk or terminal");
+        if (body.runtime === "sdk" && !hasToken()) bad(NEEDS_TOKEN);
         change.runtime = body.runtime;
       }
       if ("permissions" in body) {
@@ -470,6 +475,7 @@ export class WebServer {
 
     R("GET", "/api/asks", () => this.openAsks());
     R("POST", "/api/asks/hire/:id/approve", ({ params, body }) => {
+      if (body.runtime === "sdk" && !hasToken()) bad(NEEDS_TOKEN);
       const e = approveHire(store, params[0]!, {
         name: body.name || undefined, role: body.role || undefined, model: body.model || undefined,
         reportsTo: body.reportsTo || undefined, instructions: body.instructions || undefined,
@@ -496,6 +502,19 @@ export class WebServer {
     });
 
     R("GET", "/api/tasks", () => ({ tasks: store.tasks().map((t) => ({ ...t, ownerName: t.owner ? (store.employee(t.owner)?.name ?? t.owner) : null })) }));
+
+    // The Claude plan token. It is taken in and never given back.
+    R("PUT", "/api/token", ({ body }) => {
+      try { saveToken(store, String(body.token ?? "")); } catch (e) { bad((e as Error).message); }
+      store.log("token-saved", { by: "owner" });
+      engine.tick();
+      return { tokenSet: hasToken(), tokenSource: tokenSource(store) };
+    });
+    R("DELETE", "/api/token", () => {
+      clearToken(store);
+      store.log("token-removed", { by: "owner" });
+      return { tokenSet: hasToken(), tokenSource: tokenSource(store) };
+    });
 
     R("GET", "/api/settings", () => ({ defaultHouseRules: DEFAULT_HOUSE_RULES, settings: store.settings(), schedules: store.schedules(), scheduleState: store.scheduleState(), username: auth.username() }));
     R("PUT", "/api/settings", ({ body }) => {

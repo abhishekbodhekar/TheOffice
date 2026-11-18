@@ -34,6 +34,8 @@ export interface Floor {
   /** `by: "owner"` is a pause the owner set; it has no end until the owner resumes. */
   pause: { until: string; reason: string; by?: "owner" } | null;
   tokenSet: boolean;
+  /** Where the token comes from: saved in the browser, set on the server, or not there. */
+  tokenSource: "saved" | "server" | "none";
   /** Terminal employees use the office's own Claude login, not the long-lived token. */
   ownLogin: boolean;
   projects: { name: string; git: boolean }[];

@@ -27,7 +27,7 @@ test("an employee set to run as a terminal: turns, a permission question, an off
   const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "office-term-")));
   store.init();
   const jan = store.addEmployee({ name: "Jan", role: "Manager", runtime: "terminal" });
-  const pam = store.addEmployee({ name: "Pam", role: "Builder", reportsTo: jan.id });
+  const pam = store.addEmployee({ name: "Pam", role: "Builder", reportsTo: jan.id, runtime: "sdk" });
   const sdk = new FakeRuntime();
   const terminals = new TerminalRuntime({ bin: process.execPath, binArgs: [fake] });
   const engine = new Engine(store, new RouterRuntime(sdk, terminals), { procs: noProcs, pollMs: 20 });

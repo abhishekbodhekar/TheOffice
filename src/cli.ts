@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // The office command. Steps 1 to 5 of the build are driven from here.
+import { hasToken, loadToken } from "./token.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { NO_END, Store } from "./store/store.ts";
@@ -23,7 +24,7 @@ const HELP = `office: run a lasting team of AI agents.
   office init                               make the data folder, with Michael the floor manager in it
   office project add NAME [--git URL | --plain]   make a project: clone, new git repository, or plain folder
   office project list
-  office hire --name N --role "R" [--model M] [--reports-to ID] [--project P] [--instructions "T"] [--runtime sdk|terminal] [--permissions ask|auto|all]
+  office hire --name N --role "R" [--model M] [--reports-to ID] [--project P] [--instructions "T"] [--runtime terminal|sdk] [--permissions ask|auto|all]   (terminal unless you say sdk)
   office hire --request HIRE_ID [--name N] [--model M]   create the employee a hire request asked for
   office decline HIRE_ID ["reason"]         turn a hire request down
   office asks                               everything waiting on the owner
@@ -50,7 +51,7 @@ const HELP = `office: run a lasting team of AI agents.
   office feed [--to owner] [--work W]       every message between employees, oldest first
   office reply MESSAGE_ID "text" [--type inform]   answer mail an employee sent to the owner
   office set ID [--status active|paused|stopped|archived] [--reports-to ID|owner] [--role R] [--instructions T] [--model M] [--project P] [--runtime sdk|terminal] [--permissions ask|auto|all|office]
-  office serve                              run the office (needs CLAUDE_CODE_OAUTH_TOKEN)
+  office serve                              run the office
 
 The data folder is OFFICE_DATA, or --data DIR, or ./data.`;
 
@@ -364,11 +365,10 @@ async function main() {
       }
     }
     case "serve": {
-      const ownLogin = () => store.settings().terminalOwnLogin === true;
-      if (!process.env.CLAUDE_CODE_OAUTH_TOKEN) {
-        if (!ownLogin()) fail("CLAUDE_CODE_OAUTH_TOKEN is not set");
-        console.log("CLAUDE_CODE_OAUTH_TOKEN is not set: terminal employees use the office's own Claude login; employees that run as SDK cannot work.");
-      }
+      loadToken(store);
+      // Terminals use the office's own login when the owner chose that, or when there is no token to give them.
+      const ownLogin = () => store.settings().terminalOwnLogin === true || !hasToken();
+      if (!hasToken()) console.log("No Claude token is set: terminal employees use the office's own Claude login (run /login once in a terminal). Employees that run as SDK need a token; save one in Settings.");
       // One server per data folder.
       const lockFile = store.p("server.lock");
       const old = readJson<{ pid: number; started: string | null } | null>(lockFile, null);

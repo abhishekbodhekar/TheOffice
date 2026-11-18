@@ -257,14 +257,14 @@ export function App() {
           >Resume now</button>
         </div>
       )}
-      {floor && !floor.tokenSet && !floor.ownLogin && (
-        <div className="banner warn" role="status">
-          The Claude login token is not set on the server, so employees cannot work. Set CLAUDE_CODE_OAUTH_TOKEN and start the server again.
+      {floor && !floor.tokenSet && employees.length > 0 && employees.every((e) => e.turns === 0) && (
+        <div className="banner" role="status">
+          First time here? Open <a href={chatHash(employees.find((e) => e.isFloorManager)?.id ?? employees[0]!.id)}>Michael</a>, switch to Terminal and run <code>/login</code> once. Every terminal employee then works on your Claude plan.
         </div>
       )}
       {floor && !floor.tokenSet && floor.ownLogin && employees.some((e) => e.runtime !== "terminal" && e.status === "active") && (
         <div className="banner warn" role="status">
-          The long-lived token is not set, so employees that run as SDK cannot work. Switch them to Terminal on the Team page, or set CLAUDE_CODE_OAUTH_TOKEN and start the server again.
+          No Claude token is set, so employees that run as SDK cannot work. Switch them to Terminal on the Team page, or <a href="#/settings">save a token in Settings</a>.
         </div>
       )}
 

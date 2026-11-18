@@ -77,7 +77,7 @@ ask_secrets() {
   OWNER="${OFFICE_USER:-$(env_get "$file" OFFICE_USER)}"; OWNER="${OWNER:-owner}"
   PASSWORD="${OFFICE_PASSWORD:-$(env_get "$file" OFFICE_PASSWORD)}"
   if [ -z "$TOKEN" ] && [ -t 0 ]; then
-    note "The Claude plan token. Make one with: claude setup-token   (Enter to skip and add it later)"
+    note "The Claude plan token, only needed for employees that run as SDK. Make one with: claude setup-token   (Enter to skip; you can save it in Settings later)"
     read -r -s -p "   Token: " TOKEN; echo
   fi
   if [ "$need_password" = 1 ] && [ -z "$PASSWORD" ] && [ -t 0 ]; then
@@ -184,7 +184,7 @@ mac() {
   ask_secrets "$envfile" "$fresh"
   write_env "$envfile" "$data"
   note "Saved to $envfile"
-  [ -n "$TOKEN" ] || note "No Claude token yet: add it to that file before employees can work."
+  [ -n "$TOKEN" ] || note "No Claude token: that is fine. Open Michael in the browser, switch to Terminal and run /login once. Only SDK employees need a token; save one in Settings."
 
   if [ -n "$RESTORE" ] && launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; then
     launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true; SERVICE=yes; sleep 2
@@ -319,7 +319,7 @@ linux_home() {
   ask_secrets "$envfile" "$fresh"
   write_env "$envfile" "$data"
   note "Saved to $envfile"
-  [ -n "$TOKEN" ] || note "No Claude token yet: add it to that file before employees can work."
+  [ -n "$TOKEN" ] || note "No Claude token: that is fine. Open Michael in the browser, switch to Terminal and run /login once. Only SDK employees need a token; save one in Settings."
   if [ -n "$RESTORE" ] && [ "$systemd" = 1 ] && [ -f "$UNIT" ] && [ "$ROOT" != false ]; then $ROOT systemctl stop the-office || true; fi
   make_office "$data" "$HERE" "" env "OFFICE_DATA=$data"
 
@@ -405,7 +405,7 @@ linux_system() {
   ask_secrets "$envfile" "$fresh"
   write_env "$envfile" "$data"
   note "Saved to $envfile (readable by root only)"
-  [ -n "$TOKEN" ] || note "No Claude token yet: add it to that file, then: systemctl restart the-office"
+  [ -n "$TOKEN" ] || note "No Claude token: that is fine. Open Michael in the browser, switch to Terminal and run /login once. Only SDK employees need a token; save one in Settings."
 
   local as_office=(runuser -u office -- env "OFFICE_DATA=$data" "HOME=/var/lib/the-office")
   if [ -n "$RESTORE" ] && [ "$systemd" = 1 ] && [ -f "$UNIT" ]; then systemctl stop the-office || true; fi

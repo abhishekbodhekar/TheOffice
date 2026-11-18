@@ -83,9 +83,10 @@ export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, 
           <label>
           Runs as
           <select value={v.runtime} onChange={(e) => set("runtime", e.target.value === "terminal" ? "terminal" : "sdk")}>
-            <option value="sdk">SDK (in the background)</option>
             <option value="terminal">Terminal (a live Claude Code terminal you can watch and type into)</option>
+            <option value="sdk">SDK (in the background; needs the Claude token)</option>
           </select>
+          {v.runtime === "sdk" && !floor.tokenSet && <span className="error">SDK needs the Claude token, and none is set. <a href="#/settings">Save one in Settings</a>, or choose Terminal.</span>}
         </label>
           <PermissionsPicker value={v.permissions} onChange={(p) => set("permissions", p)} />
         </div>
@@ -125,9 +126,10 @@ export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, 
         <label>
           Runs as
           <select value={v.runtime} onChange={(e) => set("runtime", e.target.value === "terminal" ? "terminal" : "sdk")}>
-            <option value="sdk">SDK (in the background)</option>
             <option value="terminal">Terminal (a live Claude Code terminal you can watch and type into)</option>
+            <option value="sdk">SDK (in the background; needs the Claude token)</option>
           </select>
+          {v.runtime === "sdk" && !floor.tokenSet && <span className="error">SDK needs the Claude token, and none is set. <a href="#/settings">Save one in Settings</a>, or choose Terminal.</span>}
         </label>
           <PermissionsPicker value={v.permissions} onChange={(p) => set("permissions", p)} />
         <label>

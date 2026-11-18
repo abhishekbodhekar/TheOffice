@@ -101,8 +101,12 @@ export class Store {
 
   /** Every office has one floor manager, Michael. Make him if he is not there. */
   ensureFloorManager(): Employee {
-    const fm = this.employees().find((e) => e.isFloorManager)
-      ?? this.addEmployee({ ...FLOOR_MANAGER, id: FLOOR_MANAGER_ID, isFloorManager: true, reportsTo: "owner" }, "office");
+    let fm = this.employees().find((e) => e.isFloorManager);
+    if (!fm) {
+      fm = this.addEmployee({ ...FLOOR_MANAGER, id: FLOOR_MANAGER_ID, isFloorManager: true, reportsTo: "owner" }, "office");
+      // A new office: terminals use the office's own Claude login, so no token is needed and Remote Control works.
+      this.saveSettings({ ...this.settings(), terminalOwnLogin: true });
+    }
     // His hourly stand-up comes with him, once. The owner may delete it; it is not made again.
     const set = this.settings();
     if (!set.standupSeeded) {
@@ -158,7 +162,8 @@ export class Store {
       kind: input.kind ?? "employee",
       status: "active",
       createdAt: nowIso(),
-      ...(input.runtime === "terminal" ? { runtime: "terminal" as const } : {}),
+      // A live terminal unless SDK is asked for. A temp is short-lived and nobody watches it, so it runs as SDK when there is a token for that.
+      runtime: input.runtime ?? (input.kind === "temp" && process.env.CLAUDE_CODE_OAUTH_TOKEN ? "sdk" : "terminal"),
       ...(input.permissions ? { permissions: input.permissions } : {}),
       ...(input.startedBy ? { startedBy: input.startedBy } : {}),
       ...(input.objective ? { objective: input.objective } : {}),

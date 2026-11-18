@@ -487,6 +487,39 @@ const size = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB`
 
 // ---- the page ----
 
+/** Save or remove the Claude plan token. Only employees that run as SDK need it. */
+function TokenBox({ floor, refresh }: { floor: Floor; refresh: () => Promise<void> }) {
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const run = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    setError("");
+    try { await fn(); setToken(""); await refresh(); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  };
+  return (
+    <form className="form" onSubmit={(e) => { e.preventDefault(); void run(() => api.put("/api/token", { token })); }}>
+      <p>
+        <span className={`dot ${floor.tokenSet ? "idle" : "stopped"}`} aria-hidden="true" />{" "}
+        {floor.tokenSource === "saved" ? "A token is saved here." : floor.tokenSource === "server" ? "A token is set in the server's environment." : "No token is set."}{" "}
+        Only employees that run as SDK need it. Terminal employees use the office's own Claude login.
+      </p>
+      <label>
+        {floor.tokenSet ? "Replace the token" : "Token"}
+        <input type="password" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" placeholder="Paste what `claude setup-token` printed" />
+      </label>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="form-actions">
+        <button className="primary" type="submit" disabled={busy || !token.trim()}>Save the token</button>
+        {floor.tokenSource === "saved" && (
+          <button type="button" className="danger" disabled={busy} onClick={() => { if (window.confirm("Remove the saved token? Employees that run as SDK stop working unless the server has its own.")) void run(() => api.del("/api/token")); }}>Remove it</button>
+        )}
+      </div>
+      <p className="help">It is kept on the server in a file only the server's user can read, is never shown again, and is left out of backups.</p>
+    </form>
+  );
+}
+
 export function SettingsPage({ floor, tick, refresh }: { floor: Floor; tick: number; refresh: () => Promise<void> }) {
   const [view, setView] = useState<SettingsView | null>(null);
   const [usage, setUsage] = useState<UsageView | null>(null);
@@ -522,10 +555,8 @@ export function SettingsPage({ floor, tick, refresh }: { floor: Floor; tick: num
       {error && <p className="error" role="alert">{error}</p>}
 
       <section>
-        <h2>Claude login token</h2>
-        {floor.tokenSet
-          ? <p><span className="dot idle" aria-hidden="true" /> The token is set on the server.</p>
-          : <p><span className="dot stopped" aria-hidden="true" /> The token is missing. Set CLAUDE_CODE_OAUTH_TOKEN on the server and start it again; until then no employee can work.</p>}
+        <h2>Claude token</h2>
+        <TokenBox floor={floor} refresh={refresh} />
       </section>
 
       <section>
