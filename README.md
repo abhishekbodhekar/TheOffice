@@ -48,9 +48,64 @@ second Linux machine at a different path, where the manager answered from its ol
   macOS and Ubuntu/Debian (`./install.sh`, with `--restore FILE` to bring an office back
   on any machine). See `docs/install.md`.
 
-## Try it
+## Install with install.sh
 
-The quick way on macOS, Ubuntu or Debian: `./install.sh` (see `docs/install.md`). By hand:
+Works on macOS, Ubuntu and Debian. It installs what is missing (Node.js 22.18 or later, git),
+builds the browser pages, makes the office and can keep it running as a service.
+
+```sh
+git clone https://github.com/abhishekbodhekar/TheOffice.git
+cd TheOffice
+./install.sh
+```
+
+A first install asks four things. Each shows its default; Enter takes it.
+
+| It asks | Default | Notes |
+| --- | --- | --- |
+| Data folder | `~/office-data` | Everything the office keeps lives here. Home installs only. |
+| Claude plan token | none (Enter to skip) | Only employees that run as SDK need it. Make one with `claude setup-token`, or save it later in Settings. |
+| Owner's user name | `owner` | Your login for the browser. |
+| Owner's password | none | 8 characters or more. Not shown as you type. |
+
+Then open `http://127.0.0.1:4700` and log in. With no token, open Michael, switch to
+Terminal and run `/login` once: terminal employees use the office's own Claude login.
+
+Options:
+
+| Command | What it does |
+| --- | --- |
+| `./install.sh` | Install, or update after a `git pull`. |
+| `./install.sh --service` | Also keep it running as a service, without asking. |
+| `./install.sh --no-service` | Install only; you start the server yourself. |
+| `./install.sh --home` | Ubuntu/Debian: install in your home folder (the default), without asking. |
+| `./install.sh --system` | Ubuntu/Debian: code in `/opt/the-office`, data in `/var/lib/the-office`, run by its own user `office`. Employees then cannot reach your own account's files. Uses sudo. |
+| `./install.sh --restore FILE` | Install, and bring an office back from a backup file. |
+| `./install.sh --uninstall` | Remove the service. The data folder is never touched. |
+| `./install.sh --help` | Show this list. |
+
+Where things go on a home install: the code runs from the clone, data is in the folder you
+chose, and settings (token, user name, password, port) are in `~/.the-office/office.env`, readable
+only by you. The service starts at login on macOS (launchd) and at boot on Linux (systemd, which
+needs sudo once).
+
+To install without questions, give the answers in the environment:
+
+```sh
+OFFICE_DATA=~/office-data OFFICE_USER=owner OFFICE_PASSWORD='a long password' \
+  OFFICE_PORT=4700 OFFICE_HOST=127.0.0.1 ./install.sh --service
+```
+
+To update: `git pull`, then `./install.sh` again. It keeps the data folder and the saved login,
+and does not ask for them again. To be asked again, remove the `OFFICE_USER` and
+`OFFICE_PASSWORD` lines from the settings file.
+
+More in `docs/install.md`: backups, moving to another machine, and what to do before you put
+the office on the internet.
+
+## Try it by hand
+
+Without the installer:
 
 Needs Node.js 22.18 or later and a Claude plan token from `claude setup-token`.
 
