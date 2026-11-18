@@ -154,7 +154,7 @@ function EventRow({ e, employee, dataRoot }: { e: RecordEvent; employee: string;
       return (
         <StatusLine kind="quiet" t={e.t}>
           Turn ended · took {duration(e.durationMs)}
-          {e.contextTokens != null && <> · context {tokens(e.contextTokens)} tokens</>} · about {cost(e.costUsd)}
+          {e.contextTokens != null && <> · context {tokens(e.contextTokens)} tokens</>}{e.costUsd > 0 && <> · about {cost(e.costUsd)}</>}
         </StatusLine>
       );
     case "turn_failed":

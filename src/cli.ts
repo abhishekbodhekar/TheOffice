@@ -257,10 +257,10 @@ async function main() {
       let total = 0;
       for (const [id, x] of by) {
         total += x.cost;
-        console.log(`${store.employee(id)?.name ?? id}  turns ${x.turns}  input ${x.input}  output ${x.output}  cached ${x.cache}  est. $${x.cost.toFixed(4)}`);
+        console.log(`${store.employee(id)?.name ?? id}  turns ${x.turns}  input ${x.input}  output ${x.output}  cached ${x.cache}  est. ${x.cost > 0 || x.input + x.output === 0 ? `$${x.cost.toFixed(4)}` : "not reported"}`);
       }
       const pause = store.pause();
-      console.log(`Total est. $${total.toFixed(4)} (an estimate at API prices; a Claude plan is not billed per token).${pause ? `\nThe floor is paused until ${pause.until}: ${pause.reason}.` : ""}`);
+      console.log(`Total est. $${total.toFixed(4)} (an estimate at API prices; a Claude plan is not billed per token; terminal employees report tokens only).${pause ? `\nThe floor is paused until ${pause.until}: ${pause.reason}.` : ""}`);
       return;
     }
     case "decline": {

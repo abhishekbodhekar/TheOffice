@@ -648,7 +648,7 @@ export class WebServer {
         const x = (by[r.employee] ??= { name: store.employee(r.employee)?.name ?? r.employee, turns: 0, costUsd: 0, input: 0, output: 0, cached: 0 });
         x.turns++; x.costUsd += r.costUsd ?? 0; x.input += r.input ?? 0; x.output += r.output ?? 0; x.cached += (r.cacheRead ?? 0) + (r.cacheWrite ?? 0);
       }
-      return { byEmployee: by, note: "Cost is an estimate at API prices. A Claude plan is not billed per token." };
+      return { byEmployee: by, note: "Cost is an estimate at API prices. A Claude plan is not billed per token. Terminal employees report tokens only, so they add nothing to the cost." };
     });
 
     // Open or download a file an employee named, when it is inside the office's folders.

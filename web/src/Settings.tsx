@@ -607,7 +607,7 @@ export function SettingsPage({ floor, tick, refresh }: { floor: Floor; tick: num
                     <td className="num">{tokens(u.input)}</td>
                     <td className="num">{tokens(u.output)}</td>
                     <td className="num">{tokens(u.cached)}</td>
-                    <td className="num">{cost(u.costUsd)}</td>
+                    <td className="num">{u.costUsd > 0 || u.input + u.output === 0 ? cost(u.costUsd) : "not reported"}</td>
                   </tr>
                 ))}
               </tbody>
