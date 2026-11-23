@@ -61,6 +61,7 @@ async function prompt(text) {
   const model = /MODEL (\S+)/.exec(text)?.[1];
   const reply = (blocks) => line({ type: "assistant", message: { id: `msg-${++n}`, ...(model ? { model } : {}), content: blocks, usage: { input_tokens: 5, output_tokens: 7, cache_read_input_tokens: 100, cache_creation_input_tokens: 0 } } });
   let said = `echo: ${text.slice(0, 60)}`;
+  if (/SOURCES/.test(text)) said = `sources: ${arg("--setting-sources")} hooks-off: ${settings.disableAllHooks}`;
   if (/SERVERS/.test(text)) said = `servers: ${Object.keys(servers).sort().join(",")} key=${servers.docs?.env?.DOCS_KEY ?? ""}`;
   if (/PERMISSION/.test(text)) {
     const d = hook("PermissionRequest", { tool_name: "Bash", tool_input: { command: "docker ps" } });

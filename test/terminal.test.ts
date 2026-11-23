@@ -100,6 +100,10 @@ test("an employee set to run as a terminal: turns, a permission question, an off
   await until(() => texts().at(-1)?.startsWith("servers:") === true, "the turn with the tool server");
   assert.equal(texts().at(-1), "servers: docs,office key=k-12345");
   assert.equal(store.state(jan.id).sessionId, session, "the same session after the restart");
+  // A project's own settings file is never read, and nothing may switch the office's hooks off.
+  ownerSay(store, jan.id, "Which setting SOURCES do you read?");
+  await until(() => texts().at(-1)?.startsWith("sources:") === true, "the turn about settings");
+  assert.equal(texts().at(-1), "sources: user hooks-off: false");
   const turnsNow = store.state(jan.id).turns;
 
   // The owner looks at the terminal and types into it: it is on the record as theirs.

@@ -426,6 +426,8 @@ export class TerminalRuntime implements Runtime {
     const hookCmd = `${shq(process.execPath)} ${shq(this.client)} hook`;
     const hook = (extra: Record<string, unknown> = {}) => [{ hooks: [{ type: "command", command: hookCmd, ...extra }] }];
     const settings = {
+      // The office's hooks are its file boundaries and how it knows a turn ended: nothing may switch them off.
+      disableAllHooks: false,
       // Skills the owner switched off for this employee.
       ...(spec.skillsOff.length ? { permissions: { deny: spec.skillsOff.map((n) => `Skill(${n})`) } } : {}),
       hooks: {
@@ -448,6 +450,10 @@ export class TerminalRuntime implements Runtime {
       "--model", spec.model,
       "--append-system-prompt", spec.standing,
       "--settings", JSON.stringify(settings),
+      // Only the office's own Claude Code folder gives settings. A project's `.claude/settings.json` is a file the
+      // employee can write in its working copy (and a cloned project can bring): it could add hooks, allow itself
+      // commands, or switch the office's hooks off. The project's CLAUDE.md is still read.
+      "--setting-sources", "user",
       "--mcp-config", mcpFile, "--strict-mcp-config",
       // Claude Code refuses to skip permissions when run by root: there the office answers every question itself, with yes.
       ...(spec.permissions === "all" && !AS_ROOT ? ["--dangerously-skip-permissions"]
