@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // The office command. Steps 1 to 5 of the build are driven from here.
 import { hasToken, loadToken } from "./token.ts";
+import { dropSecret, listSecrets, saveSecret } from "./secrets.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { NO_END, Store } from "./store/store.ts";
@@ -35,6 +36,7 @@ const HELP = `office: run a lasting team of AI agents.
   office delete ID                          remove an employee for good (its branch is kept when it holds work)
   office pause ["reason"] | office resume   stop handing out turns on the whole floor, and start again
   office permissions [ask|auto|all]         how tool calls are checked: ask the owner, Claude Code's classifier, or no checks
+  office secret list | set NAME ["what it is for"] | drop NAME   keys for the employees' work; set reads the value from its input, never from the command line
   office interrupt ID                       cut an employee's running turn
   office compact ID                         shrink its context before its next turn
   office clear ID                           end its session and start a fresh one from its handoff notes
@@ -211,6 +213,29 @@ async function main() {
       store.saveSettings({ ...store.settings(), permissions: rest[0] as "ask" | "auto" | "all" });
       store.log("settings-changed", { by: "owner", permissions: rest[0] });
       return console.log(`Permissions are now "${rest[0]}". Each employee follows it from its next turn.`);
+    }
+    case "secret": {
+      const [what, name] = rest;
+      if (what === "list" || !what) {
+        const list = listSecrets(store);
+        if (!list.length) return console.log("No secrets are saved.");
+        for (const x of list) console.log(`${x.name}${x.set ? "" : "  (no value on this machine)"}${x.note ? `  - ${x.note}` : ""}`);
+        return;
+      }
+      if (!name) fail(`secret ${what} needs a name`);
+      if (what === "drop") {
+        if (!dropSecret(store, name)) fail(`no such secret: ${name}`);
+        store.log("secret-removed", { by: "owner", name });
+        return console.log(`${name} is removed.`);
+      }
+      if (what !== "set") fail("secret is one of list, set, drop");
+      // The value comes from the input (a pipe, or typed and ended with Ctrl+D), so it is not left in the shell's history.
+      if (process.stdin.isTTY) console.error(`Type or paste the value of ${name}, then Enter and Ctrl+D:`);
+      let value = "";
+      for await (const d of process.stdin) value += d;
+      try { saveSecret(store, name, value.replace(/\r?\n$/, ""), rest.slice(2).join(" ")); } catch (e) { fail((e as Error).message); }
+      store.log("secret-saved", { by: "owner", name });
+      return console.log(`${name} is saved. Employees use it with: office-secret run ${name} -- <command>`);
     }
     case "pause":
       store.setPause({ until: NO_END, reason: rest[0] || "paused by the owner", by: "owner" });

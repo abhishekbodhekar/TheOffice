@@ -69,6 +69,15 @@ export function everyday(command: string, allowed: string[]): boolean {
     while (words.length && /^\w+=/.test(words[0]!)) words.shift(); // NAME=value before a command
     const cmd = words[0];
     if (!cmd || SHELL_WORDS.has(cmd)) continue;
+    if (cmd === "office-secret") {
+      // The office's own command. What it runs comes after `--`, and is checked like any other command.
+      const at = words.indexOf("--");
+      if (words[1] === "list" && words.length === 2) continue;
+      if (words[1] !== "run" || at < 0) return false;
+      const inner = words[at + 1];
+      if (!inner || !ok.has(inner)) return false;
+      continue;
+    }
     if (!ok.has(cmd)) return false;
     if (RUNNERS.has(cmd)) {
       const inner = words.slice(1).find((w) => !w.startsWith("-") && !/^\w+=/.test(w) && !/^\d+[smh]?$/.test(w));

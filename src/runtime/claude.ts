@@ -2,6 +2,8 @@
 import { spawn } from "node:child_process";
 import { createSdkMcpServer, query, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { OfficeTool, Runtime, RuntimeEvent, TurnOutcome, TurnRequest } from "./types.ts";
 
 /** True when the office runs as root (a server set up without its own user). */
@@ -40,6 +42,19 @@ export const PASS_ENV = [
   "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR",
 ];
 
+/** The office's own commands for employees (office-secret), found on a session's PATH. */
+const BIN_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "bin");
+
+/** What a session's environment starts as: the few passed-on variables, and what the office's own commands need. */
+export function sessionEnv(employeeId: string, configDir: string): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const k of PASS_ENV) if (process.env[k]) env[k] = process.env[k]!;
+  env.PATH = [BIN_DIR, env.PATH].filter(Boolean).join(path.delimiter);
+  env.OFFICE_DATA = path.dirname(configDir); // Claude Code's folder is inside the data folder
+  env.OFFICE_EMPLOYEE = employeeId;
+  return env;
+}
+
 export function blockText(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return content == null ? "" : JSON.stringify(content);
@@ -64,8 +79,7 @@ export class ClaudeRuntime implements Runtime {
       out.error = "The Claude login token is not set (CLAUDE_CODE_OAUTH_TOKEN).";
       return out;
     }
-    const env: Record<string, string> = {};
-    for (const k of PASS_ENV) if (process.env[k]) env[k] = process.env[k]!;
+    const env = sessionEnv(req.employeeId, req.configDir);
     env.CLAUDE_CODE_OAUTH_TOKEN = token;
     env.CLAUDE_CONFIG_DIR = req.configDir;
     env.CLAUDE_CODE_PROJECT_DIR_NAME = req.employeeId; // fixed transcript folder, not made from the path

@@ -14,7 +14,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { LooseEvent, Runtime, RuntimeEvent, SessionSpec, TurnOutcome, TurnRequest } from "./types.ts";
-import { PASS_ENV, blockText } from "./claude.ts";
+import { blockText, sessionEnv } from "./claude.ts";
 
 /** True when the office runs as root (a server set up without its own user). */
 const AS_ROOT = process.getuid?.() === 0;
@@ -444,8 +444,7 @@ export class TerminalRuntime implements Runtime {
         : ["--permission-mode", spec.permissions === "auto" ? "auto" : "acceptEdits", ...(spec.allowedTools.length ? ["--allowedTools", spec.allowedTools.join(",")] : [])]),
       ...spec.extraDirs.flatMap((d) => ["--add-dir", d]),
     ];
-    const env: Record<string, string> = {};
-    for (const k of PASS_ENV) if (process.env[k]) env[k] = process.env[k]!;
+    const env = sessionEnv(id, spec.configDir);
     Object.assign(env, bridgeEnv, {
       TERM: "xterm-256color", COLORTERM: "truecolor",
       // Terminals use the office's own login (/login). The token is never passed: it would win over the login, and Remote Control refuses it.

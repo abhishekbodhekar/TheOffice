@@ -485,6 +485,74 @@ const size = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB`
 
 // ---- the page ----
 
+interface SecretRow { name: string; note: string; savedAt: string; set: boolean }
+
+/** Keys and passwords the employees use by name and never see. */
+function SecretsBox() {
+  const [rows, setRows] = useState<SecretRow[] | null>(null);
+  const [name, setName] = useState("");
+  const [value, setValue] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const load = useCallback(async () => {
+    try { setRows((await api.get<{ secrets: SecretRow[] }>("/api/secrets")).secrets); } catch (e) { setError(`Could not list the secrets: ${errorText(e)}`); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  const run = async (fn: () => Promise<{ secrets: SecretRow[] }>, done?: () => void) => {
+    setBusy(true);
+    setError("");
+    try { setRows((await fn()).secrets); done?.(); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  };
+  const key = name.trim().toUpperCase();
+  return (
+    <div>
+      <p className="help">
+        A key or password an employee needs for its work: a deploy key, an API key. Every employee can use it by name with{" "}
+        <code>office-secret run NAME -- command</code>; the command gets the value, the employee does not see it, and the value is taken out of what the command prints.
+        Values are kept on the server in a file only the server's user can read, are never shown again, and are left out of backups.
+      </p>
+      {rows && rows.length > 0 && (
+        <table>
+          <thead><tr><th>Name</th><th>What it is for</th><th>Saved</th><th /></tr></thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.name}>
+                <td><code>{r.name}</code></td>
+                <td>{r.note}{!r.set && <span className="error"> No value on this machine: save it again.</span>}</td>
+                <td title={fullTime(r.savedAt)}>{when(r.savedAt)}</td>
+                <td>
+                  <button type="button" disabled={busy} onClick={() => { setName(r.name); setNote(r.note); setValue(""); }}>Replace</button>{" "}
+                  <button type="button" className="danger" disabled={busy} onClick={() => { if (window.confirm(`Remove ${r.name}? Commands that use it stop working.`)) void run(() => api.del(`/api/secrets/${encodeURIComponent(r.name)}`)); }}>Remove</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {rows && rows.length === 0 && <p>No secrets are saved.</p>}
+      <form className="form" onSubmit={(e) => { e.preventDefault(); void run(() => api.put(`/api/secrets/${encodeURIComponent(key)}`, { value, note }), () => { setName(""); setValue(""); setNote(""); }); }}>
+        <label>
+          Name
+          <input value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" placeholder="DEPLOY_KEY" />
+        </label>
+        <label>
+          Value
+          <input type="password" value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" />
+        </label>
+        <label>
+          What it is for
+          <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} placeholder="Optional. Employees see this beside the name." />
+        </label>
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="form-actions">
+          <button className="primary" type="submit" disabled={busy || !key || !value}>Save the secret</button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 /** Save or remove the Claude plan token. Only employees that run as SDK need it. */
 function TokenBox({ floor, refresh }: { floor: Floor; refresh: () => Promise<void> }) {
   const [token, setToken] = useState("");
@@ -555,6 +623,11 @@ export function SettingsPage({ floor, tick, refresh }: { floor: Floor; tick: num
       <section>
         <h2>Claude token</h2>
         <TokenBox floor={floor} refresh={refresh} />
+      </section>
+
+      <section>
+        <h2>Secrets</h2>
+        <SecretsBox />
       </section>
 
       <section>

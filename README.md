@@ -44,6 +44,12 @@ second Linux machine at a different path, where the manager answered from its ol
   the Agent SDK in the background, or as a live Claude Code terminal that stays open,
   is shown on the employee's page, and takes whatever the owner types, slash commands
   included. Both use the same Claude Code version, tools, mail and permission rules.
+- Secrets: keys and passwords for the employees' work are saved by the owner in Settings
+  (or `office secret set NAME`). An employee uses one by name, `office-secret run NAME -- command`:
+  the command gets the value in its environment, the employee does not see it, and the value is
+  taken out of what the command prints. Values are in a private file that is never in a backup;
+  the names are, so a restored office shows which values to give again. This keeps a key out of
+  the conversation by accident; it is not a wall against an employee that sets out to get it.
 - Step 7, move: `office backup`, `office restore` with a report, and one installer for
   macOS and Ubuntu/Debian (`./install.sh`, with `--restore FILE` to bring an office back
   on any machine). See `docs/install.md`.

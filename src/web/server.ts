@@ -1,6 +1,7 @@
 // The web server: login, the data routes the browser pages call, file upload and download, and one WebSocket for live events.
 // Every route is defined in `defineRoutes` below.
 import { clearToken, hasToken, saveToken, tokenSource } from "../token.ts";
+import { dropSecret, listSecrets, saveSecret } from "../secrets.ts";
 import { DEFAULT_HOUSE_RULES } from "../engine/rules.ts";
 import http from "node:http";
 import fs from "node:fs";
@@ -610,6 +611,19 @@ export class WebServer {
       clearToken(store);
       store.log("token-removed", { by: "owner" });
       return { tokenSet: hasToken(), tokenSource: tokenSource(store) };
+    });
+
+    // Keys and passwords for the employees' work. A value is taken in and never given back.
+    R("GET", "/api/secrets", () => ({ secrets: listSecrets(store) }));
+    R("PUT", "/api/secrets/:name", ({ params, body }) => {
+      try { saveSecret(store, params[0]!, String(body.value ?? ""), String(body.note ?? "")); } catch (e) { bad((e as Error).message); }
+      store.log("secret-saved", { by: "owner", name: params[0] });
+      return { secrets: listSecrets(store) };
+    });
+    R("DELETE", "/api/secrets/:name", ({ params }) => {
+      if (!dropSecret(store, params[0]!)) bad("no such secret");
+      store.log("secret-removed", { by: "owner", name: params[0] });
+      return { secrets: listSecrets(store) };
     });
 
     R("GET", "/api/settings", () => ({ defaultHouseRules: DEFAULT_HOUSE_RULES, settings: store.settings(), schedules: store.schedules(), scheduleState: store.scheduleState(), username: auth.username() }));
