@@ -259,6 +259,13 @@ function Scene({ floor, tasks, news, boardOpen, onBoard }: { floor: Floor; tasks
             </a>
           )}
 
+          {strip.coffee?.stand && (
+            <>
+              <Box p={p} x={strip.coffee.stand.x} y={strip.coffee.stand.y} w={36} d={30} h={30} mat="wood" />
+              <Box p={p} x={strip.coffee.stand.x - 26} y={strip.coffee.stand.y + 8} w={14} d={14} h={16} mat="dark" />
+              <Box p={p} x={strip.coffee.stand.x + 48} y={strip.coffee.stand.y + 8} w={14} d={14} h={16} mat="dark" />
+            </>
+          )}
           <Box p={p} x={strip.table.x} y={strip.table.y} w={strip.table.w} d={strip.table.d} h={34} mat="wood" />
           <Box p={p} x={strip.table.x + 4} y={strip.table.y + strip.table.d - 36} w={strip.table.w - 8} d={28} h={26} mat="dark" z0={34} />
           {[0, 1].map((i) => (
