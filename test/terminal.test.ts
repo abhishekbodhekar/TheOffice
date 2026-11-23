@@ -13,6 +13,8 @@ import { TerminalRuntime } from "../src/runtime/terminal.ts";
 import { ownerSay } from "../src/engine/mail.ts";
 import { answerPermission } from "../src/engine/permissions.ts";
 import type { Procs } from "../src/engine/proc.ts";
+import { saveSecret } from "../src/secrets.ts";
+import { saveToolServer } from "../src/tool-servers.ts";
 
 const noProcs: Procs = { pidStarted: () => null, killGroup: () => false };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -88,6 +90,18 @@ test("an employee set to run as a terminal: turns, a permission question, an off
   assert.equal(store.state(jan.id).contextTokens, 400);
   assert.ok(store.readRecord(jan.id, session).some((e) => e.type === "compacted" && e.postTokens === 400));
 
+  // A tool server the owner adds reaches the terminal with its key filled in from the secrets store; the
+  // terminal is started again for it, on the same session.
+  saveSecret(store, "DOCS_KEY", "k-12345");
+  saveToolServer(store, "docs", { kind: "command", command: "node docs-server.js", vars: { DOCS_KEY: "${DOCS_KEY}" } });
+  saveToolServer(store, "needs-a-key", { kind: "url", url: "https://example.com/mcp", vars: { Authorization: "Bearer ${NOT_SAVED}" } });
+  saveToolServer(store, "off-here", { kind: "command", command: "node x.js", on: false });
+  ownerSay(store, jan.id, "Which SERVERS do you have?");
+  await until(() => texts().at(-1)?.startsWith("servers:") === true, "the turn with the tool server");
+  assert.equal(texts().at(-1), "servers: docs,office key=k-12345");
+  assert.equal(store.state(jan.id).sessionId, session, "the same session after the restart");
+  const turnsNow = store.state(jan.id).turns;
+
   // The owner looks at the terminal and types into it: it is on the record as theirs.
   let seen = "";
   const view = terminals.attach(jan.id, (d) => { seen += d; })!;
@@ -97,7 +111,7 @@ test("an employee set to run as a terminal: turns, a permission question, an off
   assert.match(seen, /echo: hello from the keyboard/);
   const wakes = store.readRecord(jan.id, session).filter((e) => e.type === "wake");
   assert.match((wakes.at(-1) as { text: string }).text, /Typed into the terminal by the owner[\s\S]*hello from the keyboard/);
-  assert.equal(store.state(jan.id).turns, 5, "what the owner types is not counted as a turn of the office");
+  assert.equal(store.state(jan.id).turns, turnsNow, "what the owner types is not counted as a turn of the office");
 
   // The permission mode changed inside the terminal (Shift+Tab): the employee's level follows with the next
   // prompt, and the terminal is not started again. Plan mode is not a level: nothing changes for it.

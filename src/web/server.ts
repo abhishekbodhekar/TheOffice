@@ -2,6 +2,7 @@
 // Every route is defined in `defineRoutes` below.
 import { clearToken, hasToken, saveToken, tokenSource } from "../token.ts";
 import { dropSecret, listSecrets, saveSecret } from "../secrets.ts";
+import { PRESETS, dropToolServer, listToolServers, saveToolServer, toolServers } from "../tool-servers.ts";
 import { DEFAULT_HOUSE_RULES } from "../engine/rules.ts";
 import http from "node:http";
 import fs from "node:fs";
@@ -462,6 +463,16 @@ export class WebServer {
         change.permissions = body.permissions && body.permissions !== "office" ? body.permissions : undefined;
       }
       if (Array.isArray(body.allowedTools)) change.allowedTools = body.allowedTools.map(String);
+      if (body.toolServers && typeof body.toolServers === "object") {
+        // By server name: true or false sets it for this employee alone; null goes back to the server's own setting.
+        const known = new Set(toolServers(store).map((x) => x.name));
+        const next: Record<string, boolean> = { ...(e.toolServers ?? {}) };
+        for (const [k, val] of Object.entries(body.toolServers as Record<string, unknown>)) {
+          if (!known.has(k)) bad(`no such tool server: ${k}`);
+          if (val === null) delete next[k]; else next[k] = Boolean(val);
+        }
+        change.toolServers = Object.keys(next).length ? next : undefined;
+      }
       if ("tokensPerDay" in body) {
         // Empty goes back to the office's number for every employee.
         const n = body.tokensPerDay === null || body.tokensPerDay === "" ? undefined : Number(body.tokensPerDay);
@@ -624,6 +635,22 @@ export class WebServer {
       if (!dropSecret(store, params[0]!)) bad("no such secret");
       store.log("secret-removed", { by: "owner", name: params[0] });
       return { secrets: listSecrets(store) };
+    });
+
+    // Outside tool servers (MCP). Only the owner adds one; a terminal employee starts again to pick up a change.
+    const serversView = () => ({ servers: listToolServers(store), presets: PRESETS });
+    R("GET", "/api/tool-servers", serversView);
+    R("PUT", "/api/tool-servers/:name", ({ params, body }) => {
+      try { saveToolServer(store, params[0]!, body); } catch (e) { bad((e as Error).message); }
+      store.log("tool-server-saved", { by: "owner", name: params[0] });
+      engine.tick();
+      return serversView();
+    });
+    R("DELETE", "/api/tool-servers/:name", ({ params }) => {
+      if (!dropToolServer(store, params[0]!)) bad("no such tool server");
+      store.log("tool-server-removed", { by: "owner", name: params[0] });
+      engine.tick();
+      return serversView();
     });
 
     R("GET", "/api/settings", () => ({ defaultHouseRules: DEFAULT_HOUSE_RULES, settings: store.settings(), schedules: store.schedules(), scheduleState: store.scheduleState(), username: auth.username() }));

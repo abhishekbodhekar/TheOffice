@@ -109,7 +109,8 @@ export class ClaudeRuntime implements Runtime {
           abortController: abort,
           stderr: (d: string) => { stderrTail = (stderrTail + d).slice(-2000); },
           ...(req.resume ? { resume: req.resume } : {}),
-          ...(req.tools.length ? { mcpServers: { office: toolServer(req.tools) } } : {}),
+          ...(req.tools.length || Object.keys(req.servers).length
+            ? { mcpServers: { ...(req.servers as Record<string, any>), ...(req.tools.length ? { office: toolServer(req.tools) } : {}) } } : {}),
           additionalDirectories: req.extraDirs,
           // The office's file boundaries, before every call and at every permission level.
           hooks: {

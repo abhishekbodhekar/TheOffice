@@ -8,7 +8,9 @@ const argv = process.argv.slice(2);
 const arg = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
 const sessionId = arg("--resume") ?? arg("--session-id");
 const settings = JSON.parse(arg("--settings") ?? "{}");
-const mcp = JSON.parse(arg("--mcp-config") ?? "{}").mcpServers?.office;
+// The tool servers come as a file, as the office gives them.
+const servers = JSON.parse(fs.readFileSync(arg("--mcp-config"), "utf8")).mcpServers ?? {};
+const mcp = servers.office;
 const file = path.join(process.env.CLAUDE_CONFIG_DIR, "projects", process.env.CLAUDE_CODE_PROJECT_DIR_NAME, `${sessionId}.jsonl`);
 fs.mkdirSync(path.dirname(file), { recursive: true });
 const line = (o) => fs.appendFileSync(file, `${JSON.stringify(o)}\n`);
@@ -59,6 +61,7 @@ async function prompt(text) {
   const model = /MODEL (\S+)/.exec(text)?.[1];
   const reply = (blocks) => line({ type: "assistant", message: { id: `msg-${++n}`, ...(model ? { model } : {}), content: blocks, usage: { input_tokens: 5, output_tokens: 7, cache_read_input_tokens: 100, cache_creation_input_tokens: 0 } } });
   let said = `echo: ${text.slice(0, 60)}`;
+  if (/SERVERS/.test(text)) said = `servers: ${Object.keys(servers).sort().join(",")} key=${servers.docs?.env?.DOCS_KEY ?? ""}`;
   if (/PERMISSION/.test(text)) {
     const d = hook("PermissionRequest", { tool_name: "Bash", tool_input: { command: "docker ps" } });
     said = `permission: ${d?.hookSpecificOutput?.decision?.behavior}`;

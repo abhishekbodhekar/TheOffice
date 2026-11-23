@@ -19,6 +19,8 @@ export interface TurnRequest {
   signal: AbortSignal;
   /** Office tools this session may call. They run inside the server. */
   tools: OfficeTool[];
+  /** Outside tool servers this session starts with, by name, in the form Claude Code takes. May hold key values. */
+  servers: Record<string, Record<string, unknown>>;
   /** Other folders the session may edit, beside `cwd`. */
   extraDirs: string[];
   /** How tool calls are checked: see `OfficeSettings.permissions`. */

@@ -50,6 +50,11 @@ second Linux machine at a different path, where the manager answered from its ol
   taken out of what the command prints. Values are in a private file that is never in a backup;
   the names are, so a restored office shows which values to give again. This keeps a key out of
   the conversation by accident; it is not a wall against an employee that sets out to get it.
+- Tool servers (MCP, the Model Context Protocol): the owner adds outside tool servers in
+  Settings, as a program or an address. Each is on for everyone or off for everyone, and can be
+  set the other way per employee. A key is written as `${SECRET_NAME}` and filled in from Secrets.
+  Two are ready to add: context7 (library documentation) and playwright (a headless browser).
+  The file boundaries do not see inside a tool server, so only the owner can add one.
 - Step 7, move: `office backup`, `office restore` with a report, and one installer for
   macOS and Ubuntu/Debian (`./install.sh`, with `--restore FILE` to bring an office back
   on any machine). See `docs/install.md`.

@@ -485,6 +485,117 @@ const size = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB`
 
 // ---- the page ----
 
+interface ServerRow { name: string; kind: "command" | "url"; command: string[]; url: string; vars: Record<string, string>; note: string; on: boolean; missing: string[] }
+interface ServersView { servers: ServerRow[]; presets: { name: string; note: string; kind: "command"; command: string }[] }
+const quote = (w: string) => (/[\s"']/.test(w) ? JSON.stringify(w) : w);
+
+/** Outside tool servers (MCP): added by the owner, on for everyone or set per employee. */
+function ToolServersBox({ floor, refresh }: { floor: Floor; refresh: () => Promise<void> }) {
+  const [view, setView] = useState<ServersView | null>(null);
+  const [name, setName] = useState("");
+  const [kind, setKind] = useState<"command" | "url">("command");
+  const [line, setLine] = useState("");
+  const [vars, setVars] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const load = useCallback(async () => {
+    try { setView(await api.get<ServersView>("/api/tool-servers")); } catch (e) { setError(`Could not list the tool servers: ${errorText(e)}`); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  const run = async (fn: () => Promise<unknown>, done?: () => void) => {
+    setBusy(true);
+    setError("");
+    try { const r = await fn(); if (r && typeof r === "object" && "servers" in r) setView(r as ServersView); else await refresh(); done?.(); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  };
+  const fill = (r: { name: string; kind: "command" | "url"; note: string; command: string | string[]; url?: string; vars?: Record<string, string> }) => {
+    setName(r.name); setKind(r.kind); setNote(r.note);
+    setLine(r.kind === "url" ? r.url ?? "" : Array.isArray(r.command) ? r.command.map(quote).join(" ") : r.command);
+    setVars(Object.entries(r.vars ?? {}).map(([k, v]) => `${k}=${v}`).join("\n"));
+  };
+  const save = () => {
+    const pairs: Record<string, string> = {};
+    for (const l of vars.split("\n").map((x) => x.trim()).filter(Boolean)) {
+      const at = l.indexOf("=");
+      if (at < 1) { setError(`"${l}" is not NAME=value`); return; }
+      pairs[l.slice(0, at).trim()] = l.slice(at + 1).trim();
+    }
+    void run(() => api.put(`/api/tool-servers/${encodeURIComponent(name.trim())}`, { kind, ...(kind === "url" ? { url: line } : { command: line }), vars: pairs, note }), () => { setName(""); setLine(""); setVars(""); setNote(""); });
+  };
+  const people = floor.employees.filter((e) => e.kind !== "temp");
+  const onFor = (e: Floor["employees"][number], r: ServerRow) => e.toolServers?.[r.name] ?? r.on;
+  const unused = (view?.presets ?? []).filter((p) => !view!.servers.some((r) => r.name === p.name));
+  return (
+    <div>
+      <p className="help">
+        A tool server gives employees tools made by others: current library documentation, a browser, a service's API. Only you can add one.
+        A key it needs is written as <code>{"${SECRET_NAME}"}</code> and filled in from Secrets above. An employee that runs as a terminal starts again to pick up a change.
+        The office's file boundaries do not see inside a tool server: one that reads or writes files reaches wherever its own program can. Add only servers you trust.
+      </p>
+      {view && view.servers.map((r) => (
+        <div key={r.name} className="form">
+          <p>
+            <span className={`dot ${r.on && !r.missing.length ? "idle" : "stopped"}`} aria-hidden="true" /> <strong>{r.name}</strong>{r.note ? `: ${r.note}` : ""}{" "}
+            <code>{r.kind === "url" ? r.url : r.command.map(quote).join(" ")}</code>
+            {r.missing.length > 0 && <span className="error"> Not started: no value for {r.missing.join(", ")} in Secrets.</span>}
+          </p>
+          <div className="form-actions">
+            <button type="button" disabled={busy} onClick={() => void run(() => api.put(`/api/tool-servers/${encodeURIComponent(r.name)}`, { kind: r.kind, command: r.command, url: r.url, vars: r.vars, note: r.note, on: !r.on }))}>{r.on ? "On for everyone: switch off" : "Off for everyone: switch on"}</button>
+            <button type="button" disabled={busy} onClick={() => fill(r)}>Change</button>
+            <button type="button" className="danger" disabled={busy} onClick={() => { if (window.confirm(`Remove the tool server ${r.name}?`)) void run(() => api.del(`/api/tool-servers/${encodeURIComponent(r.name)}`)); }}>Remove</button>
+          </div>
+          <details>
+            <summary>Per employee ({people.filter((e) => onFor(e, r)).length} of {people.length} have it)</summary>
+            {people.map((e) => (
+              <label key={e.id} className="check">
+                <input type="checkbox" checked={onFor(e, r)} disabled={busy} onChange={(ev) => void run(() => api.patch(`/api/employees/${encodeURIComponent(e.id)}`, { toolServers: { [r.name]: ev.target.checked === r.on ? null : ev.target.checked } }))} />{" "}
+                {e.name}{e.toolServers?.[r.name] !== undefined && <span className="muted"> (set for this employee)</span>}
+              </label>
+            ))}
+          </details>
+        </div>
+      ))}
+      {view && view.servers.length === 0 && <p>No tool servers are added.</p>}
+      {unused.length > 0 && (
+        <p>
+          Ready to add:{" "}
+          {unused.map((p) => <button key={p.name} type="button" disabled={busy} title={p.note} onClick={() => fill(p)}>{p.name}</button>)}
+          <span className="help"> Fills the form below; nothing is added until you save.</span>
+        </p>
+      )}
+      <form className="form" onSubmit={(e) => { e.preventDefault(); save(); }}>
+        <label>
+          Name
+          <input value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" placeholder="context7" />
+        </label>
+        <label>
+          Kind
+          <select value={kind} onChange={(e) => setKind(e.target.value === "url" ? "url" : "command")}>
+            <option value="command">A program the session starts</option>
+            <option value="url">An address the session calls</option>
+          </select>
+        </label>
+        <label>
+          {kind === "url" ? "Address" : "Command"}
+          <input value={line} onChange={(e) => setLine(e.target.value)} autoComplete="off" placeholder={kind === "url" ? "https://example.com/mcp" : "npx -y @upstash/context7-mcp"} />
+        </label>
+        <label>
+          {kind === "url" ? "Headers" : "Environment"} (one NAME=value per line)
+          <textarea rows={2} value={vars} onChange={(e) => setVars(e.target.value)} placeholder={kind === "url" ? "Authorization=Bearer ${SERVICE_KEY}" : "API_KEY=${SERVICE_KEY}"} />
+        </label>
+        <label>
+          What it is for
+          <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} />
+        </label>
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="form-actions">
+          <button className="primary" type="submit" disabled={busy || !name.trim() || !line.trim()}>Save the tool server</button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 interface SecretRow { name: string; note: string; savedAt: string; set: boolean }
 
 /** Keys and passwords the employees use by name and never see. */
@@ -628,6 +739,11 @@ export function SettingsPage({ floor, tick, refresh }: { floor: Floor; tick: num
       <section>
         <h2>Secrets</h2>
         <SecretsBox />
+      </section>
+
+      <section>
+        <h2>Tool servers</h2>
+        <ToolServersBox floor={floor} refresh={refresh} />
       </section>
 
       <section>

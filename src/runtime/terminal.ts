@@ -388,7 +388,9 @@ export class TerminalRuntime implements Runtime {
   // ---- starting and stopping a terminal ----
 
   private launchKey(spec: SessionSpec): string {
-    return JSON.stringify([spec.cwd, spec.model, [...spec.allowedTools].sort(), spec.standing, spec.extraDirs, spec.permissions, spec.tools.map((x) => x.name)]);
+    // The servers may hold key values: only their fingerprint is kept.
+    const servers = crypto.createHash("sha256").update(JSON.stringify(spec.servers)).digest("hex");
+    return JSON.stringify([spec.cwd, spec.model, [...spec.allowedTools].sort(), spec.standing, spec.extraDirs, spec.permissions, spec.tools.map((x) => x.name), servers]);
   }
 
   /** Claude Code asks a person a few things on its first start in a folder. The office has answered them. */
@@ -431,14 +433,20 @@ export class TerminalRuntime implements Runtime {
         PreToolUse: [{ matcher: "Bash|Read|Write|Edit|MultiEdit|NotebookEdit|Glob|Grep", hooks: [{ type: "command", command: hookCmd }] }],
       },
     };
-    const mcp = { mcpServers: { office: { command: process.execPath, args: [this.client, "mcp"], env: bridgeEnv } } };
+    const mcp = { mcpServers: { ...spec.servers, office: { command: process.execPath, args: [this.client, "mcp"], env: bridgeEnv } } };
+    // Given as a file, not on the command line: an outside server's settings may hold a key, and a command line can be read by any program.
+    // The file is in the office's own Claude folder, which no employee may read.
+    const mcpFile = path.join(spec.configDir, `.office-servers-${id}.json`);
+    fs.mkdirSync(spec.configDir, { recursive: true });
+    fs.writeFileSync(mcpFile, JSON.stringify(mcp), { mode: 0o600 });
+    fs.chmodSync(mcpFile, 0o600);
     const args = [
       ...(this.opts.binArgs ?? []),
       ...(spec.resume ? ["--resume", spec.resume] : ["--session-id", sessionId]),
       "--model", spec.model,
       "--append-system-prompt", spec.standing,
       "--settings", JSON.stringify(settings),
-      "--mcp-config", JSON.stringify(mcp), "--strict-mcp-config",
+      "--mcp-config", mcpFile, "--strict-mcp-config",
       // Claude Code refuses to skip permissions when run by root: there the office answers every question itself, with yes.
       ...(spec.permissions === "all" && !AS_ROOT ? ["--dangerously-skip-permissions"]
         : ["--permission-mode", spec.permissions === "auto" ? "auto" : "acceptEdits", ...(spec.allowedTools.length ? ["--allowedTools", spec.allowedTools.join(",")] : [])]),

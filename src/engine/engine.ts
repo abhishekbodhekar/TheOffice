@@ -15,6 +15,7 @@ import { digest, floorMoved, heartbeatDue } from "./heartbeat.ts";
 import { BASE_TOOLS, askPermission, commandRules, levelFor } from "./permissions.ts";
 import { boundary } from "./boundary.ts";
 import { Budget } from "./budget.ts";
+import { serversFor } from "../tool-servers.ts";
 import { upkeep } from "./upkeep.ts";
 import path from "node:path";
 import { CLEAR_TEXT, KEEP_NOTE, TurnGuard, guardNotice, type Trip } from "./guard.ts";
@@ -395,8 +396,10 @@ export class Engine {
   private spec(emp: Employee, resume: string | null, work = ensureWorkspace(this.store, emp), tools = [...officeTools(this.store, emp), ...teamTools(this.store, emp)]): SessionSpec {
     const store = this.store;
     const level = levelFor(store, emp);
+    const servers = serversFor(store, emp);
     return {
       employeeId: emp.id,
+      servers,
       runtime: emp.runtime ?? "sdk",
       cwd: work.cwd,
       extraDirs: work.cwd === store.employeeDir(emp.id) ? [] : [store.employeeDir(emp.id)],
@@ -411,7 +414,7 @@ export class Engine {
       configDir: store.claudeHome(),
       resume,
       model: emp.model,
-      allowedTools: [...new Set([...BASE_TOOLS, ...commandRules(store.settings().allowedCommands), ...tools.map((t) => toolId(t.name)), ...emp.allowedTools])],
+      allowedTools: [...new Set([...BASE_TOOLS, ...commandRules(store.settings().allowedCommands), ...tools.map((t) => toolId(t.name)), ...Object.keys(servers).map((n) => `mcp__${n}`), ...emp.allowedTools])],
       tools,
       standing: this.standing(emp),
     };
