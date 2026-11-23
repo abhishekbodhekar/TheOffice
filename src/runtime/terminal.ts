@@ -390,7 +390,7 @@ export class TerminalRuntime implements Runtime {
   private launchKey(spec: SessionSpec): string {
     // The servers may hold key values: only their fingerprint is kept.
     const servers = crypto.createHash("sha256").update(JSON.stringify(spec.servers)).digest("hex");
-    return JSON.stringify([spec.cwd, spec.model, [...spec.allowedTools].sort(), spec.standing, spec.extraDirs, spec.permissions, spec.tools.map((x) => x.name), servers]);
+    return JSON.stringify([spec.cwd, spec.model, [...spec.allowedTools].sort(), spec.standing, spec.extraDirs, spec.permissions, spec.tools.map((x) => x.name), servers, [...spec.skillsOff].sort()]);
   }
 
   /** Claude Code asks a person a few things on its first start in a folder. The office has answered them. */
@@ -426,6 +426,8 @@ export class TerminalRuntime implements Runtime {
     const hookCmd = `${shq(process.execPath)} ${shq(this.client)} hook`;
     const hook = (extra: Record<string, unknown> = {}) => [{ hooks: [{ type: "command", command: hookCmd, ...extra }] }];
     const settings = {
+      // Skills the owner switched off for this employee.
+      ...(spec.skillsOff.length ? { permissions: { deny: spec.skillsOff.map((n) => `Skill(${n})`) } } : {}),
       hooks: {
         SessionStart: hook(), UserPromptSubmit: hook(), Stop: hook(), StopFailure: hook(), PreCompact: hook(), PostCompact: hook(),
         PermissionRequest: hook({ timeout: 24 * 3600 }), // waits for the owner

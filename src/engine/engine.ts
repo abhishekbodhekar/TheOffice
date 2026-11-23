@@ -16,6 +16,7 @@ import { BASE_TOOLS, askPermission, commandRules, levelFor } from "./permissions
 import { boundary } from "./boundary.ts";
 import { Budget } from "./budget.ts";
 import { serversFor } from "../tool-servers.ts";
+import { skillsOffFor, syncSkills } from "../skills.ts";
 import { upkeep } from "./upkeep.ts";
 import path from "node:path";
 import { CLEAR_TEXT, KEEP_NOTE, TurnGuard, guardNotice, type Trip } from "./guard.ts";
@@ -106,6 +107,8 @@ export class Engine {
 
   start(): void {
     this.stopping = false;
+    // Claude Code's skills folder is made again from the office's set: a new version's starters and a restored office's own.
+    try { syncSkills(this.store); } catch (e) { this.store.log("skills-problem", { error: String((e as Error)?.message ?? e).slice(0, 300) }); }
     const n = this.recover();
     this.store.log("server-start", { run: this.serverRunId, recovered: n });
     // One round that throws (a full disk, a damaged file) must not end the server: say so and try again next round.
@@ -400,6 +403,7 @@ export class Engine {
     return {
       employeeId: emp.id,
       servers,
+      skillsOff: skillsOffFor(store, emp),
       runtime: emp.runtime ?? "sdk",
       cwd: work.cwd,
       extraDirs: work.cwd === store.employeeDir(emp.id) ? [] : [store.employeeDir(emp.id)],

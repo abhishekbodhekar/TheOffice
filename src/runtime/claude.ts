@@ -104,7 +104,9 @@ export class ClaudeRuntime implements Runtime {
           ...(req.permissions === "all" && !AS_ROOT ? { permissionMode: "bypassPermissions" as const, allowDangerouslySkipPermissions: true }
             : { permissionMode: req.permissions === "auto" ? "auto" as const : "acceptEdits" as const }),
           allowedTools: req.allowedTools,
-          settingSources: [],
+          // "user" is the office's own Claude Code folder, where its skills are. The project's own settings are not read.
+          settingSources: ["user"],
+          disallowedTools: req.skillsOff.map((n) => `Skill(${n})`),
           systemPrompt: { type: "preset", preset: "claude_code", append: req.standing },
           abortController: abort,
           stderr: (d: string) => { stderrTail = (stderrTail + d).slice(-2000); },

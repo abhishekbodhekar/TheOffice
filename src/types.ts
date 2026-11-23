@@ -16,6 +16,8 @@ export interface Employee {
   permissions?: PermissionLevel;
   /** This employee's own token budget for 24 hours. Unset: the office's number for every employee. 0: no limit. */
   tokensPerDay?: number;
+  /** Skills set for this employee alone, by name: on or off. A name not here follows the skill's own setting. */
+  skills?: Record<string, boolean>;
   /** Outside tool servers set for this employee alone, by name: on or off. A name not here follows the server's own setting. */
   toolServers?: Record<string, boolean>;
   model: string;

@@ -84,6 +84,8 @@ function sensitive(file: string): boolean {
 function fileVerdict(store: Store, emp: Employee, file: string, write: boolean): Verdict {
   // Claude Code keeps a session's own long tool results and transcript in its folder there, and tells the session to read them.
   if (!write && inside(path.join(store.claudeHome(), "projects", emp.id), file)) return { kind: "pass" };
+  // Skills live in Claude Code's folder, and a skill may tell the session to read a file that came with it.
+  if (!write && inside(path.join(store.claudeHome(), "skills"), file)) return { kind: "pass" };
   if (secrets(store).some((s) => inside(s, file))) return deny("that path holds the office's login or keys.");
   if (ownDirs(store, emp).some((d) => inside(d, file))) return { kind: "pass" };
   if (inside(store.root, file)) {

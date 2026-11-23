@@ -55,6 +55,10 @@ second Linux machine at a different path, where the manager answered from its ol
   set the other way per employee. A key is written as `${SECRET_NAME}` and filled in from Secrets.
   Two are ready to add: context7 (library documentation) and playwright (a headless browser).
   The file boundaries do not see inside a tool server, so only the owner can add one.
+- Skills: instruction packs an employee opens when a job fits one. Six come with the office
+  (`skills/`: office, spec, review, browser-check, release-check, audit); the owner adds, changes
+  and removes their own in Settings, and switches any skill off for everyone or for one employee.
+  The owner's own are in the data folder and so in every backup.
 - Step 7, move: `office backup`, `office restore` with a report, and one installer for
   macOS and Ubuntu/Debian (`./install.sh`, with `--restore FILE` to bring an office back
   on any machine). See `docs/install.md`.

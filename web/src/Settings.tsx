@@ -485,6 +485,81 @@ const size = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB`
 
 // ---- the page ----
 
+interface SkillRow { name: string; description: string; source: "starter" | "own"; replacesStarter: boolean; on: boolean; text: string }
+const NEW_SKILL = (name: string) => `---\nname: ${name || "my-skill"}\ndescription: What it does, and when an employee should use it.\n---\n# Title\n\nThe steps, in order.\n`;
+
+/** Skills: instruction packs an employee loads when a job fits. The starters come with the office; the owner adds more. */
+function SkillsBox({ floor, refresh }: { floor: Floor; refresh: () => Promise<void> }) {
+  const [rows, setRows] = useState<SkillRow[] | null>(null);
+  const [name, setName] = useState("");
+  const [text, setText] = useState("");
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const load = useCallback(async () => {
+    try { setRows((await api.get<{ skills: SkillRow[] }>("/api/skills")).skills); } catch (e) { setError(`Could not list the skills: ${errorText(e)}`); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  const run = async (fn: () => Promise<unknown>, done?: () => void) => {
+    setBusy(true);
+    setError("");
+    try { const r = await fn(); if (r && typeof r === "object" && "skills" in r) setRows((r as { skills: SkillRow[] }).skills); else await refresh(); done?.(); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  };
+  const people = floor.employees.filter((e) => e.kind !== "temp");
+  const onFor = (e: Floor["employees"][number], r: SkillRow) => e.skills?.[r.name] ?? r.on;
+  const at = (n: string) => `/api/skills/${encodeURIComponent(n)}`;
+  return (
+    <div>
+      <p className="help">
+        A skill is a page of instructions for one kind of job. Claude Code shows each employee the names and descriptions, and the employee opens the one that fits.
+        The starters come with the office; changing one makes it your own, and removing your own brings the starter back. An employee that runs as a terminal starts again to pick up a switch.
+      </p>
+      {rows && rows.map((r) => (
+        <div key={r.name} className="form">
+          <p>
+            <span className={`dot ${r.on ? "idle" : "stopped"}`} aria-hidden="true" /> <strong>{r.name}</strong>{" "}
+            <span className="tag">{r.source === "starter" ? "starter" : r.replacesStarter ? "yours, in place of the starter" : "yours"}</span> {r.description}
+          </p>
+          <div className="form-actions">
+            <button type="button" disabled={busy} onClick={() => void run(() => api.put(at(r.name), { on: !r.on }))}>{r.on ? "On for everyone: switch off" : "Off for everyone: switch on"}</button>
+            <button type="button" disabled={busy} onClick={() => { setName(r.name); setText(r.text); setOpen(true); }}>Read or change</button>
+            {r.source === "own" && <button type="button" className="danger" disabled={busy} onClick={() => { if (window.confirm(r.replacesStarter ? `Remove your ${r.name}? The starter comes back.` : `Remove the skill ${r.name}?`)) void run(() => api.del(at(r.name))); }}>Remove</button>}
+          </div>
+          <details>
+            <summary>Per employee ({people.filter((e) => onFor(e, r)).length} of {people.length} have it)</summary>
+            {people.map((e) => (
+              <label key={e.id} className="check">
+                <input type="checkbox" checked={onFor(e, r)} disabled={busy} onChange={(ev) => void run(() => api.patch(`/api/employees/${encodeURIComponent(e.id)}`, { skills: { [r.name]: ev.target.checked === r.on ? null : ev.target.checked } }))} />{" "}
+                {e.name}{e.skills?.[r.name] !== undefined && <span className="muted"> (set for this employee)</span>}
+              </label>
+            ))}
+          </details>
+        </div>
+      ))}
+      {error && <p className="error" role="alert">{error}</p>}
+      {!open && <div className="form-actions"><button type="button" onClick={() => { setName(""); setText(NEW_SKILL("")); setOpen(true); }}>Add a skill</button></div>}
+      {open && (
+        <form className="form" onSubmit={(e) => { e.preventDefault(); void run(() => api.put(at(name.trim()), { text }), () => setOpen(false)); }}>
+          <label>
+            Name
+            <input value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" placeholder="deploy-check" />
+            <span className="help">Small letters, digits and hyphens. It must be the same as the <code>name:</code> line in the text.</span>
+          </label>
+          <label>
+            The skill (SKILL.md)
+            <textarea rows={18} value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} />
+            <span className="help">The description decides when an employee reaches for it: say what it does and when to use it.</span>
+          </label>
+          <div className="form-actions">
+            <button className="primary" type="submit" disabled={busy || !name.trim() || !text.trim()}>Save the skill</button>
+            <button type="button" disabled={busy} onClick={() => setOpen(false)}>Close</button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
+
 interface ServerRow { name: string; kind: "command" | "url"; command: string[]; url: string; vars: Record<string, string>; note: string; on: boolean; missing: string[] }
 interface ServersView { servers: ServerRow[]; presets: { name: string; note: string; kind: "command"; command: string }[] }
 const quote = (w: string) => (/[\s"']/.test(w) ? JSON.stringify(w) : w);
@@ -739,6 +814,11 @@ export function SettingsPage({ floor, tick, refresh }: { floor: Floor; tick: num
       <section>
         <h2>Secrets</h2>
         <SecretsBox />
+      </section>
+
+      <section>
+        <h2>Skills</h2>
+        <SkillsBox floor={floor} refresh={refresh} />
       </section>
 
       <section>

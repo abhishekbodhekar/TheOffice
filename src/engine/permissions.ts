@@ -4,7 +4,7 @@ import type { Store } from "../store/store.ts";
 import type { Employee, PermissionLevel, PermissionRequest } from "../types.ts";
 import { boundary } from "./boundary.ts";
 
-export const BASE_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"];
+export const BASE_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "Skill"];
 
 export function commandRules(commands: string[]): string[] {
   return commands.map((c) => `Bash(${c}:*)`);

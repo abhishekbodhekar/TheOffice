@@ -2,6 +2,7 @@
 // Every route is defined in `defineRoutes` below.
 import { clearToken, hasToken, saveToken, tokenSource } from "../token.ts";
 import { dropSecret, listSecrets, saveSecret } from "../secrets.ts";
+import { dropSkill, listSkills, saveSkill, setSkillOn, syncSkills } from "../skills.ts";
 import { PRESETS, dropToolServer, listToolServers, saveToolServer, toolServers } from "../tool-servers.ts";
 import { DEFAULT_HOUSE_RULES } from "../engine/rules.ts";
 import http from "node:http";
@@ -463,6 +464,16 @@ export class WebServer {
         change.permissions = body.permissions && body.permissions !== "office" ? body.permissions : undefined;
       }
       if (Array.isArray(body.allowedTools)) change.allowedTools = body.allowedTools.map(String);
+      if (body.skills && typeof body.skills === "object") {
+        // By skill name: true or false sets it for this employee alone; null goes back to the skill's own setting.
+        const known = new Set(listSkills(store).map((x) => x.name));
+        const next: Record<string, boolean> = { ...(e.skills ?? {}) };
+        for (const [k, val] of Object.entries(body.skills as Record<string, unknown>)) {
+          if (!known.has(k)) bad(`no such skill: ${k}`);
+          if (val === null) delete next[k]; else next[k] = Boolean(val);
+        }
+        change.skills = Object.keys(next).length ? next : undefined;
+      }
       if (body.toolServers && typeof body.toolServers === "object") {
         // By server name: true or false sets it for this employee alone; null goes back to the server's own setting.
         const known = new Set(toolServers(store).map((x) => x.name));
@@ -635,6 +646,28 @@ export class WebServer {
       if (!dropSecret(store, params[0]!)) bad("no such secret");
       store.log("secret-removed", { by: "owner", name: params[0] });
       return { secrets: listSecrets(store) };
+    });
+
+    // Skills: the starters that came with the office and the owner's own. Changed here, then copied to Claude Code's folder.
+    const skillsView = () => ({ skills: listSkills(store) });
+    R("GET", "/api/skills", skillsView);
+    R("PUT", "/api/skills/:name", ({ params, body }) => {
+      const name = params[0]!;
+      if (typeof body.text === "string") {
+        try { saveSkill(store, name, body.text); } catch (e) { bad((e as Error).message); }
+      } else if (!listSkills(store).some((x) => x.name === name)) bad("no such skill");
+      if ("on" in body) setSkillOn(store, name, Boolean(body.on));
+      syncSkills(store);
+      store.log("skill-saved", { by: "owner", name });
+      engine.tick();
+      return skillsView();
+    });
+    R("DELETE", "/api/skills/:name", ({ params }) => {
+      if (!dropSkill(store, params[0]!)) bad("no such skill of your own; a starter can only be switched off");
+      syncSkills(store);
+      store.log("skill-removed", { by: "owner", name: params[0] });
+      engine.tick();
+      return skillsView();
     });
 
     // Outside tool servers (MCP). Only the owner adds one; a terminal employee starts again to pick up a change.

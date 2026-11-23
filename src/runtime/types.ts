@@ -21,6 +21,8 @@ export interface TurnRequest {
   tools: OfficeTool[];
   /** Outside tool servers this session starts with, by name, in the form Claude Code takes. May hold key values. */
   servers: Record<string, Record<string, unknown>>;
+  /** Skills this session may not use, by name. Every other skill in Claude Code's folder is open to it. */
+  skillsOff: string[];
   /** Other folders the session may edit, beside `cwd`. */
   extraDirs: string[];
   /** How tool calls are checked: see `OfficeSettings.permissions`. */
