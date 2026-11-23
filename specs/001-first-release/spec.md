@@ -98,6 +98,9 @@ and an employee sent a PDF and a screenshot answers a question about each.
 
 ### 3.6 Back up and move
 - Run one command to make a backup file of the whole office.
+- The office's own backups folder keeps the newest backups, up to the number in
+  Settings (7 unless changed, never fewer than 1); older ones are deleted after
+  each new backup, whoever made it. A backup written elsewhere is never deleted.
 - On another Linux machine: install The Office, run one command to restore the
   file, enter the Claude login token once, and start.
 - Read a restore report that says what came back and whether anything is missing.

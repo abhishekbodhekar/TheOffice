@@ -536,7 +536,7 @@ export class WebServer {
       if (!set.backupEveryHours || this.backingUp) return;
       const dir = store.p("backups");
       let names: string[] = [];
-      // Only the backups this schedule made are counted and pruned; the owner's own are never touched.
+      // The schedule looks at the age of its own backups only. How many are kept is settled by backup() itself.
       try { names = fs.readdirSync(dir).filter((n) => /^office-auto-[\w.-]+\.tar\.gz$/.test(n)); } catch { /* none yet */ }
       const times = names.map((n) => ({ n, t: fs.statSync(path.join(dir, n)).mtimeMs })).sort((a, b) => b.t - a.t);
       const age = Date.now() - (times[0]?.t ?? 0);
@@ -547,7 +547,6 @@ export class WebServer {
       backup(store, { pidStarted, out: path.join(dir, `office-auto-${stamp}.tar.gz`) })
         .then((r) => {
           store.log("backup-scheduled", { file: path.basename(r.file) });
-          for (const old of times.slice(Math.max(0, set.backupsKeep - 1))) fs.rmSync(path.join(dir, old.n), { force: true });
         })
         .catch((e) => store.log("backup-failed", { error: String(e?.message ?? e).slice(0, 300) }))
         .finally(() => { this.backingUp = false; });

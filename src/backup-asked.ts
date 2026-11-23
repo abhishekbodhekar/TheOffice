@@ -1,6 +1,6 @@
 // The backup an employee asked for with the backup_request tool. Made by the server when the asker's turn is over
-// and the floor is quiet, or after a wait when it never is. It counts as one of the office's own backups, so it is
-// pruned with the scheduled ones. It runs whether or not the browser pages are switched on.
+// and the floor is quiet, or after a wait when it never is. Like every backup in the office's folder it counts toward
+// the number kept. It runs whether or not the browser pages are switched on.
 import fs from "node:fs";
 import path from "node:path";
 import { backup } from "./backup.ts";
@@ -26,9 +26,6 @@ export function askedBackup(store: Store, engine: { runningIds(): string[]; tick
   return backup(store, { pidStarted, out: path.join(dir, `office-auto-${stamp}.tar.gz`) })
     .then((r) => {
       store.log("backup-asked-made", { file: path.basename(r.file), by: req.by });
-      // The office's own backups (scheduled, or asked for with the tool) are kept up to the number in Settings.
-      const mine = fs.readdirSync(dir).filter((n) => /^office-auto-[\w.-]+\.tar\.gz$/.test(n)).map((n) => ({ n, t: fs.statSync(path.join(dir, n)).mtimeMs })).sort((x, y) => y.t - x.t);
-      for (const old of mine.slice(Math.max(1, store.settings().backupsKeep))) fs.rmSync(path.join(dir, old.n), { force: true });
       const c = r.manifest.counts;
       tell(`The backup you asked for is made: ${r.file} (${Math.max(1, Math.round(fs.statSync(r.file).size / 1024))} KB; ${c.employees} employees, ${c.messages} messages, ${c.tasks} tasks, ${c.files} files).` +
         `${r.manifest.interrupted.length ? ` ${r.manifest.interrupted.length} running turn(s) were cut for it and carry on by themselves.` : ""} Tell whoever asked you for it. The owner can download it in Settings.`);

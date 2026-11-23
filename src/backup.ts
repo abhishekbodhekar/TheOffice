@@ -160,6 +160,11 @@ export async function backup(store: Store, opts: BackupOptions): Promise<{ file:
     }
     store.log("backup", { file: path.basename(out), files: files.length, bytes, interrupted });
     say(`Backup written: ${out} (${files.length} files, ${(bytes / 1e6).toFixed(1)} MB before packing).`);
+    // A backup written into the office's own folder counts toward the number kept; one written elsewhere does not.
+    if (path.dirname(out) === path.resolve(store.p("backups"))) {
+      const removed = pruneBackups(store);
+      if (removed.length) say(`Removed ${removed.length} older backup(s); the newest ${keepCount(store)} are kept (Settings, "Backups kept").`);
+    }
     return { file: out, manifest };
   } finally {
     if (live) {
@@ -167,6 +172,26 @@ export async function backup(store: Store, opts: BackupOptions): Promise<{ file:
       say("Turns are running again.");
     }
   }
+}
+
+function keepCount(store: Store): number {
+  const n = Math.floor(Number(store.settings().backupsKeep));
+  return Number.isFinite(n) && n >= 1 ? n : 1;
+}
+
+/**
+ * Keeps the newest backups in the office's own backups folder, up to the number in Settings, and deletes the
+ * older ones: every backup there, whoever made it. A backup written to another place with --out is never touched.
+ */
+export function pruneBackups(store: Store): string[] {
+  const dir = store.p("backups");
+  let names: string[] = [];
+  try { names = fs.readdirSync(dir).filter((n) => /^[\w.-]+\.tar\.gz$/.test(n)); } catch { return []; }
+  const byAge = names.map((n) => ({ n, t: fs.statSync(path.join(dir, n)).mtimeMs })).sort((x, y) => y.t - x.t || y.n.localeCompare(x.n));
+  const old = byAge.slice(keepCount(store)).map((x) => x.n);
+  for (const n of old) fs.rmSync(path.join(dir, n), { force: true });
+  if (old.length) store.log("backups-pruned", { removed: old, kept: keepCount(store) });
+  return old;
 }
 
 export interface RestoreReport {

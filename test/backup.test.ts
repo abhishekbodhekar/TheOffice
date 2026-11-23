@@ -244,3 +244,41 @@ test("a backup made on a Mac restores on Linux: the hidden companion files tar a
   const left = execFileSync("find", [target, "-name", "._*"], { encoding: "utf8" }).trim();
   assert.equal(left, "", "no companion file is left");
 });
+
+test("only the newest backups are kept in the office's folder, up to the number in Settings; one written elsewhere is left alone", async () => {
+  const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "office-keep-")));
+  store.init();
+  store.addEmployee({ name: "Pam", role: "Builder" });
+  store.saveSettings({ ...store.settings(), backupsKeep: 2 });
+  const dir = store.p("backups");
+  const names = () => fs.readdirSync(dir).filter((n) => n.endsWith(".tar.gz")).sort();
+  const age = (file: string, minutesAgo: number) => { const t = new Date(Date.now() - minutesAgo * 60_000); fs.utimesSync(file, t, t); };
+
+  // An old scheduled backup and an old one the owner made: both count.
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "office-auto-20260101T000000Z.tar.gz"), "old scheduled");
+  fs.writeFileSync(path.join(dir, "office-2026-01-02T00-00-00-000Z.tar.gz"), "old own");
+  fs.writeFileSync(path.join(dir, "notes.txt"), "not a backup");
+  age(path.join(dir, "office-auto-20260101T000000Z.tar.gz"), 300);
+  age(path.join(dir, "office-2026-01-02T00-00-00-000Z.tar.gz"), 200);
+
+  // One written elsewhere removes nothing.
+  const outside = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "office-out-")), "mine.tar.gz");
+  await backup(store, { out: outside, pidStarted: () => null });
+  assert.equal(names().length, 2);
+  assert.ok(fs.existsSync(outside));
+
+  // A new one in the folder: three there, two kept, the oldest goes.
+  const said: string[] = [];
+  const first = await backup(store, { pidStarted: () => null, say: (l) => { said.push(l); } });
+  assert.deepEqual(names(), ["office-2026-01-02T00-00-00-000Z.tar.gz", path.basename(first.file)].sort());
+  assert.ok(said.some((l) => /Removed 1 older backup\(s\); the newest 2 are kept/.test(l)));
+  assert.ok(fs.existsSync(path.join(dir, "notes.txt")), "a file that is not a backup is never removed");
+
+  // And again: the owner's old one goes too. The newest is always kept, even with a senseless number.
+  age(first.file, 5);
+  store.saveSettings({ ...store.settings(), backupsKeep: 0 });
+  const second = await backup(store, { pidStarted: () => null });
+  assert.deepEqual(names(), [path.basename(second.file)]);
+  assert.ok(fs.existsSync(outside));
+});
