@@ -36,7 +36,8 @@ const GROUPS: { title: string; fields: Field[] }[] = [
   ] },
   { title: "Notes and tasks", fields: [
     { key: "handoffKeep", label: "Sections kept in handoff.md", help: "Older sections move, word for word, to handoff-archive.md in the employee's folder." },
-    { key: "memoryCapKb", label: "Largest memory.md (KB)", help: "Past this, the oldest notes move, word for word, to memory-archive.md. The Rules section never moves." },
+    { key: "memoryCapKb", label: "Largest memory.md, Rules not counted (KB)", help: "Past this, the oldest notes move, word for word, to memory-archive.md. The Rules section never moves." },
+    { key: "rulesCapKb", label: "Largest Rules part (KB)", help: "Rules are read at the start of every session and are never moved. Past this, the employee is told once a day to tidy them." },
     { key: "taskDoneKeepDays", label: "Done tasks stay on the list (days)" },
   ] },
   { title: "Backups on a schedule", fields: [
@@ -528,7 +529,7 @@ function SkillsBox({ floor, refresh }: { floor: Floor; refresh: () => Promise<vo
           <details>
             <summary>Per employee ({people.filter((e) => onFor(e, r)).length} of {people.length} have it)</summary>
             {people.map((e) => (
-              <label key={e.id} className="check">
+              <label key={e.id} className="tick">
                 <input type="checkbox" checked={onFor(e, r)} disabled={busy} onChange={(ev) => void run(() => api.patch(`/api/employees/${encodeURIComponent(e.id)}`, { skills: { [r.name]: ev.target.checked === r.on ? null : ev.target.checked } }))} />{" "}
                 {e.name}{e.skills?.[r.name] !== undefined && <span className="muted"> (set for this employee)</span>}
               </label>
@@ -622,7 +623,7 @@ function ToolServersBox({ floor, refresh }: { floor: Floor; refresh: () => Promi
           <details>
             <summary>Per employee ({people.filter((e) => onFor(e, r)).length} of {people.length} have it)</summary>
             {people.map((e) => (
-              <label key={e.id} className="check">
+              <label key={e.id} className="tick">
                 <input type="checkbox" checked={onFor(e, r)} disabled={busy} onChange={(ev) => void run(() => api.patch(`/api/employees/${encodeURIComponent(e.id)}`, { toolServers: { [r.name]: ev.target.checked === r.on ? null : ev.target.checked } }))} />{" "}
                 {e.name}{e.toolServers?.[r.name] !== undefined && <span className="muted"> (set for this employee)</span>}
               </label>

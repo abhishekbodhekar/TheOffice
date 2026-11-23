@@ -8,7 +8,7 @@ import { Store } from "../src/store/store.ts";
 import { Engine } from "../src/engine/engine.ts";
 import { FakeRuntime } from "../src/runtime/fake.ts";
 import { ownerSay, sendMessage } from "../src/engine/mail.ts";
-import { searchNotes, trimHandoff, trimMemory } from "../src/engine/upkeep.ts";
+import { checkRules, lastCompactSummary, rulesBytes, searchNotes, trimHandoff, trimMemory, writeLastSession } from "../src/engine/upkeep.ts";
 
 const noProcs = { pidStarted: () => null, killGroup: () => false };
 function office() {
@@ -117,4 +117,64 @@ test("review fixes: the newest handoff section is never the one archived; a dama
   assert.equal(rt.calls.length, 1, "the turn ran: the dead backup's hold was removed");
   assert.equal(fs.existsSync(store.p("hold.json")), false);
   await engine.stop();
+});
+
+test("Rules have their own cap: they never move, do not use up the room of other notes, and the employee is told once a day", () => {
+  const { store, pam, file } = office();
+  store.saveSettings({ ...store.settings(), memoryCapKb: 4, rulesCapKb: 2 });
+  const rules = `## Rules\n${"- always check the tests before done\n".repeat(80)}`; // about 3 KB: over its own cap
+  const notes = Array.from({ length: 4 }, (_, i) => `## topic-${i}\n${"a fact worth keeping. ".repeat(20)}\n`).join("\n"); // about 1.7 KB
+  fs.writeFileSync(file("memory.md"), `# Memory\n\n${rules}\n${notes}`);
+  assert.ok(rulesBytes(store, pam.id) > 2048);
+  assert.equal(trimMemory(store, pam.id), 0, "the file is over 4 KB only because of its Rules: no note is moved for that");
+  assert.ok(fs.readFileSync(file("memory.md"), "utf8").includes("topic-0"));
+
+  const t0 = Date.parse("2026-11-23T10:00:00Z");
+  assert.equal(checkRules(store, pam.id, t0), true);
+  const told = store.queue(pam.id).at(-1)!;
+  assert.equal(told.source, "office");
+  assert.match(told.text, /Rules part of your memory\.md is [\d.]+ KB; the office's limit is 2\.0 KB/);
+  assert.equal(checkRules(store, pam.id, t0 + 3600_000), false, "not again within a day");
+  assert.equal(checkRules(store, pam.id, t0 + 25 * 3600_000), true, "again the next day while it is still over");
+  fs.writeFileSync(file("memory.md"), `# Memory\n\n## Rules\n- one rule\n\n${notes}`);
+  assert.equal(checkRules(store, pam.id, t0 + 50 * 3600_000), false, "tidied: nothing more is said");
+  assert.equal(store.settings().rulesCapKb, 2);
+  assert.equal(new Store(fs.mkdtempSync(path.join(os.tmpdir(), "office-upkeep-"))).settings().rulesCapKb, 48, "48 KB unless the owner changes it");
+});
+
+test("a clear leaves last-session.md: the cleared session's compact summary and the paths of the transcripts", async () => {
+  const { store, pam, file } = office();
+  let n = 0;
+  const rt = new FakeRuntime(async () => ({ sessionId: `sess-${++n}` }));
+  const engine = new Engine(store, rt, { procs: noProcs, pollMs: 10 });
+  engine.start();
+  const turns = (k: number) => new Promise<void>((r) => { const t = setInterval(() => { if (store.state(pam.id).turns >= k && !store.state(pam.id).lock) { clearInterval(t); r(); } }, 10); });
+  ownerSay(store, pam.id, "First job.");
+  await turns(1);
+  const first = store.state(pam.id).sessionId!;
+  // What Claude Code writes into a transcript when it compacts; the newest one counts.
+  fs.mkdirSync(path.dirname(store.transcript(pam.id, first)), { recursive: true });
+  fs.writeFileSync(store.transcript(pam.id, first), [
+    JSON.stringify({ type: "user", message: { role: "user", content: "hello" } }),
+    JSON.stringify({ type: "user", isCompactSummary: true, message: { role: "user", content: "An older summary." } }),
+    JSON.stringify({ type: "user", isCompactSummary: true, message: { role: "user", content: [{ type: "text", text: "The summary: Pam was building the login page." }] } }),
+    "{ a torn line",
+  ].join("\n"));
+  assert.equal(lastCompactSummary(store.transcript(pam.id, first)), "The summary: Pam was building the login page.");
+  store.setState(pam.id, { clearDue: true });
+  engine.tick();
+  await new Promise<void>((r) => { const t = setInterval(() => { if (store.state(pam.id).lastClearAt && !store.state(pam.id).lock) { clearInterval(t); r(); } }, 10); });
+  const text = fs.readFileSync(file("last-session.md"), "utf8");
+  assert.match(text, new RegExp(`session ${first} was cleared`));
+  assert.ok(text.includes(store.transcript(pam.id, first)));
+  assert.match(text, /The summary: Pam was building the login page\./);
+  assert.doesNotMatch(text, /An older summary/);
+  await engine.stop();
+
+  // A session that was never compacted says so, and earlier sessions are listed newest first, ten at most.
+  writeLastSession(store, pam.id, "sess-new", Array.from({ length: 12 }, (_, i) => `old-${i}`));
+  const again = fs.readFileSync(file("last-session.md"), "utf8");
+  assert.match(again, /never compacted/);
+  const listed = again.split("\n").filter((l) => l.startsWith("- ")).map((l) => path.basename(l, ".jsonl"));
+  assert.deepEqual(listed, ["sess-new", "old-11", "old-10", "old-9", "old-8", "old-7", "old-6", "old-5", "old-4", "old-3"]);
 });

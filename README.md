@@ -59,6 +59,10 @@ second Linux machine at a different path, where the manager answered from its ol
   (`skills/`: office, spec, review, browser-check, release-check, audit); the owner adds, changes
   and removes their own in Settings, and switches any skill off for everyone or for one employee.
   The owner's own are in the data folder and so in every backup.
+- Notes across a clear: when a session is cleared the office writes `last-session.md` in the
+  employee's folder, with the cleared session's compact summary and the paths of the last ten
+  transcripts. The Rules part of memory.md has its own cap (48 KB unless changed in Settings);
+  Rules are never moved, so past the cap the employee is told once a day to tidy them.
 - Step 7, move: `office backup`, `office restore` with a report, and one installer for
   macOS and Ubuntu/Debian (`./install.sh`, with `--restore FILE` to bring an office back
   on any machine). See `docs/install.md`.

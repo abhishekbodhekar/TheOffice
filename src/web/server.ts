@@ -39,7 +39,7 @@ const SETTING_KEYS: (keyof OfficeSettings)[] = [
   "runSlots", "maxUploadBytes", "defaultModel", "permissions", "permissionTimeoutMs", "allowedCommands", "tempsPerEmployee", "tempsFloor",
   "loopLimit", "errorLimit", "outputTokensPerMinute", "stallMs", "compactAt200k", "compactAt1m", "compactEveryMs",
   "heartbeat", "heartbeatQuietMs", "houseRules",
-  "handoffKeep", "memoryCapKb", "budgetOfficeTokens", "budgetEmployeeTokens", "tempIdleMs", "tempMaxTokens", "taskDoneKeepDays", "backupEveryHours", "backupsKeep",
+  "handoffKeep", "memoryCapKb", "rulesCapKb", "budgetOfficeTokens", "budgetEmployeeTokens", "tempIdleMs", "tempMaxTokens", "taskDoneKeepDays", "backupEveryHours", "backupsKeep",
 ];
 /** Number settings where 0 means "off" or "no limit". */
 const ZERO_OK = new Set<keyof OfficeSettings>(["budgetOfficeTokens", "budgetEmployeeTokens", "tempMaxTokens", "backupEveryHours"]);

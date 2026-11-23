@@ -53,7 +53,7 @@ export function wakePrompt(body: string, employeeFolder: string, floor: string, 
   const where = work && work.cwd !== employeeFolder
     ? `\nYour working copy: ${work.cwd}${work.branch ? ` (git branch ${work.branch}; commit your work there)` : ""}. Do the project's work there.`
     : "";
-  const first = fresh ? "\nThis is a new session: you remember nothing of earlier ones. Read handoff.md and the Rules part of memory.md in your folder before anything else." : "";
+  const first = fresh ? "\nThis is a new session: you remember nothing of earlier ones. Read handoff.md and the Rules part of memory.md in your folder before anything else. If there is a last-session.md there, it has the summary of the session before this one and the paths of earlier transcripts, for when the handoff is not enough." : "";
   return `[The Office] Wake at ${time}. Your folder: ${employeeFolder}${where}${first}\n${floor}\n\n${body}`;
 }
 

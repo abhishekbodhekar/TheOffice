@@ -37,6 +37,7 @@ const DEFAULT_SETTINGS: OfficeSettings = {
   heartbeatQuietMs: 5 * 60_000,
   handoffKeep: 12,
   memoryCapKb: 48,
+  rulesCapKb: 48,
   budgetOfficeTokens: 0,
   budgetEmployeeTokens: 0,
   tempIdleMs: 30 * 60_000,

@@ -17,7 +17,7 @@ import { boundary } from "./boundary.ts";
 import { Budget } from "./budget.ts";
 import { serversFor } from "../tool-servers.ts";
 import { skillsOffFor, syncSkills } from "../skills.ts";
-import { upkeep } from "./upkeep.ts";
+import { upkeep, writeLastSession } from "./upkeep.ts";
 import path from "node:path";
 import { CLEAR_TEXT, KEEP_NOTE, TurnGuard, guardNotice, type Trip } from "./guard.ts";
 
@@ -584,6 +584,8 @@ export class Engine {
       lock: null, clearDue: false, compactDue: false, sessionId: null, contextTokens: null, lastClearAt: nowIso(),
       pastSessions: [...cur.pastSessions, sessionId],
     });
+    try { writeLastSession(store, id, sessionId, cur.pastSessions); }
+    catch (e) { store.log("upkeep-failed", { employee: id, error: String((e as Error)?.message ?? e).slice(0, 300) }); }
     store.log("cleared", { employee: id, session: sessionId, handoffUpdated: outcome.ok });
   }
 

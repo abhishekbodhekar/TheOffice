@@ -69,6 +69,8 @@ export interface EmployeeState {
   /** The session is to be ended and a fresh one started, after the handoff is brought up to date. */
   clearDue: boolean;
   lastClearAt?: string | null;
+  /** When the employee was last told its Rules are over the cap. */
+  rulesToldAt?: string | null;
   /** Over its token budget: it takes no turn, except on the owner's word, until its use falls under the budget. */
   overBudget?: boolean;
   lastCompactAt: string | null;
@@ -248,6 +250,8 @@ export interface OfficeSettings {
   handoffKeep: number;
   /** memory.md is kept under this size; older notes move to memory-archive.md. The Rules section never moves. */
   memoryCapKb: number;
+  /** Largest Rules part of memory.md. Rules are never moved: past this the employee is told, once a day, to tidy them. */
+  rulesCapKb: number;
   /** Work tokens (input + output + cache writes) the whole office may use in 24 hours. 0: no limit. */
   budgetOfficeTokens: number;
   /** The same for each employee, unless the employee has its own number. 0: no limit. */

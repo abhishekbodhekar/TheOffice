@@ -61,7 +61,9 @@ export function trimMemory(store: Store, id: string): number {
   const { top, list } = sections(text);
   const rules = (s: Section) => /rules/i.test(s.head);
   const target = Math.floor((cap * 2) / 3);
-  const size = () => Buffer.byteLength(join(top, list));
+  // Rules have their own cap and never move, so they do not use up the room of the other notes.
+  const size = () => Buffer.byteLength(join(top, list.filter((s) => !rules(s))));
+  if (size() <= cap) return 0;
   const moved: Section[] = [];
   // Whole sections first, oldest first, always leaving the three newest.
   while (size() > target) {
@@ -83,18 +85,89 @@ export function trimMemory(store: Store, id: string): number {
     big.text = [lines[0], ...lines.slice(1 + cut)].join("\n");
   }
   if (!moved.length) return 0;
-  const bytes = Buffer.byteLength(text) - size();
+  const bytes = Buffer.byteLength(text) - Buffer.byteLength(join(top, list));
   archive(path.join(store.employeeDir(id), "memory-archive.md"), moved, "memory.md");
   writeAtomic(file, join(top, list));
   store.log("memory-trimmed", { employee: id, bytes });
   return bytes;
 }
 
+/** The size of the Rules part of an employee's memory.md, in bytes. */
+export function rulesBytes(store: Store, id: string): number {
+  const { list } = sections(read(path.join(store.employeeDir(id), "memory.md")));
+  return list.filter((s) => /rules/i.test(s.head)).reduce((n, s) => n + Buffer.byteLength(s.text), 0);
+}
+
+/**
+ * Rules are read at the start of every session, so they must stay short enough to read. The office never
+ * moves or cuts them: when they pass their cap it tells the employee, at most once a day, to tidy them itself.
+ */
+export function checkRules(store: Store, id: string, now = Date.now()): boolean {
+  const cap = store.settings().rulesCapKb * 1024;
+  const bytes = rulesBytes(store, id);
+  if (bytes <= cap) return false;
+  const told = store.state(id).rulesToldAt;
+  if (told && now - Date.parse(told) < 24 * 3600_000) return false;
+  const kb = (n: number) => `${(n / 1024).toFixed(1)} KB`;
+  store.enqueue(id, {
+    source: "office", from: "notes",
+    text: `The Rules part of your memory.md is ${kb(bytes)}; the office's limit is ${kb(cap)}. Rules are read at the start of every session, and the office never moves or cuts them, so tidy them yourself now: merge rules that say the same thing, shorten long ones, drop any that no longer hold, and move whatever is a fact or a story rather than a rule into its own \`## <topic>\` section below (those are archived for you and found by memory_search). Do not lose a rule the owner or your manager gave you.`,
+  });
+  store.setState(id, { rulesToldAt: new Date(now).toISOString() });
+  store.log("rules-over-cap", { employee: id, bytes });
+  return true;
+}
+
+/** The newest compact summary in a transcript: what Claude Code wrote when it last shrank that session's context. */
+export function lastCompactSummary(file: string): string | null {
+  let found: string | null = null;
+  for (const line of read(file).split("\n")) {
+    if (!line.includes('"isCompactSummary":true')) continue;
+    try {
+      const m = JSON.parse(line);
+      const c = m?.message?.content;
+      const text = typeof c === "string" ? c : Array.isArray(c) ? c.map((b: any) => (b?.type === "text" ? String(b.text) : "")).join("\n") : "";
+      if (text.trim()) found = text;
+    } catch { /* a torn line */ }
+  }
+  return found;
+}
+
+const MAX_SUMMARY_CHARS = 200_000;
+
+/**
+ * Written when a session is cleared: what the next session can fall back on when handoff.md is not enough.
+ * It holds the ended session's newest compact summary, if it was ever compacted, and where the transcripts are.
+ */
+export function writeLastSession(store: Store, id: string, sessionId: string, earlier: string[]): void {
+  const summary = lastCompactSummary(store.transcript(id, sessionId));
+  const all = [sessionId, ...[...earlier].reverse()].filter((s, i, a) => a.indexOf(s) === i).slice(0, 10);
+  const text = [
+    "# Last session",
+    "",
+    `Written by The Office when session ${sessionId} was cleared, at ${nowIso()}. Your handoff.md is the record of your work; open this only when it is not enough.`,
+    "",
+    "## Transcripts, newest first",
+    "",
+    "Every line is one step of the conversation, as JSON. They are large: search them (Grep) for a word, never read one whole.",
+    "",
+    ...all.map((s) => `- ${store.transcript(id, s)}`),
+    "",
+    "## Compact summary of the cleared session",
+    "",
+    summary
+      ? (summary.length > MAX_SUMMARY_CHARS ? `${summary.slice(0, MAX_SUMMARY_CHARS)}\n\n(cut here: the rest is in the transcript)` : summary)
+      : "That session was never compacted, so Claude Code wrote no summary of it. The transcript above has everything.",
+    "",
+  ].join("\n");
+  writeAtomic(path.join(store.employeeDir(id), "last-session.md"), text);
+}
+
 /** Trim the notes of everyone who is not in a turn. */
 export function upkeep(store: Store, busy: (id: string) => boolean): void {
   for (const emp of store.employees()) {
     if (emp.status === "archived" || busy(emp.id)) continue;
-    try { trimHandoff(store, emp.id); trimMemory(store, emp.id); }
+    try { trimHandoff(store, emp.id); trimMemory(store, emp.id); if (emp.status === "active") checkRules(store, emp.id); }
     catch (e) { store.log("upkeep-failed", { employee: emp.id, error: String((e as Error)?.message ?? e).slice(0, 300) }); }
   }
 }
