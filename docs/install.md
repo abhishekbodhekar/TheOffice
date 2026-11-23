@@ -21,7 +21,7 @@ what is in the settings file and does not ask again; to be asked again, remove t
   to `/opt/the-office`, the data to `/var/lib/the-office`, the settings to
   `/etc/the-office/office.env`, and a systemd service runs it as the user `office`. Choose this
   when employees should not be able to reach the files of your own account.
-- **Update:** `git pull`, then `./install.sh` again. Nothing is asked twice, the data is kept, and it stays installed the way it was.
+- **Update:** `bin/office update` moves to the newest version (a git tag such as `v1.0.1`) and runs the installer again; on `main`, `git pull`, then `./install.sh` again. Nothing is asked twice, the data is kept, and it stays installed the way it was.
 - **Remove the service:** `./install.sh --uninstall`. Data, settings and code stay.
 - Without a terminal (a script, a container) give the values in the environment:
   `CLAUDE_CODE_OAUTH_TOKEN`, `OFFICE_PASSWORD`, and optionally `OFFICE_USER`, `OFFICE_PORT`, `OFFICE_HOST`.

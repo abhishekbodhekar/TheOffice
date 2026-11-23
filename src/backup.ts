@@ -7,8 +7,9 @@ import path from "node:path";
 import { FORMAT_VERSION, Store } from "./store/store.ts";
 import { readJson, writeJson, nowIso } from "./store/files.ts";
 import { repairWorktrees } from "./engine/projects.ts";
+import { APP_VERSION } from "./version.ts";
 
-export const APP_VERSION = "0.1.0";
+export { APP_VERSION };
 /** Never part of a backup: other backups, and files that belong to one running server. */
 const SKIP_TOP = new Set(["backups", "server.lock", "hold.json", "control", "restore-report.json", "office-manifest.json", "backup-request.json"]);
 /** Build folders left out inside projects. They are rebuilt, not restored. The owner can change the list. */

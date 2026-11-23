@@ -55,6 +55,36 @@ export function TerminalView({ employee, name }: { employee: string; name: strin
     };
     connect();
     const typed = term.onData((d) => send({ type: "input", data: d }));
+
+    // A finger dragged over the terminal scrolls the terminal, never the page. What is scrolled depends on
+    // what Claude Code shows: lines kept above the screen are scrolled here; a full-screen view is sent the
+    // same thing a mouse wheel sends.
+    let lastY: number | null = null;
+    let carry = 0;
+    const lineH = () => Math.max(8, el.clientHeight / Math.max(1, term.rows));
+    const onTouchStart = (ev: TouchEvent) => { lastY = ev.touches.length === 1 ? ev.touches[0]!.clientY : null; carry = 0; };
+    const onTouchMove = (ev: TouchEvent) => {
+      if (lastY === null || ev.touches.length !== 1) return;
+      ev.preventDefault();
+      const y = ev.touches[0]!.clientY;
+      carry += lastY - y; // a finger moving up shows later lines
+      lastY = y;
+      const lines = Math.trunc(carry / lineH());
+      if (!lines) return;
+      carry -= lines * lineH();
+      if (term.buffer.active.type === "alternate") {
+        const n = Math.min(Math.abs(lines), 10);
+        const one = term.modes.mouseTrackingMode !== "none"
+          ? `\x1b[<${lines < 0 ? 64 : 65};${Math.ceil(term.cols / 2)};${Math.ceil(term.rows / 2)}M`
+          : lines < 0 ? "\x1b[A" : "\x1b[B";
+        send({ type: "input", data: one.repeat(n) });
+      } else term.scrollLines(lines);
+    };
+    const onTouchEnd = () => { lastY = null; };
+    el.addEventListener("touchstart", onTouchStart, { passive: true, capture: true });
+    el.addEventListener("touchmove", onTouchMove, { passive: false, capture: true });
+    el.addEventListener("touchend", onTouchEnd, { capture: true });
+    el.addEventListener("touchcancel", onTouchEnd, { capture: true });
     const watch = new ResizeObserver(() => sendSize());
     watch.observe(el);
     return () => {
@@ -62,6 +92,10 @@ export function TerminalView({ employee, name }: { employee: string; name: strin
       window.clearTimeout(retry);
       watch.disconnect();
       typed.dispose();
+      el.removeEventListener("touchstart", onTouchStart, { capture: true });
+      el.removeEventListener("touchmove", onTouchMove, { capture: true });
+      el.removeEventListener("touchend", onTouchEnd, { capture: true });
+      el.removeEventListener("touchcancel", onTouchEnd, { capture: true });
       ws?.close();
       term.dispose();
     };

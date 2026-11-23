@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 import { Store } from "../src/store/store.ts";
 import { Engine } from "../src/engine/engine.ts";
 import { FakeRuntime } from "../src/runtime/fake.ts";
@@ -182,23 +183,58 @@ test("a backup while the server runs: new turns are held, a long turn is cut, an
   assert.ok(s2.queue(pam.id).some((i) => i.source === "recovery"));
 });
 
+/** A .tar.gz written here, entry by entry, so the test does not depend on what the machine's own tar adds or reads. */
+function tarGz(out: string, entries: { name: string; data?: Buffer; link?: string }[]): void {
+  const blocks: Buffer[] = [];
+  for (const e of entries) {
+    const h = Buffer.alloc(512);
+    let name = e.name;
+    let prefix = "";
+    if (Buffer.byteLength(name) > 100) {
+      const cut = name.lastIndexOf("/", 155);
+      prefix = name.slice(0, cut);
+      name = name.slice(cut + 1);
+    }
+    assert.ok(Buffer.byteLength(name) <= 100 && Buffer.byteLength(prefix) <= 155, `name fits: ${e.name}`);
+    const data = e.data ?? Buffer.alloc(0);
+    h.write(name, 0);
+    h.write("0000644\0", 100);
+    h.write("0000000\0", 108);
+    h.write("0000000\0", 116);
+    h.write(data.length.toString(8).padStart(11, "0") + "\0", 124);
+    h.write("00000000000\0", 136);
+    h.write("        ", 148);
+    h.write(e.link !== undefined ? "2" : "0", 156);
+    if (e.link !== undefined) h.write(e.link, 157);
+    h.write("ustar\0" + "00", 257);
+    h.write(prefix, 345);
+    h.write(h.reduce((a, b) => a + b, 0).toString(8).padStart(6, "0") + "\0 ", 148);
+    blocks.push(h, data, Buffer.alloc((512 - (data.length % 512)) % 512));
+  }
+  blocks.push(Buffer.alloc(1024));
+  fs.writeFileSync(out, zlib.gzipSync(Buffer.concat(blocks)));
+}
+
 test("a backup made on a Mac restores on Linux: the hidden companion files tar adds there are dropped", async () => {
   const { store } = await busyOffice();
   const { file, manifest } = await backup(store, { pidStarted: () => null, out: path.join(tmp("out"), "b.tar.gz") });
-
-  // What the tar of macOS writes without COPYFILE_DISABLE, as Linux unpacks it: a "._name" beside every file.
   const work = tmp("mac");
   execFileSync("tar", ["-xzf", file, "-C", work]);
-  let added = 0;
-  for (const f of ["office-manifest.json", ...Object.keys(manifest.files)]) {
-    const abs = path.join(work, f);
-    if (fs.lstatSync(abs).isSymbolicLink()) continue;
-    fs.writeFileSync(path.join(path.dirname(abs), `._${path.basename(abs)}`), "Mac OS X        ");
-    added++;
+
+  // What the tar of macOS wrote before the fix: a "._name" entry before every file.
+  const entries: { name: string; data?: Buffer; link?: string }[] = [
+    { name: "._office-manifest.json", data: Buffer.from("Mac OS X        ") },
+    { name: "office-manifest.json", data: Buffer.from(JSON.stringify(manifest)) },
+  ];
+  for (const [f, sum] of Object.entries(manifest.files)) {
+    if (sum.startsWith("link:")) { entries.push({ name: f, link: sum.slice(5) }); continue; }
+    // The companion comes first, as the tar of macOS writes it.
+    entries.push({ name: path.posix.join(path.posix.dirname(f), `._${path.posix.basename(f)}`), data: Buffer.from("Mac OS X        ") });
+    entries.push({ name: f, data: fs.readFileSync(path.join(work, f)) });
   }
-  assert.ok(added > 10);
+  assert.ok(entries.length > 2 * 10);
   const fromMac = path.join(tmp("out"), "mac.tar.gz");
-  execFileSync("tar", ["-czf", fromMac, "-C", work, "."], { env: { ...process.env, COPYFILE_DISABLE: "1" } });
+  tarGz(fromMac, entries);
 
   const target = path.join(tmp("dst"), "data");
   const report = restore(fromMac, target);

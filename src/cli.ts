@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { WebServer } from "./web/server.ts";
 import { askedBackup } from "./backup-asked.ts";
 import { backup, restore } from "./backup.ts";
+import { update, versionLine } from "./version.ts";
 import { ownerSay, sendMessage } from "./engine/mail.ts";
 import { answerAsk, approveHire, declineHire, rosterLine } from "./engine/team.ts";
 import { addProject, isGit, projects, repoDir, retireWorkspace } from "./engine/projects.ts";
@@ -54,6 +55,8 @@ const HELP = `office: run a lasting team of AI agents.
   office feed [--to owner] [--work W]       every message between employees, oldest first
   office reply MESSAGE_ID "text" [--type inform]   answer mail an employee sent to the owner
   office set ID [--status active|paused|stopped|archived] [--reports-to ID|owner] [--role R] [--instructions T] [--model M] [--project P] [--runtime sdk|terminal] [--permissions ask|auto|all|office]
+  office version                            which version this is
+  office update [VERSION]                   move to the newest version (or the one named, such as v1.0.0) and run the installer again
   office serve                              run the office
 
 The data folder is OFFICE_DATA, or --data DIR, or ./data.`;
@@ -113,6 +116,8 @@ async function main() {
   const [cmd, ...argv] = process.argv.slice(2);
   const { flags, rest, one } = parse(argv);
   if (!cmd || cmd === "help" || flags.help) return console.log(HELP);
+  if (cmd === "version") return console.log(versionLine());
+  if (cmd === "update") process.exit(update(rest[0], (l) => console.log(l)));
   const store = new Store(one("data") ?? process.env.OFFICE_DATA ?? "data");
   if (cmd === "restore") {
     if (!rest[0]) fail("restore needs a backup file");

@@ -73,10 +73,12 @@ Works on macOS, Ubuntu and Debian. It installs what is missing (Node.js 22.18 or
 builds the browser pages, makes the office and can keep it running as a service.
 
 ```sh
-git clone https://github.com/abhishekbodhekar/TheOffice.git
-cd TheOffice
-./install.sh
+git clone --branch v1.0.0 https://github.com/abhishekbodhekar/TheOffice.git && cd TheOffice && ./install.sh
 ```
+
+The repository is private, so the machine needs a GitHub login that may read it (an SSH key, or a
+token when git asks for a password). Leave out `--branch v1.0.0` to get the newest code on `main`
+instead of a version.
 
 A first install asks four things. Each shows its default; Enter takes it.
 
@@ -115,12 +117,48 @@ OFFICE_DATA=~/office-data OFFICE_USER=owner OFFICE_PASSWORD='a long password' \
   OFFICE_PORT=4700 OFFICE_HOST=127.0.0.1 ./install.sh --service
 ```
 
-To update: `git pull`, then `./install.sh` again. It keeps the data folder and the saved login,
-and does not ask for them again. To be asked again, remove the `OFFICE_USER` and
+To update: `bin/office update` (see Versions below), or on `main`: `git pull`, then `./install.sh`
+again. Either way it keeps the data folder and the saved login, and does not ask for them again. To be asked again, remove the `OFFICE_USER` and
 `OFFICE_PASSWORD` lines from the settings file.
 
 More in `docs/install.md`: backups, moving to another machine, and what to do before you put
 the office on the internet.
+
+## Versions
+
+A version is a git tag such as `v1.0.0`; `package.json` carries the same number.
+
+| Command | What it does |
+| --- | --- |
+| `bin/office version` | Which version this is. |
+| `bin/office update` | Move to the newest version and run the installer again (it builds, and restarts the service). |
+| `bin/office update v1.0.0` | Move to that version, older or newer. |
+
+`office update` works in the clone you installed from. It refuses when files in the clone were
+changed by hand. After `./install.sh --system` the running code is a copy in `/opt/the-office`:
+update the clone (`git fetch --tags`, `git checkout v1.0.1`) and run `./install.sh --system` again.
+Take a backup first (`bin/office backup`) when the office matters.
+
+## Not tested in 1.0.0
+
+These exist and have tests where a test is possible, but nobody has run them for real yet:
+
+- `./install.sh --system` (Ubuntu/Debian, system folders, its own user).
+- `bin/office update` on an installed office with a service.
+- A tool server from outside (Settings, Tool servers) with the real Claude Code.
+- A backup made on Linux restored on a Mac. (Mac to Ubuntu was done and works.)
+- The phone pages on an iPhone or Android phone with a live terminal: dragging to scroll the terminal,
+  the Memory view, and the Interrupt button.
+
+## Known issues in 1.0.0
+
+- The floor picture, three overlaps: at about 1280 pixels wide the manager's robot covers part of the
+  "THE OFFICE" sign; the manager's name label nearly touches the robot in front of it; the first row
+  of robots stands over the lower edge of the cabin, front desk and coffee areas.
+- The floor has no second room: past about 36 desks the rows just keep adding.
+- `npm test` in a sandbox that blocks terminals: the terminal employee test times out
+  ("waiting for the terminal to open"). It passes in an ordinary shell.
+- A project's own `.claude/skills` are not loaded; only the office's skills are.
 
 ## Try it by hand
 
