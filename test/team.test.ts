@@ -195,3 +195,58 @@ test("reporting lines: the owner can move an employee, never into a circle; a st
   const told = rt.calls.filter((c) => c.employeeId === stanley.id).at(-1)!;
   assert.match(told.prompt, /Pam was stopped by the office/);
 });
+
+test("the floor is told in full once per session, then only when it has changed", async () => {
+  const { store, michael, stanley, pam } = office();
+  const rt = new FakeRuntime();
+  const engine = new Engine(store, rt, { procs: noProcs });
+  const wake = async (ids: string[]) => {
+    const from = rt.calls.length;
+    for (const id of ids) store.enqueue(id, { source: "schedule", from: "check", text: "check" });
+    await engine.settle();
+    return (id: string) => rt.calls.slice(from).find((c) => c.employeeId === id)!.prompt;
+  };
+  const all = [michael.id, stanley.id, pam.id];
+
+  // First wake of a session: everything in full.
+  let of = await wake(all);
+  assert.match(of(stanley.id), /On the floor:\n- Michael/);
+  assert.match(of(stanley.id), /Your reports now:\n- Pam/);
+  assert.match(of(pam.id), /On the floor:\n- Michael/);
+
+  // Nothing changed: one line each, no list.
+  of = await wake(all);
+  assert.match(of(stanley.id), /The floor and the people you lead: as in your last wake \(the roster tool shows their state now\)\./);
+  assert.ok(!/On the floor:\n|reports now:|Pam \(/.test(of(stanley.id)));
+  assert.match(of(pam.id), /On the floor: the same people as in your last wake\./);
+  assert.ok(!/Michael \(/.test(of(pam.id)));
+  assert.ok(!/The floor now:/.test(of(michael.id)));
+
+  // A report is paused: its lead and the floor manager hear the roster again, and everyone the list (the status is in it).
+  store.updateEmployee(pam.id, { status: "paused" });
+  of = await wake([michael.id, stanley.id]);
+  assert.match(of(stanley.id), /Your reports now:\n- Pam[^\n]* · paused · /);
+  assert.match(of(stanley.id), /On the floor:\n[\s\S]*- Pam \(pam-\w+\): Builder \[paused\]/);
+  assert.match(of(michael.id), /The floor now:/);
+
+  // A hire elsewhere on the floor: the list again, but a lead it does not report to keeps the short roster line.
+  store.addEmployee({ name: "Oscar", role: "Counter", reportsTo: michael.id });
+  of = await wake([michael.id, stanley.id]);
+  assert.match(of(stanley.id), /On the floor:\n[\s\S]*- Oscar/);
+  assert.match(of(stanley.id), /The people you lead: as in your last wake/);
+  assert.ok(!/reports now:/.test(of(stanley.id)));
+  assert.match(of(michael.id), /The floor now:[\s\S]*Oscar/);
+
+  // A new session starts from nothing: in full again.
+  store.setState(stanley.id, { sessionId: null });
+  of = await wake([stanley.id]);
+  assert.match(of(stanley.id), /On the floor:\n- Michael/);
+  assert.match(of(stanley.id), /Your reports now:\n- Pam/);
+
+  // After a compaction the list may be gone from the context: in full again.
+  of = await wake([stanley.id]);
+  assert.match(of(stanley.id), /as in your last wake/);
+  store.setState(stanley.id, { lastCompactAt: new Date(Date.now() + 1000).toISOString() });
+  of = await wake([stanley.id]);
+  assert.match(of(stanley.id), /Your reports now:\n- Pam/);
+});

@@ -119,6 +119,11 @@ survive every restart, compact and clear.
   `inform`, `note` and `done` end a thread and are never answered.
 - A message to an idle employee wakes it. A message to a busy one is delivered when
   its turn ends. Several waiting messages arrive together in one wake.
+- A wake names the colleagues on the floor, and for a lead the state of the people
+  it leads, in full on the first wake of a session, after a compaction, and when
+  either has changed (a hire, a removal, a new role, manager or status, a report
+  held on the owner or failing). Otherwise one line says nothing changed; a lead's
+  `roster` tool shows the live state at any time.
 - Every message is kept for good and shown in the feed.
 
 **Accepted when:** two employees given a shared job exchange requests and results

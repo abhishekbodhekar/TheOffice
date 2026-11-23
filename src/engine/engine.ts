@@ -6,10 +6,10 @@ import type { Store } from "../store/store.ts";
 import type { LooseEvent, Runtime, RuntimeEvent, SessionSpec, TurnOutcome } from "../runtime/types.ts";
 import type { Employee, Lock, RecordEvent } from "../types.ts";
 import { realProcs, type Procs } from "./proc.ts";
-import { RECOVERY_TEXT, floorLines, standingText, wakeBody, wakePrompt } from "./wake.ts";
+import { RECOVERY_TEXT, floorLines, floorPart, standingText, wakeBody, wakePrompt } from "./wake.ts";
 import { officeTools, sendMessage } from "./mail.ts";
 import { toolId } from "../runtime/types.ts";
-import { leadText, reportsOf, retireTemp, roster, teamTools, tellManager, tempDone, tempText } from "./team.ts";
+import { isLead, leadText, reportsOf, retireTemp, roster, rosterMark, teamTools, tellManager, tempDone, tempText } from "./team.ts";
 import { ensureWorkspace } from "./projects.ts";
 import { digest, floorMoved, heartbeatDue } from "./heartbeat.ts";
 import { BASE_TOOLS, askPermission, commandRules, levelFor } from "./permissions.ts";
@@ -625,7 +625,10 @@ export class Engine {
     });
     const body = wakeBody(shown, st.redeliver, nameOf);
     const tools = [...officeTools(store, emp), ...teamTools(store, emp)];
-    const floor = [floorLines(emp, store.employees()), roster(store, emp)].filter(Boolean).join("\n");
+    // The floor is told in full on a new session, after a compaction, and when it changed; else in one line.
+    const floorNow = { floor: floorLines(emp, store.employees()), roster: roster(store, emp), mark: rosterMark(store, emp) };
+    const toldBefore = resumed && st.floorTold && !(st.lastCompactAt && st.lastCompactAt > st.floorTold.at) ? st.floorTold : null;
+    const floor = floorPart(floorNow, toldBefore, isLead(store, emp));
     rec({
       ...stamp(), type: "wake",
       sources: [...new Set(items.map((i) => i.source))],
@@ -762,6 +765,7 @@ export class Engine {
         guardLevel: Math.max(0, cur.guardLevel - 1), // a clean turn steps the guardrail level back down
         redeliver: cur.redeliver.filter((x) => !lock.items.includes(x)),
         compactDue: cur.compactDue || this.wantsCompact(emp, outcome.contextTokens),
+        floorTold: { floor: floorNow.floor, roster: floorNow.mark, at: new Date(started).toISOString() }, // a compaction during the turn counts as after it
       });
       store.log("turn-end", { employee: id, turn: turnId, costUsd: outcome.costUsd, durationMs });
       if (emp.kind === "temp") {

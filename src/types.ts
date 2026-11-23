@@ -73,6 +73,8 @@ export interface EmployeeState {
   rulesToldAt?: string | null;
   /** Over its token budget: it takes no turn, except on the owner's word, until its use falls under the budget. */
   overBudget?: boolean;
+  /** What the last finished turn was told about the floor, so a wake repeats it only when it has changed. */
+  floorTold?: { floor: string; roster: string; at: string } | null;
   lastCompactAt: string | null;
 }
 

@@ -51,6 +51,24 @@ export function roster(store: Store, me: Employee): string {
   ].join("\n");
 }
 
+/**
+ * What a lead must hear about again: who it leads and the state each is in. The figures that move
+ * on their own (context size, waiting mail, time since the last turn, running or idle) are left out,
+ * so that a wake repeats the roster only when something a lead would act on has changed.
+ */
+export function rosterMark(store: Store, me: Employee): string {
+  const all = store.employees().filter((e) => e.id !== me.id && e.status !== "archived");
+  const mine = me.isFloorManager ? all : all.filter((e) => e.reportsTo === me.id);
+  const open = me.isFloorManager ? [...store.hireRequests(), ...store.askRequests()].filter((r) => r.status === "open").length : 0;
+  return [
+    ...mine.map((e) => {
+      const st = store.state(e.id);
+      return [e.id, e.name, e.role.split("\n")[0]!.slice(0, 80), e.reportsTo, e.status, st.waitingOn ? "waiting" : "", st.failures ? "failing" : ""].join("|");
+    }),
+    `open ${open}`,
+  ].join("\n");
+}
+
 /** Tell an employee's manager (or the owner, when there is none) something about that employee. */
 export function tellManager(store: Store, emp: Employee, subject: string, body: string): void {
   sendMessage(store, "office", { to: emp.reportsTo, type: "note", work: `employee-${emp.id}`, subject, body });

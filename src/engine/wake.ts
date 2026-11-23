@@ -57,6 +57,22 @@ export function wakePrompt(body: string, employeeFolder: string, floor: string, 
   return `[The Office] Wake at ${time}. Your folder: ${employeeFolder}${where}${first}\n${floor}\n\n${body}`;
 }
 
+/**
+ * The floor part of a wake. The list of colleagues and a lead's roster are sent in full on the first
+ * wake of a session, after a compaction, and whenever they have changed; otherwise one line says
+ * that nothing changed. A long floor repeated on every wake is tokens spent on nothing.
+ */
+export function floorPart(now: { floor: string; roster: string; mark: string }, told: { floor: string; roster: string } | null | undefined, lead: boolean): string {
+  if (!told) return [now.floor, now.roster].filter(Boolean).join("\n");
+  const floorSame = told.floor === now.floor;
+  const rosterSame = told.roster === now.mark;
+  if (floorSame && rosterSame) return lead ? "The floor and the people you lead: as in your last wake (the roster tool shows their state now)." : "On the floor: the same people as in your last wake.";
+  return [
+    floorSame ? "On the floor: the same people as in your last wake." : now.floor,
+    rosterSame ? (now.roster ? "The people you lead: as in your last wake (the roster tool shows their state now)." : "") : now.roster,
+  ].filter(Boolean).join("\n");
+}
+
 /** One line per colleague, so an employee knows who it can write to. */
 export function floorLines(me: Employee, all: Employee[]): string {
   const others = all.filter((e) => e.id !== me.id && e.status !== "archived" && e.kind === "employee");
