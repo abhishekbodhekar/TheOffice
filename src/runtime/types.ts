@@ -78,6 +78,8 @@ export type LooseEvent =
   | RuntimeEvent
   /** The model was changed inside the terminal (/model). `model` is the name to keep for the employee. */
   | { type: "model"; model: string }
+  /** The permission mode was changed inside the terminal (Shift+Tab). `permissions` is the office level it means. */
+  | { type: "level"; permissions: "ask" | "auto" | "all" }
   /** The owner typed a prompt into the terminal. */
   | { type: "typed"; text: string }
   /** The terminal finished what the owner typed, or reported how full its context is. */

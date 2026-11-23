@@ -49,6 +49,8 @@ interface Term {
   asking: Set<AbortController>;
   /** The model the last reply came from, as the transcript names it. */
   liveModel: string | null;
+  /** Claude Code's permission mode as the last hook named it; at the start, the mode the terminal was started in. */
+  liveMode: string;
   pty: Pty;
   sessionId: string;
   /** A new session that no prompt has been given to yet. */
@@ -181,6 +183,7 @@ export class TerminalRuntime implements Runtime {
       t.fresh = false;
       this.say(t, { type: "session", sessionId: ev.session_id, model: t.spec.model, login: "terminal" });
     }
+    this.seeMode(t, ev.permission_mode);
     if (name === "SessionStart") {
       t.markStarted();
     } else if (name === "UserPromptSubmit") {
@@ -246,7 +249,7 @@ export class TerminalRuntime implements Runtime {
 
   /** Give an event to the running turn, or to the engine as something that happened between turns. */
   private say(t: Term, e: LooseEvent): void {
-    if (t.turn && e.type !== "typed" && e.type !== "idle" && e.type !== "problem" && e.type !== "model") t.turn.emit(e);
+    if (t.turn && e.type !== "typed" && e.type !== "idle" && e.type !== "problem" && e.type !== "model" && e.type !== "level") t.turn.emit(e);
     else this.onLoose?.(t.id, e);
   }
 
@@ -312,6 +315,23 @@ export class TerminalRuntime implements Runtime {
     t.spec = { ...t.spec, model: family };
     t.launchKey = this.launchKey(t.spec);
     this.onLoose?.(t.id, { type: "model", model: family });
+  }
+
+  /**
+   * The owner can change the permission mode inside the terminal (Shift+Tab). Every hook names the mode in use,
+   * so the office follows with the next one: the employee's level is changed to match, and the terminal is not
+   * started again for it. Plan mode is not a level of the office: nothing changes for it.
+   */
+  private seeMode(t: Term, mode: unknown): void {
+    if (typeof mode !== "string" || !mode || mode === t.liveMode) return;
+    t.liveMode = mode;
+    const level = mode === "bypassPermissions" ? "all" : mode === "auto" ? "auto" : mode === "acceptEdits" || mode === "default" ? "ask" : null;
+    if (!level || level === t.spec.permissions) return;
+    // Run by root, level "all" is a terminal in an asking mode whose questions the office answers itself.
+    if (AS_ROOT && t.spec.permissions === "all" && level === "ask") return;
+    t.spec = { ...t.spec, permissions: level };
+    t.launchKey = this.launchKey(t.spec);
+    this.onLoose?.(t.id, { type: "level", permissions: level });
   }
 
   private onLine(t: Term, m: any): void {
@@ -445,7 +465,8 @@ export class TerminalRuntime implements Runtime {
     let pos = 0;
     try { pos = fs.statSync(file).size; } catch { /* a new session */ }
     const t: Term = {
-      id, spec, launchKey: this.launchKey(spec), asking: new Set(), liveModel: null, pty, sessionId, fresh: !spec.resume, busy: false, exited: false,
+      id, spec, launchKey: this.launchKey(spec), asking: new Set(), liveModel: null, pty,
+      liveMode: spec.permissions === "all" && !AS_ROOT ? "bypassPermissions" : spec.permissions === "auto" ? "auto" : "acceptEdits", sessionId, fresh: !spec.resume, busy: false, exited: false,
       started, markStarted, turn: null, buffer: "", viewers: old?.viewers ?? new Set(), cols, rows,
       tail: { file, pos, rest: "", counted: new Set() }, waiters: [], spawnedAt: Date.now(), skipBoundary: false,
     };

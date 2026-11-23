@@ -20,7 +20,7 @@ async function office(step?: ConstructorParameters<typeof FakeRuntime>[0]) {
   const rt = new FakeRuntime(step);
   let web!: WebServer;
   const engine = new Engine(store, rt, { procs: noProcs, pollMs: 10, onEvent: (id, ev) => web.onRecord(id, ev) });
-  web = new WebServer(store, engine, { port: 0 });
+  web = new WebServer(store, engine, { port: 0, outsideCheckMs: 40 });
   web.auth.setOwner("abhi", "correct horse");
   const at = await web.listen();
   const base = `http://127.0.0.1:${at.port}`;
@@ -110,6 +110,12 @@ test("the owner creates and shapes the team, talks to an employee with a file, a
   const mine = live.filter((m) => m.type === "record" && m.employee === pam.id).map((m) => m.event.type);
   assert.deepEqual(mine, ["wake", "turn_started", "tool_use", "tool_result", "text", "turn_ended"], "the same events arrived live, in order");
   assert.ok(live.some((m) => m.type === "changed"));
+
+  // A change made by another program on the same data folder (the `office` command) reaches the page too.
+  assert.equal(live.some((m) => m.type === "changed" && m.event === "outside"), false, "the server's own lines are not taken for outside ones");
+  new Store(o.store.root).log("settings-changed", { by: "owner", permissions: "auto" });
+  for (let i = 0; i < 100 && !live.some((m) => m.type === "changed" && m.event === "outside"); i++) await sleep(20);
+  assert.ok(live.some((m) => m.type === "changed" && m.event === "outside"), "the outside change was announced");
 
   const floor = (await o.api("GET", "/api/floor")).body;
   const p = floor.employees.find((e: any) => e.id === pam.id);

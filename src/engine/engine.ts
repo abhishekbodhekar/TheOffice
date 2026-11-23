@@ -484,6 +484,15 @@ export class Engine {
           store.log("terminal-model", { employee: id, model: e.model });
         }
         break;
+      case "level": {
+        // Changed inside the terminal with Shift+Tab: this employee's own level follows, so every page shows the same.
+        const emp = store.employee(id);
+        if (emp && levelFor(store, emp) !== e.permissions) {
+          store.updateEmployee(id, { permissions: e.permissions });
+          store.log("terminal-level", { employee: id, permissions: e.permissions });
+        }
+        break;
+      }
       default:
         break;
     }

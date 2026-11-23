@@ -74,6 +74,8 @@ export interface WebOptions {
   staticDir?: string;
   /** The live terminals, when the server runs them. The browser's terminal view talks to this. */
   terminals?: TerminalRuntime;
+  /** How often to look for changes made by another program (the `office` command). Default: every second. */
+  outsideCheckMs?: number;
 }
 
 export class WebServer {
@@ -87,6 +89,7 @@ export class WebServer {
   private readonly opts: WebOptions;
   private backingUp = false;
   private backupTimer: NodeJS.Timeout | null = null;
+  private outsideTimer: NodeJS.Timeout | null = null;
 
   constructor(store: Store, engine: Engine, opts: WebOptions = {}) {
     this.store = store;
@@ -166,7 +169,24 @@ export class WebServer {
 
   async listen(): Promise<{ host: string; port: number }> {
     // Tell browsers when anything on the floor changed, so they refresh what they show.
-    this.store.onLog = (line) => this.broadcast({ type: "changed", event: line.event, employee: line.employee ?? null });
+    // The `office` command is another program writing to the same data folder. Each of its changes adds a line to
+    // the log, so a log that grew by more than this server wrote means: something changed outside, tell the browsers.
+    const logFile = this.store.p("log.jsonl");
+    const sizeOf = () => { try { return fs.statSync(logFile).size; } catch { return 0; } };
+    let size = sizeOf();
+    let own = 0;
+    this.store.onLog = (line) => {
+      own += Buffer.byteLength(JSON.stringify(line)) + 1;
+      this.broadcast({ type: "changed", event: line.event, employee: line.employee ?? null });
+    };
+    this.outsideTimer = setInterval(() => {
+      const now = sizeOf();
+      const outside = now - size !== own;
+      size = now;
+      own = 0;
+      if (outside) this.broadcast({ type: "changed", event: "outside", employee: null });
+    }, this.opts.outsideCheckMs ?? 1000);
+    this.outsideTimer.unref();
     const host = this.opts.host ?? "127.0.0.1";
     await new Promise<void>((resolve, reject) => {
       this.server.once("error", reject);
@@ -178,6 +198,7 @@ export class WebServer {
 
   async close(): Promise<void> {
     this.store.onLog = null;
+    if (this.outsideTimer) clearInterval(this.outsideTimer);
     if (this.backupTimer) clearInterval(this.backupTimer);
     for (const ws of this.sockets) ws.terminate();
     await new Promise<void>((r) => this.server.close(() => r()));

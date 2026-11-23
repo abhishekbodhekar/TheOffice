@@ -13,11 +13,13 @@ const file = path.join(process.env.CLAUDE_CONFIG_DIR, "projects", process.env.CL
 fs.mkdirSync(path.dirname(file), { recursive: true });
 const line = (o) => fs.appendFileSync(file, `${JSON.stringify(o)}\n`);
 let n = 0;
+// The permission mode, named in every hook as the real one does. "/mode <name>" stands in for Shift+Tab.
+let mode = argv.includes("--dangerously-skip-permissions") ? "bypassPermissions" : arg("--permission-mode") ?? "default";
 
 function hook(name, extra = {}) {
   const cmd = settings.hooks?.[name]?.[0]?.hooks?.[0]?.command;
   if (!cmd) return null;
-  const r = spawnSync("sh", ["-c", cmd], { input: JSON.stringify({ hook_event_name: name, session_id: sessionId, ...extra }), encoding: "utf8" });
+  const r = spawnSync("sh", ["-c", cmd], { input: JSON.stringify({ hook_event_name: name, session_id: sessionId, permission_mode: mode, ...extra }), encoding: "utf8" });
   try { return JSON.parse(r.stdout); } catch { return null; }
 }
 
@@ -51,6 +53,7 @@ async function prompt(text) {
   }
   // /model answers with one line and no reply, as Claude Code does.
   if (text.startsWith("/model ")) { line({ type: "user", message: { role: "user", content: `<local-command-stdout>Set model to \`${text.slice(7).trim()}\` and saved as your default for new sessions</local-command-stdout>` } }); return; }
+  if (text.startsWith("/mode ")) { mode = text.slice(6).trim(); return; }
   hook("UserPromptSubmit", { prompt: text });
   line({ type: "user", message: { role: "user", content: text } });
   const model = /MODEL (\S+)/.exec(text)?.[1];

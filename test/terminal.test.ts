@@ -98,6 +98,21 @@ test("an employee set to run as a terminal: turns, a permission question, an off
   const wakes = store.readRecord(jan.id, session).filter((e) => e.type === "wake");
   assert.match((wakes.at(-1) as { text: string }).text, /Typed into the terminal by the owner[\s\S]*hello from the keyboard/);
   assert.equal(store.state(jan.id).turns, 5, "what the owner types is not counted as a turn of the office");
+
+  // The permission mode changed inside the terminal (Shift+Tab): the employee's level follows with the next
+  // prompt, and the terminal is not started again. Plan mode is not a level: nothing changes for it.
+  assert.equal(store.employee(jan.id)!.permissions, undefined);
+  terminals.input(jan.id, "/mode plan\r");
+  terminals.input(jan.id, "in plan mode\r");
+  await until(() => texts().at(-1) === "echo: in plan mode", "the answer in plan mode");
+  assert.equal(store.employee(jan.id)!.permissions, undefined);
+  terminals.input(jan.id, "/mode auto\r");
+  terminals.input(jan.id, "in auto mode\r");
+  await until(() => store.employee(jan.id)!.permissions === "auto", "the mode switch to be seen");
+  await until(() => texts().at(-1) === "echo: in auto mode", "the answer in auto mode");
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(store.state(jan.id).sessionId, session, "the same session and terminal after the mode switch");
+  assert.doesNotMatch(seen, /Fake Claude Code/, "the terminal was not started again");
   view.detach();
 
   // Set back to the SDK: the terminal is closed and the next turn goes to the SDK runtime, on the same session.
