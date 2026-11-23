@@ -181,3 +181,30 @@ test("a backup while the server runs: new turns are held, a long turn is cut, an
   assert.equal(s2.state(pam.id).lock, null);
   assert.ok(s2.queue(pam.id).some((i) => i.source === "recovery"));
 });
+
+test("a backup made on a Mac restores on Linux: the hidden companion files tar adds there are dropped", async () => {
+  const { store } = await busyOffice();
+  const { file, manifest } = await backup(store, { pidStarted: () => null, out: path.join(tmp("out"), "b.tar.gz") });
+
+  // What the tar of macOS writes without COPYFILE_DISABLE, as Linux unpacks it: a "._name" beside every file.
+  const work = tmp("mac");
+  execFileSync("tar", ["-xzf", file, "-C", work]);
+  let added = 0;
+  for (const f of ["office-manifest.json", ...Object.keys(manifest.files)]) {
+    const abs = path.join(work, f);
+    if (fs.lstatSync(abs).isSymbolicLink()) continue;
+    fs.writeFileSync(path.join(path.dirname(abs), `._${path.basename(abs)}`), "Mac OS X        ");
+    added++;
+  }
+  assert.ok(added > 10);
+  const fromMac = path.join(tmp("out"), "mac.tar.gz");
+  execFileSync("tar", ["-czf", fromMac, "-C", work, "."], { env: { ...process.env, COPYFILE_DISABLE: "1" } });
+
+  const target = path.join(tmp("dst"), "data");
+  const report = restore(fromMac, target);
+  assert.equal(report.ok, true, JSON.stringify(report, null, 1));
+  assert.equal(report.counts.found.files, report.counts.expected.files);
+  assert.equal(report.counts.found.sessions, report.counts.expected.sessions);
+  const left = execFileSync("find", [target, "-name", "._*"], { encoding: "utf8" }).trim();
+  assert.equal(left, "", "no companion file is left");
+});

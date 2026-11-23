@@ -150,7 +150,9 @@ export async function backup(store: Store, opts: BackupOptions): Promise<{ file:
       // line: that form is read the same way by the tar of Linux and of macOS.
       writeJson(manifestFile, manifest);
       fs.writeFileSync(path.join(work, "files.txt"), ["office-manifest.json", ...files].join("\n") + "\n");
-      execFileSync("tar", ["-c", "-z", "-f", out, "-C", store.root, "-T", path.join(work, "files.txt")], { stdio: ["ignore", "ignore", "pipe"] });
+      // COPYFILE_DISABLE: the tar of macOS otherwise adds a hidden "._name" companion for every file that has
+      // extended attributes, and on Linux those unpack as real files.
+      execFileSync("tar", ["-c", "-z", "-f", out, "-C", store.root, "-T", path.join(work, "files.txt")], { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, COPYFILE_DISABLE: "1" } });
     } finally {
       fs.rmSync(manifestFile, { force: true });
       fs.rmSync(work, { recursive: true, force: true });
@@ -182,6 +184,19 @@ export interface RestoreReport {
   next: string[];
 }
 
+/** Remove the "._name" files a backup made on macOS unpacks to on Linux. They are not part of the office:
+ *  a file the manifest lists is never touched. */
+function dropMacCompanions(root: string, listed: Set<string>): void {
+  const walk = (dir: string, rel: string) => {
+    for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
+      const r = rel ? `${rel}/${d.name}` : d.name;
+      if (d.isDirectory()) walk(path.join(dir, d.name), r);
+      else if (d.isFile() && d.name.startsWith("._") && !listed.has(r)) fs.rmSync(path.join(dir, d.name), { force: true });
+    }
+  };
+  walk(root, "");
+}
+
 /** Restore a backup file into an empty data folder (or replace one, keeping the old folder aside). */
 export function restore(file: string, dataRoot: string, opts: { replace?: boolean; say?: (line: string) => void } = {}): RestoreReport {
   const say = opts.say ?? (() => {});
@@ -195,11 +210,16 @@ export function restore(file: string, dataRoot: string, opts: { replace?: boolea
     say(`The old data folder was kept as ${aside}.`);
   }
   fs.mkdirSync(root, { recursive: true });
-  execFileSync("tar", ["-xzf", src, "-C", root], { stdio: ["ignore", "ignore", "pipe"] });
+  // A backup made on macOS before this was fixed carries a "._name" companion beside every file. They are
+  // skipped here, and any that still got through are dropped below.
+  // (The tar of macOS would read them as file attributes; it is told not to, so both systems do the same.)
+  const plain = process.platform === "darwin" ? ["--no-mac-metadata"] : [];
+  execFileSync("tar", ["-x", "-z", "-f", src, "-C", root, "--exclude", "._*", ...plain], { stdio: ["ignore", "ignore", "pipe"] });
   const manifestFile = path.join(root, "office-manifest.json");
   const manifest = readJson<Manifest | null>(manifestFile, null);
   if (!manifest || manifest.app !== "the-office") throw new Error("this file is not a backup of The Office (no manifest in it)");
   fs.rmSync(manifestFile);
+  dropMacCompanions(root, new Set(Object.keys(manifest.files)));
   if (manifest.formatVersion > FORMAT_VERSION) {
     throw new Error(`this backup was made by a newer version of The Office (format ${manifest.formatVersion}; this one reads up to ${FORMAT_VERSION}). Update the app, then restore.`);
   }
