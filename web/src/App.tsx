@@ -8,6 +8,7 @@ import { Tree } from "./Tree.tsx";
 import { Chat } from "./Chat.tsx";
 import { Feed } from "./Feed.tsx";
 import { FloorPage } from "./Floor.tsx";
+import { usePhone } from "./phone.ts";
 import { AsksPage } from "./Asks.tsx";
 import { EmployeesPage } from "./Employees.tsx";
 import { SettingsPage } from "./Settings.tsx";
@@ -159,6 +160,7 @@ export function App() {
     }
   };
 
+  const phone = usePhone();
   if (auth === "checking") return <div className="center muted">Loading…</div>;
   if (auth === "out") return <Login onDone={() => setAuth("in")} />;
 
@@ -170,6 +172,7 @@ export function App() {
   const waiting = floor?.waitingOnOwner ?? 0;
   const working = employees.filter((e) => e.live === "running").length;
   const onDesk = route.page === "chat";
+  // On a phone an employee's page takes the whole screen; its own header leads back to the floor.
 
   const link = (page: Route["page"], label: string, badge?: number) => (
     <a href={page === "floor" ? "#/" : `#/${page}`} className={route.page === page || (page === "floor" && onDesk) ? "on" : ""} aria-current={route.page === page ? "page" : undefined}>
@@ -220,7 +223,7 @@ export function App() {
   }
 
   return (
-    <div className="app">
+    <div className={`app${phone && onDesk ? " desk-phone" : ""}`}>
       <header className="topbar">
         {onDesk && <button className="menu-btn" onClick={() => setDrawer((d) => !d)} aria-expanded={drawer} aria-controls="team">Desks</button>}
         <a className="brand" href="#/">

@@ -825,6 +825,45 @@ input, select, textarea { padding: 8px 10px; border-radius: 9px; }
   button, .button { min-height: 40px; }
   button.link, .chip-x, .tool-head, td button { min-height: 0; }
 }
+/* ---- the phone pages: a list for the floor, and an employee's page that takes the whole screen ---- */
+.app.desk-phone { padding-bottom: 0; }
+.app.desk-phone .topbar, .app.desk-phone .banner:not(.bad) { display: none; }
+.chat-head.phone { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; padding: 8px 10px; }
+.chat-head.phone .chat-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 17px; }
+.chat-head.phone .back-btn { padding: 0; width: 40px; justify-content: center; border: 0; background: none; }
+.chat-head.phone .pill { padding: 4px 9px; }
+.sheet-scrim { position: absolute; z-index: 40; inset: 0; background: rgba(0, 0, 0, 0.35); }
+.sheet { position: absolute; z-index: 41; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; gap: 8px; padding: 14px 14px calc(14px + env(safe-area-inset-bottom)); border-radius: 16px 16px 0 0; background: var(--panel); box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.25); }
+.sheet > button, .sheet .sheet-row > * { justify-content: center; min-height: 44px; }
+.sheet .sheet-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.sheet .sheet-role { margin: 0; }
+.sheet .sheet-close { align-self: center; min-height: 36px; }
+.steps { display: flex; flex-direction: column; gap: 6px; }
+.steps-head { align-self: flex-start; min-height: 0; padding: 2px 10px; border-radius: 999px; font-size: 12px; color: var(--muted); background: var(--bg); }
+.composer .attach-plus { width: 44px; padding: 0; justify-content: center; font-size: 20px; }
+.app.desk-phone .composer { padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+.app.desk-phone .composer .hint { display: none; }
+.app.desk-phone .term-bar { display: none; }
+.app.desk-phone .term-pane { margin: 0; }
+
+.floor-page.phone { gap: 10px; }
+.mlist { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); overflow: hidden; }
+.mrow { display: flex; align-items: center; gap: 10px; min-height: 60px; padding: 8px 12px; color: var(--text); border-bottom: 1px solid var(--line); }
+.mrow:last-child { border-bottom: 0; }
+.mrow:hover { text-decoration: none; background: var(--hover); }
+.mrow .avatar { width: 36px; height: 36px; font-size: 15px; }
+.mrow-id { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.mrow-id b, .mrow-role { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mrow-role { font-size: 12px; color: var(--muted); }
+.mrow-say { flex: none; font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.mrow-say.work { color: var(--ok); }
+.mrow-say.ask { color: var(--warn); }
+.mrow.warn { border: 1px solid var(--amber); border-radius: 14px; background: var(--warn-bg); justify-content: space-between; }
+.mrow.warn .mrow-say { color: var(--warn); }
+.mrow .lbl-mail, .mrow .lbl-trouble { position: static; }
+.mfoot { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.mfoot > * { justify-content: center; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }

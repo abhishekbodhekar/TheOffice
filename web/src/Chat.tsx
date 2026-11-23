@@ -12,6 +12,7 @@ import { RichText } from "./RichText.tsx";
 import { TerminalView } from "./TerminalView.tsx";
 import { StateDot, stateClass } from "./Tree.tsx";
 import { shirtOf } from "./Floor.tsx";
+import { usePhone } from "./phone.ts";
 
 // ---- keeping the list of events right ----
 
@@ -194,6 +195,47 @@ function toItems(events: RecordEvent[]): Item[] {
   return items;
 }
 
+/** On a phone the steps of a turn (tool calls, and the lines that say a turn began or ended) fold into one line. */
+type Row = Item | { key: string; kind: "steps"; items: Item[]; tools: number; failed: number };
+
+const QUIET = new Set(["turn_started", "turn_ended", "compacted"]);
+
+function foldSteps(items: Item[]): Row[] {
+  const rows: Row[] = [];
+  let run: Item[] = [];
+  const close = () => {
+    if (!run.length) return;
+    const tools = run.filter((i) => i.kind === "tool");
+    // A run with no tool call in it is only "turn started, turn ended": nothing worth a line.
+    if (tools.length) rows.push({ key: `steps|${run[0]!.key}`, kind: "steps", items: run, tools: tools.length, failed: tools.filter((i) => i.kind === "tool" && i.result?.isError === true).length });
+    run = [];
+  };
+  for (const it of items) {
+    if (it.kind === "tool" || QUIET.has(it.e.type)) run.push(it);
+    else { close(); rows.push(it); }
+  }
+  close();
+  return rows;
+}
+
+function StepsRow({ row, employee, dataRoot }: { row: Extract<Row, { kind: "steps" }>; employee: string; dataRoot: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className={`steps${open ? " open" : ""}`}>
+      <button className="steps-head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <span className="caret" aria-hidden="true">{open ? "▾" : "▸"}</span>
+        {row.tools} step{row.tools === 1 ? "" : "s"}
+        {row.failed > 0 && <span className="tool-mark bad">{row.failed} error{row.failed === 1 ? "" : "s"}</span>}
+      </button>
+      {open && row.items.map((it) =>
+        it.kind === "tool"
+          ? <ToolRow key={it.key} use={it.use} result={it.result} />
+          : <EventRow key={it.key} e={it.e} employee={employee} dataRoot={dataRoot} />,
+      )}
+    </div>
+  );
+}
+
 // ---- the box to type in ----
 
 interface Chip {
@@ -205,8 +247,10 @@ interface Chip {
   error?: string;
 }
 
-function Composer({ employee, addFilesRef, onSent }: {
+function Composer({ employee, addFilesRef, onSent, phone = false }: {
   employee: EmployeeView;
+  /** A phone: a shorter box, with a plus for files. */
+  phone?: boolean;
   /** The chat hands dropped files to the composer through this. */
   addFilesRef: React.MutableRefObject<((files: File[]) => void) | null>;
   onSent: () => void;
@@ -309,16 +353,17 @@ function Composer({ employee, addFilesRef, onSent }: {
             e.target.value = "";
           }}
         />
-        <button onClick={() => fileInput.current?.click()} title="Attach files (you can also drop them here or paste a picture)">Attach</button>
+        <button className={phone ? "attach-plus" : ""} onClick={() => fileInput.current?.click()} aria-label="Attach files" title="Attach files (you can also drop them here or paste a picture)">{phone ? "+" : "Attach"}</button>
         <textarea
           ref={box}
           rows={1}
           value={text}
-          placeholder={`Write to ${employee.name}. Enter sends, Shift+Enter makes a new line.`}
+          placeholder={phone ? `Message ${employee.name}` : `Write to ${employee.name}. Enter sends, Shift+Enter makes a new line.`}
           aria-label={`Message to ${employee.name}`}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            // On a phone Enter makes a new line; the Send button sends.
+            if (e.key === "Enter" && !phone && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               void send();
             }
@@ -515,6 +560,11 @@ export function Chat({ employee, session, floor, refresh }: {
   };
 
   const items = useMemo(() => toItems(loaded.events), [loaded.events]);
+  const phone = usePhone();
+  const rows = useMemo<Row[]>(() => (phone ? foldSteps(items) : items), [phone, items]);
+  // A phone opens on the conversation every time; the terminal and the rest are behind "More".
+  const [phoneView, setPhoneView] = useState<View>("talk");
+  const [menu, setMenu] = useState(false);
 
   // What a terminal employee's page shows: its terminal or its conversation, one at a time. The choice is kept.
   const [picked, setViewState] = useState<View>(() => {
@@ -549,7 +599,10 @@ export function Chat({ employee, session, floor, refresh }: {
   const sessions = [...employee.pastSessions].reverse();
   // An employee that runs as a terminal has it one click away from its conversation.
   const hasTerminal = employee.runtime === "terminal" && !readOnly && employee.status === "active";
-  const view: View = picked === "term" && !hasTerminal ? "talk" : picked;
+  const want = phone ? phoneView : picked;
+  const view: View = want === "term" && !hasTerminal ? "talk" : want;
+  const show = (v: View) => { if (phone) { setPhoneView(v); setMenu(false); } else setView(v); };
+  const viewName = (v: View) => (v === "term" ? "Terminal" : v === "notes" ? "Memory" : "Conversation");
   const views: View[] = hasTerminal ? ["talk", "term", "notes"] : ["talk", "notes"];
 
   return (
@@ -570,6 +623,76 @@ export function Chat({ employee, session, floor, refresh }: {
         addFilesRef.current?.(Array.from(e.dataTransfer.files));
       }}
     >
+      {phone ? (
+        <>
+          <header className="chat-head phone">
+            <a className="button back-btn" href="#/" aria-label="Back to the floor">
+              <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M10 3L5 8l5 5" /></svg>
+            </a>
+            <span className="chat-name">{employee.name}</span>
+            <span className={`pill ${stateClass(employee.live)}`}><StateDot live={employee.live} />{employee.live}</span>
+            {running && (
+              <button
+                disabled={busy !== ""}
+                onClick={() => act("Interrupt", async () => {
+                  const r = await api.post<{ interrupted: boolean }>(`${base}/interrupt`);
+                  return r.interrupted ? "" : "Nothing was running.";
+                })}
+              >Interrupt</button>
+            )}
+            <button className="more-btn" onClick={() => setMenu((m) => !m)} aria-expanded={menu}>More</button>
+          </header>
+          {view !== "talk" && (
+            <div className="chat-note">
+              <span>{viewName(view)}</span>
+              <button className="link" onClick={() => show("talk")}>Back to the conversation</button>
+            </div>
+          )}
+          {menu && (
+            <>
+              <div className="sheet-scrim" onClick={() => setMenu(false)} />
+              <div className="sheet" role="dialog" aria-label={`More for ${employee.name}`}>
+                <p className="muted small sheet-role">{employee.role}</p>
+                {!readOnly && views.filter((v) => v !== view).map((v) => (
+                  <button key={v} onClick={() => show(v)}>{viewName(v)}</button>
+                ))}
+                <label className="session-pick">
+                  <span className="sr-only">Session</span>
+                  <select value={session ?? ""} onChange={(e) => go(chatHash(id, e.target.value || null))}>
+                    <option value="">Current session</option>
+                    {sessions.map((s, i) => (
+                      <option key={s} value={s}>Past session {sessions.length - i} ({shortId(s)})</option>
+                    ))}
+                  </select>
+                </label>
+                <div className="sheet-row" onClick={() => setMenu(false)}>
+                  {employee.status === "stopped"
+                    ? <button disabled={busy !== ""} onClick={() => act("Start", () => setStatus("active"))}>Start</button>
+                    : <button disabled={busy !== ""} onClick={() => act("Stop", () => setStatus("stopped"))} title="Take no more turns until started again">Stop</button>}
+                  {employee.status === "paused"
+                    ? <button disabled={busy !== ""} onClick={() => act("Resume", () => setStatus("active"))}>Resume</button>
+                    : employee.status === "active" && <button disabled={busy !== ""} onClick={() => act("Pause", () => setStatus("paused"))}>Pause</button>}
+                  <button
+                    disabled={busy !== ""}
+                    title="Shrink the context, keeping a summary"
+                    onClick={() => act("Compact", async () => { await api.post(`${base}/compact`); return "Compact asked for. It happens before the next turn."; })}
+                  >Compact</button>
+                  <button
+                    disabled={busy !== ""}
+                    title="End this session and start a fresh one that reads the handoff notes"
+                    onClick={() => {
+                      if (!window.confirm(`Clear ${employee.name}'s session? It ends this conversation and starts a fresh one from the handoff notes. The old one stays readable under past sessions.`)) return;
+                      void act("Clear", async () => { await api.post(`${base}/clear`); return "Clear asked for. The handoff notes are brought up to date first."; });
+                    }}
+                  >Clear</button>
+                  <a className="button" href={`#/employees/${encodeURIComponent(id)}`}>Edit</a>
+                </div>
+                <button className="link sheet-close" onClick={() => setMenu(false)}>Close</button>
+              </div>
+            </>
+          )}
+        </>
+      ) : (
       <header className="chat-head">
         <div className="chat-who">
           <span className="avatar" style={{ background: employee.isFloorManager ? "#161B26" : shirtOf(id) }} aria-hidden="true">{employee.name.charAt(0).toUpperCase()}</span>
@@ -583,9 +706,7 @@ export function Chat({ employee, session, floor, refresh }: {
           {!readOnly && (
             <span className="seg" role="group" aria-label="What to show">
               {views.map((v) => (
-                <button key={v} className={view === v ? "on" : ""} aria-pressed={view === v} onClick={() => setView(v)}>
-                  {v === "term" ? "Terminal" : v === "notes" ? "Memory" : "Conversation"}
-                </button>
+                <button key={v} className={view === v ? "on" : ""} aria-pressed={view === v} onClick={() => show(v)}>{viewName(v)}</button>
               ))}
             </span>
           )}
@@ -629,6 +750,7 @@ export function Chat({ employee, session, floor, refresh }: {
           <a className="button" href={`#/employees/${encodeURIComponent(id)}`}>Edit</a>
         </div>
       </header>
+      )}
 
       {(error || notice) && (
         <div className={`chat-note ${error ? "bad" : ""}`} role={error ? "alert" : "status"}>
@@ -652,10 +774,12 @@ export function Chat({ employee, session, floor, refresh }: {
               ? <button className="link" onClick={() => void loadOlder()} disabled={loadingOlder}>{loadingOlder ? "Loading older parts…" : "Load older parts"}</button>
               : loaded.events.length > 0 ? "Start of the session" : readOnly ? "This session has nothing recorded." : `Nothing yet. Write to ${employee.name} below.`}
         </div>
-        {items.map((it) =>
-          it.kind === "tool"
-            ? <ToolRow key={it.key} use={it.use} result={it.result} />
-            : <EventRow key={it.key} e={it.e} employee={id} dataRoot={floor.dataRoot} />,
+        {rows.map((it) =>
+          it.kind === "steps"
+            ? <StepsRow key={it.key} row={it} employee={id} dataRoot={floor.dataRoot} />
+            : it.kind === "tool"
+              ? <ToolRow key={it.key} use={it.use} result={it.result} />
+              : <EventRow key={it.key} e={it.e} employee={id} dataRoot={floor.dataRoot} />,
         )}
       </div>
       {!atBottom && <button className="to-bottom" onClick={toBottom}>Jump to newest</button>}
@@ -663,8 +787,8 @@ export function Chat({ employee, session, floor, refresh }: {
       {view === "notes" && <MemoryView employee={employee} dataRoot={floor.dataRoot} />}
       </div>
 
-      {!readOnly && view === "talk" && <Composer employee={employee} addFilesRef={addFilesRef} onSent={toBottom} />}
-      {hasTerminal && view === "term" && (
+      {!readOnly && view === "talk" && <Composer employee={employee} addFilesRef={addFilesRef} onSent={toBottom} phone={phone} />}
+      {hasTerminal && view === "term" && !phone && (
         <p className="term-hint">You are typing straight into {employee.name}'s session. Esc interrupts. To send a message with files, switch to Conversation.</p>
       )}
       {dragging && <div className="drop-veil">Drop files to attach them</div>}

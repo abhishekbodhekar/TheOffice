@@ -10,6 +10,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, errorText, when, type Asks, type EmployeeView, type FeedMessage, type Floor, type TaskRow } from "./api.ts";
 import { chatHash } from "./App.tsx";
 import { backStrip, planFloor, seatAt, sx, sy, type FloorPlan } from "./floor-plan.ts";
+import { usePhone } from "./phone.ts";
 
 export type Mood = "work" | "ask" | "idle" | "away";
 
@@ -365,11 +366,48 @@ function TaskPanel({ tasks, onClose }: { tasks: TaskRow[] | null; onClose: () =>
   );
 }
 
+/** The floor on a phone: no picture, one line per employee. */
+function PhoneFloor({ floor, tasks, boardOpen, onBoard, onPause }: { floor: Floor; tasks: TaskRow[] | null; boardOpen: boolean; onBoard: () => void; onPause: () => void }) {
+  const rest = floor.employees.filter((e) => !e.isFloorManager);
+  const list = [...floor.employees.filter((e) => e.isFloorManager), ...rest.filter((e) => e.kind !== "temp"), ...rest.filter((e) => e.kind === "temp")];
+  const waiting = floor.waitingOnOwner;
+  const open = (tasks ?? []).filter((t) => t.status !== "done").length;
+  return (
+    <>
+      {waiting > 0 && <a className="mrow warn" href="#/asks"><b>Front desk</b><span className="mrow-say">{waiting} waiting on you</span></a>}
+      <div className="mlist">
+        {list.map((e) => {
+          const mood = moodOf(e.live);
+          const trouble = e.failures > 0 || e.guardLevel > 0;
+          return (
+            <a key={e.id} className="mrow" href={chatHash(e.id)}>
+              <span className="avatar" style={{ background: colorOf(e) }} aria-hidden="true">{e.name.charAt(0).toUpperCase()}</span>
+              <span className="mrow-id">
+                <b>{e.name}{e.isFloorManager ? " · Manager" : e.kind === "temp" ? " · Temp" : ""}</b>
+                <span className="mrow-role">{e.role}</span>
+              </span>
+              {e.waiting > 0 && <span className="lbl-mail" title={`${e.waiting} waiting for ${e.name}`}>{e.waiting}</span>}
+              {trouble && <span className="lbl-trouble" title={e.lastError ?? "Something went wrong on the last turns"}>!</span>}
+              <span className={`mrow-say ${mood}`}>{MOOD_TEXT[mood] || e.live}</span>
+            </a>
+          );
+        })}
+      </div>
+      <div className="mfoot">
+        <a className="button" href="#/employees/new">Hire</a>
+        <button type="button" onClick={onBoard} aria-expanded={boardOpen}>Tasks{tasks ? ` · ${open}` : ""}</button>
+        <button type="button" onClick={onPause}>{floor.pause ? "Resume" : "Pause"}</button>
+      </div>
+    </>
+  );
+}
+
 export function FloorPage({ floor, asks, tick, refresh }: { floor: Floor; asks: Asks; tick: number; refresh: () => Promise<void> }) {
   const [error, setError] = useState("");
   const [tasks, setTasks] = useState<TaskRow[] | null>(null);
   const [news, setNews] = useState<FeedMessage[] | null>(null);
   const [boardOpen, setBoardOpen] = useState(false);
+  const phone = usePhone();
   useEffect(() => {
     let live = true;
     api.get<{ tasks: TaskRow[] }>("/api/tasks").then((t) => { if (live) setTasks(t.tasks); }, () => { if (live) setTasks((old) => old ?? []); });
@@ -387,6 +425,25 @@ export function FloorPage({ floor, asks, tick, refresh }: { floor: Floor; asks: 
     setError("");
     api.post(floor.pause ? "/api/floor/resume" : "/api/floor/pause", {}).then(refresh, (e) => setError(errorText(e)));
   };
+
+  if (phone) {
+    return (
+      <div className="floor-page phone">
+        <div className="floor-top">
+          <h1>The floor</h1>
+          <span className="floor-chips">
+            <span className="fchip ok">{n("work")} working</span>
+            {n("ask") > 0 && <span className="fchip warn">{n("ask")} need{n("ask") === 1 ? "s" : ""} you</span>}
+          </span>
+        </div>
+        {error && <p className="error" role="alert">{error}</p>}
+        {all.length === 0 && <p>Nobody works here yet. <a href="#/employees/new">Create the first employee</a>.</p>}
+        <FrontCard asks={asks} refresh={refresh} />
+        <PhoneFloor floor={floor} tasks={tasks} boardOpen={boardOpen} onBoard={() => setBoardOpen((o) => !o)} onPause={pause} />
+        {boardOpen && <TaskPanel tasks={tasks} onClose={() => setBoardOpen(false)} />}
+      </div>
+    );
+  }
 
   return (
     <div className="floor-page">
