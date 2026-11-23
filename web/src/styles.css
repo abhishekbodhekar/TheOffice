@@ -593,6 +593,7 @@ input, select, textarea { padding: 8px 10px; border-radius: 9px; }
 }
 .scene .rug { position: absolute; border-radius: 14px; border: 2px solid var(--ink); background: var(--bg); }
 .scene .rug.front { border: 2px dashed var(--line); background: var(--panel); }
+.scene .rug.coffee { border: 2px dashed var(--line); background: transparent; }
 .scene .rug.front.has { border-color: var(--amber); background: var(--warn-bg); }
 .scene .flab { position: absolute; font-size: 13px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
 .scene .aisle { position: absolute; height: 3px; background: linear-gradient(90deg, var(--muted) 50%, transparent 50%) 0 0 / 20px 3px; opacity: 0.6; animation: fl-flow 1s linear infinite; }

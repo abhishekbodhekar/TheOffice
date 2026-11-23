@@ -1,7 +1,7 @@
 // The floor picture's layout: it fits the page at every width and grows by rows.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { backStrip, planFloor, seatAt, sx, sy } from "../web/src/floor-plan.ts";
+import { backStrip, CABIN_MAX, FRONT_MAX, planFloor, seatAt, sx, sy } from "../web/src/floor-plan.ts";
 
 test("the floor always fits the width it is given", () => {
   for (const width of [320, 390, 699, 700, 820, 1000, 1280, 1700]) {
@@ -54,4 +54,19 @@ test("desks in a row do not overlap, and the back strip stays clear of each othe
     if (s.front) assert.ok(s.front.x + s.front.w <= s.table.x, `${width}: the front desk ends before the coffee table`);
     assert.ok(s.table.x + s.table.w <= p.fw);
   }
+});
+
+test("on a wide screen the cabin and the front desk keep a set width and the coffee corner takes the rest", () => {
+  for (const width of [1280, 1700, 2400, 3400]) {
+    const s = backStrip(planFloor(width, 12));
+    assert.ok(s.cabin.w <= CABIN_MAX, `${width}: cabin ${s.cabin.w}`);
+    assert.ok(s.front && s.front.w <= FRONT_MAX, `${width}: front desk ${s.front?.w}`);
+  }
+  const wide = planFloor(2400, 12);
+  const s = backStrip(wide);
+  assert.equal(s.cabin.w, CABIN_MAX);
+  assert.equal(s.front!.w, FRONT_MAX);
+  assert.ok(s.coffee && s.coffee.x >= s.front!.x + s.front!.w && s.coffee.x + s.coffee.w <= wide.fw, "the coffee corner fills the rest");
+  assert.ok(s.table.x >= s.coffee!.x && s.table.x + s.table.w <= s.coffee!.x + s.coffee!.w, "the coffee table stands in it");
+  assert.equal(backStrip(planFloor(820, 5)).coffee, null, "no marked corner when there is no room");
 });

@@ -237,7 +237,9 @@ function Scene({ floor, tasks, news, boardOpen, onBoard }: { floor: Floor; tasks
               <span className="flab" style={{ left: 10, top: 9 }}>{p.narrow ? "Cabin" : manager ? `${manager.name}'s cabin` : "Manager's cabin"}</span>
             </span>
             {strip.front && <span className={`rug front${waiting ? " has" : ""}`} style={{ left: strip.front.x, top: 15, width: strip.front.w, height: strip.rugH }} />}
-            <span className="flab" style={{ left: strip.table.x - (p.narrow ? 70 : 96), top: 14 }}>Coffee</span>
+            {strip.coffee
+              ? <span className="rug coffee" style={{ left: strip.coffee.x, top: 15, width: strip.coffee.w, height: strip.rugH }}><span className="flab" style={{ left: 10, top: 9 }}>Coffee</span></span>
+              : <span className="flab" style={{ left: strip.table.x - (p.narrow ? 70 : 96), top: 14 }}>Coffee</span>}
             <span className="aisle" style={{ left: 10, top: p.aisleY, width: p.fw - 20 }} />
           </div>
 

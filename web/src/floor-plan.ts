@@ -34,6 +34,10 @@ export interface FloorPlan {
 const WIDE = { deskW: 80, deskD: 40, deskH: 28, cell: 144, firstRowY: 300, rowGap: 230, wallH: 96, pad: 22, kMax: 0.35, shiftMax: 210, edge: 30, right: 50 };
 const NARROW = { deskW: 64, deskD: 36, deskH: 26, cell: 104, firstRowY: 284, rowGap: 220, wallH: 60, pad: 8, kMax: 0.05, shiftMax: 50, edge: 14, right: 0 };
 export const MAX_COLS = 6;
+/** The widest the manager's cabin and the front desk get, and the narrowest coffee corner worth marking. */
+export const CABIN_MAX = 340;
+export const FRONT_MAX = 380;
+export const COFFEE_MIN = 180;
 export const NARROW_BELOW = 700;
 
 /** The plan for a picture `width` pixels wide with `seats` desks (the free desk counted, the manager's not). */
@@ -88,18 +92,27 @@ export function backStrip(p: FloorPlan): {
   cabin: { x: number; w: number; deskX: number };
   front: { x: number; w: number; counterX: number; counterW: number } | null;
   table: { x: number; y: number; w: number; d: number };
+  /** The coffee corner: whatever width is left between the front desk and the right wall. */
+  coffee: { x: number; w: number } | null;
 } {
-  const cabin = p.narrow ? { x: 8, w: p.fw * 0.62 } : { x: 20, w: p.fw * 0.36 };
+  // The cabin and the front desk keep a set width on a wide screen; the coffee corner takes the rest.
+  const cabin = p.narrow ? { x: 8, w: p.fw * 0.62 } : { x: 20, w: Math.min(CABIN_MAX, p.fw * 0.36) };
   const tableW = p.narrow ? 26 : 30;
   const table = { x: p.fw - tableW - (p.narrow ? 8 : 18), y: p.narrow ? 60 : 70, w: tableW, d: p.narrow ? 84 : 100 };
   let front: { x: number; w: number; counterX: number; counterW: number } | null = null;
   if (!p.narrow) {
     const x = cabin.x + cabin.w + 30;
-    const w = Math.max(160, table.x - 40 - x);
+    const w = Math.max(160, Math.min(FRONT_MAX, table.x - 40 - x));
     const counterW = Math.min(280, w * 0.66);
     front = { x, w, counterX: x + (w - counterW) / 2, counterW };
   }
   // The desk stands to the right in the cabin, so the cabin's name at its back left stays readable.
   const deskX = Math.max(cabin.x + 10, cabin.x + cabin.w - p.desk.w - (p.narrow ? 24 : 70));
-  return { rugH: p.firstRowY - 75, deskY: 60, cabin: { ...cabin, deskX }, front, table };
+  let coffee: { x: number; w: number } | null = null;
+  if (front) {
+    const x = front.x + front.w + 30;
+    const w = p.fw - 12 - x;
+    if (w >= COFFEE_MIN) coffee = { x, w };
+  }
+  return { rugH: p.firstRowY - 75, deskY: 60, cabin: { ...cabin, deskX }, front, table, coffee };
 }
