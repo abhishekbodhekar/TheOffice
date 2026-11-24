@@ -6,14 +6,19 @@ import os from "node:os";
 import path from "node:path";
 import { FORMAT_VERSION, Store } from "./store/store.ts";
 import { readJson, writeJson, nowIso } from "./store/files.ts";
-import { repairWorktrees } from "./engine/projects.ts";
+import { addProject, isGit, projects, remoteOf, repairWorktrees, repoDir } from "./engine/projects.ts";
 import { APP_VERSION } from "./version.ts";
 
 export { APP_VERSION };
 /** Never part of a backup: other backups, and files that belong to one running server. */
 const SKIP_TOP = new Set(["backups", "server.lock", "hold.json", "control", "restore-report.json", "office-manifest.json", "backup-request.json"]);
-/** Build folders left out inside projects. They are rebuilt, not restored. The owner can change the list. */
-export const DEFAULT_LEAVE_OUT = ["node_modules", ".venv", "venv", "dist", "build", "target", ".next", "__pycache__", ".cache"];
+
+/**
+ * A project as a backup knows it. The code of a project is never in a backup: the clone and every
+ * employee's working copy are left out. A restore clones it again from `remote`. Work that was not
+ * pushed there, and a project with no remote, do not come back.
+ */
+export interface ProjectNote { name: string; git: boolean; remote: string | null }
 
 export interface Manifest {
   app: string;
@@ -24,6 +29,8 @@ export interface Manifest {
   /** Employees whose turn was cut to make this backup. Each has a recovery notice waiting in its inbox. */
   interrupted: string[];
   leftOut: string[];
+  /** The projects of the office, without their code. Not in a backup made before code was left out. */
+  projects?: ProjectNote[];
   /** Path, relative to the data folder, to its sha256, or to "link:<target>" for a symbolic link. */
   files: Record<string, string>;
 }
@@ -45,23 +52,20 @@ function sha256(file: string): string {
 }
 
 /** Every file and link under the data folder that belongs in a backup, as paths relative to it. */
-function listFiles(root: string, leaveOut: string[]): { files: string[]; skipped: string[] } {
+function listFiles(root: string): { files: string[]; skipped: string[] } {
   const files: string[] = [];
   const skipped: string[] = [];
-  const out = new Set(leaveOut);
   const walk = (rel: string) => {
     for (const d of fs.readdirSync(path.join(root, rel), { withFileTypes: true })) {
       const r = rel ? `${rel}/${d.name}` : d.name;
-      if (!rel && SKIP_TOP.has(d.name)) continue;
+      if (!rel && (SKIP_TOP.has(d.name) || d.name === "projects")) continue; // project code is never in a backup
       if (d.name.endsWith(".tmp") && /\.\d+\.[0-9a-f]{8}\.tmp$/.test(d.name)) continue; // a half-written file from a crash
       if (d.name.includes("\n")) { skipped.push(r); continue; }
       // Of Claude Code's own folder only the transcripts are the office's: the rest is per-process and
       // per-machine (short-lived key files, caches, snapshots) and is made again on the next run.
       if (rel === "claude-home" && d.name !== "projects") continue;
-      if (d.isDirectory()) {
-        if (r.startsWith("projects/") && out.has(d.name)) { skipped.push(`${r}/`); continue; }
-        walk(r);
-      } else if (d.isFile() || d.isSymbolicLink()) files.push(r);
+      if (d.isDirectory()) walk(r);
+      else if (d.isFile() || d.isSymbolicLink()) files.push(r);
     }
   };
   walk("");
@@ -120,9 +124,13 @@ export async function backup(store: Store, opts: BackupOptions): Promise<{ file:
     }
   }
   try {
-    const leaveOut = store.settings().backupLeaveOut ?? DEFAULT_LEAVE_OUT;
-    const listed = listFiles(store.root, leaveOut);
-    const skipped = listed.skipped;
+    const listed = listFiles(store.root);
+    const notes: ProjectNote[] = projects(store).filter((p) => fs.existsSync(repoDir(store, p)))
+      .map((p) => ({ name: p, git: isGit(repoDir(store, p)), remote: remoteOf(store, p) }));
+    const skipped = [
+      ...listed.skipped,
+      ...notes.map((p) => `projects/${p.name}/ (the code: ${p.remote ? `a restore clones it again from ${p.remote}; work not pushed there does not come back` : "it has no remote address, so a restore brings back an empty project"})`),
+    ];
     const files: string[] = [];
     const sums: Record<string, string> = {};
     let bytes = 0;
@@ -139,7 +147,7 @@ export async function backup(store: Store, opts: BackupOptions): Promise<{ file:
     }
     const manifest: Manifest = {
       app: "the-office", appVersion: APP_VERSION, formatVersion: FORMAT_VERSION, time: nowIso(),
-      counts: counts(store, files, bytes), interrupted, leftOut: skipped, files: sums,
+      counts: counts(store, files, bytes), interrupted, leftOut: skipped, projects: notes, files: sums,
     };
     const stamp = manifest.time.replace(/[:.]/g, "-");
     const out = path.resolve(opts.out ?? store.p("backups", `office-${stamp}.tar.gz`));
@@ -160,6 +168,11 @@ export async function backup(store: Store, opts: BackupOptions): Promise<{ file:
     }
     store.log("backup", { file: path.basename(out), files: files.length, bytes, interrupted });
     say(`Backup written: ${out} (${files.length} files, ${(bytes / 1e6).toFixed(1)} MB before packing).`);
+    if (notes.length) {
+      say(`Project code is not in a backup. ${notes.filter((p) => p.remote).length} project(s) are cloned again on a restore; push what must be kept.`);
+      const bare = notes.filter((p) => !p.remote).map((p) => p.name);
+      if (bare.length) say(`No remote address, so the code of these would be lost: ${bare.join(", ")}.`);
+    }
     // A backup written into the office's own folder counts toward the number kept; one written elsewhere does not.
     if (path.dirname(out) === path.resolve(store.p("backups"))) {
       const removed = pruneBackups(store);
@@ -207,6 +220,8 @@ export interface RestoreReport {
   interruptedAtBackup: string[];
   leftOut: string[];
   worktreesRepaired: boolean;
+  /** Projects made again from the backup's list: cloned from their remote, not cloned (and why), or made empty because they had no remote. */
+  projects: { cloned: string[]; notCloned: { name: string; remote: string; error: string }[]; empty: string[] };
   next: string[];
 }
 
@@ -263,13 +278,23 @@ export function restore(file: string, dataRoot: string, opts: { replace?: boolea
 
   const store = new Store(root);
   store.init(); // makes the folders a backup leaves out, such as backups/
+  // The code of the projects is not in the backup: each is cloned again from the address noted there.
+  // (A backup made before code was left out holds the folders; those are kept as they are.)
+  const made: RestoreReport["projects"] = { cloned: [], notCloned: [], empty: [] };
+  for (const p of manifest.projects ?? []) {
+    if (fs.existsSync(repoDir(store, p.name))) continue;
+    if (!p.remote) { try { addProject(store, p.name, { plain: !p.git }); made.empty.push(p.name); } catch { /* an odd name: it is named nowhere else */ } continue; }
+    say(`Cloning project ${p.name} from ${p.remote}.`);
+    try { addProject(store, p.name, { git: p.remote }); made.cloned.push(p.name); }
+    catch (e) { made.notCloned.push({ name: p.name, remote: p.remote, error: String((e as Error).message).slice(0, 300) }); }
+  }
   let repaired = true;
   try { repairWorktrees(store); } catch { repaired = false; }
   // Login sessions belong to the old machine's browsers.
   const auth = readJson<{ sessions?: unknown[] } | null>(store.p("auth.json"), null);
   if (auth) writeJson(store.p("auth.json"), { ...auth, sessions: [] });
 
-  const { files } = listFiles(root, store.settings().backupLeaveOut ?? DEFAULT_LEAVE_OUT);
+  const { files } = listFiles(root);
   const found = counts(store, files, manifest.counts.bytes);
   const noTranscript = store.employees()
     .filter((e) => { const s = store.state(e.id).sessionId; return s && !fs.existsSync(store.transcript(e.id, s)); })
@@ -280,11 +305,13 @@ export function restore(file: string, dataRoot: string, opts: { replace?: boolea
     ok: !missing.length && !changed.length && !noTranscript.length && sameCounts,
     counts: { expected: manifest.counts, found },
     missing, changed, employeesWithoutTranscript: noTranscript,
-    interruptedAtBackup: manifest.interrupted, leftOut: manifest.leftOut, worktreesRepaired: repaired,
+    interruptedAtBackup: manifest.interrupted, leftOut: manifest.leftOut, worktreesRepaired: repaired, projects: made,
     next: [
       "Set CLAUDE_CODE_OAUTH_TOKEN for the service (the token is never in a backup), then start it.",
       "Set up git access (an SSH key or a token) for the server's user if employees push to a remote.",
-      ...(manifest.leftOut.length ? ["Build folders were left out of the backup (see leftOut). Employees rebuild them when they next need them."] : []),
+      ...(made.cloned.length ? [`Project code was cloned again from its remote (${made.cloned.join(", ")}). Every employee gets a new working copy on its first turn; a branch it had pushed (office/<id>) is taken up again, work that was never pushed is gone. Tell the floor manager this is a restored office, and have each lead check its notes against what is on the remote before work goes on.`] : []),
+      ...made.notCloned.map((p) => `Project ${p.name} could not be cloned (${p.error}). Set up git access, then run: office project add ${p.name} --git ${p.remote}`),
+      ...(made.empty.length ? [`These projects had no remote address, so their code was not in the backup and they are empty now: ${made.empty.join(", ")}.`] : []),
       ...(manifest.interrupted.length ? ["Employees listed under interruptedAtBackup get a recovery notice on their next turn."] : []),
     ],
   };

@@ -445,8 +445,10 @@ function Backups() {
   return (
     <>
       <p className="muted small">
-        One file holds the whole office: employees, memories, conversations, mail, tasks and project files. Download it and keep it
+        One file holds the office: employees, memories, conversations, mail, tasks and settings. Download it and keep it
         on another machine. To restore: <code>office restore FILE</code> on the new machine. The Claude login token is never in a backup.
+        Project code is not in a backup either: a restore clones each project again from its remote address, so work that was
+        not pushed there, and a project with no remote, do not come back.
         Running turns get up to two minutes to end, then are cut and carry on afterwards.
       </p>
       <div className="form-actions"><button className="primary" disabled={busy} onClick={() => void make()}>{busy ? "Making the backup…" : "Back up now"}</button></div>

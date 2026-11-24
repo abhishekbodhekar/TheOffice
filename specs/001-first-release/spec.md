@@ -97,7 +97,10 @@ and an employee sent a PDF and a screenshot answers a question about each.
   session that reads its handoff notes.
 
 ### 3.6 Back up and move
-- Run one command to make a backup file of the whole office.
+- Run one command to make a backup file of the office: employees, notes,
+  conversations, mail, tasks and settings. Project code is not in it. The backup
+  notes each project's remote address, and a restore clones it again; work never
+  pushed there, and the code of a project with no remote, do not come back.
 - The office's own backups folder keeps the newest backups, up to the number in
   Settings (7 unless changed, never fewer than 1); older ones are deleted after
   each new backup, whoever made it. A backup written elsewhere is never deleted.

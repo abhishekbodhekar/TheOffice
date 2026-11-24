@@ -24,7 +24,17 @@ const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user
 async function busyOffice() {
   const store = new Store(path.join(tmp("src"), "data"));
   store.init();
-  addProject(store, "site");
+  // The project has a remote, as a real one has on GitHub: a bare repository beside the office.
+  const origin = path.join(tmp("origin"), "site.git");
+  const seed = tmp("seed");
+  git(seed, "init", "-q", "-b", "main");
+  fs.writeFileSync(path.join(seed, "README.md"), "the site\n");
+  git(seed, "add", "README.md");
+  git(seed, "commit", "-q", "-m", "start");
+  execFileSync("git", ["clone", "-q", "--bare", seed, origin]);
+  addProject(store, "site", { git: origin });
+  addProject(store, "scratch"); // and one with no remote at all
+  fs.writeFileSync(path.join(repoDir(store, "scratch"), "idea.txt"), "only here\n");
   const stanley = store.addEmployee({ name: "Stanley", role: "Manager" });
   const pam = store.addEmployee({ name: "Pam", role: "Builder", reportsTo: stanley.id, project: "site" });
   const rt = new FakeRuntime(async (req) => {
@@ -34,6 +44,10 @@ async function busyOffice() {
     fs.writeFileSync(path.join(req.cwd, "node_modules", "big", "index.js"), "x".repeat(5000));
     git(req.cwd, "add", "page.txt");
     git(req.cwd, "commit", "-q", "-m", "page");
+    git(req.cwd, "push", "-q", "origin", "HEAD"); // pushed: this comes back after a restore
+    fs.writeFileSync(path.join(req.cwd, "draft.txt"), "never pushed\n");
+    git(req.cwd, "add", "draft.txt");
+    git(req.cwd, "commit", "-q", "-m", "draft"); // not pushed: this does not
     await req.tools.find((t) => t.name === "task_update")!.run({ title: "Build the page", status: "done" });
     fs.appendFileSync(path.join(store.employeeDir(pam.id), "memory.md"), "- The code word is KIWI.\n");
   });
@@ -46,18 +60,21 @@ async function busyOffice() {
   await engine.settle();
   new Auth(store).setOwner("abhi", "a long password");
   new Auth(store).login("abhi", "a long password");
-  return { store, stanley, pam };
+  return { store, stanley, pam, origin };
 }
 
-test("a backup restored at a different path brings back every employee, message, memory, project file and session", async () => {
-  const { store, pam, stanley } = await busyOffice();
+test("a backup restored at a different path brings back every employee, message, memory and session, and clones the projects again", async () => {
+  const { store, pam, stanley, origin } = await busyOffice();
   const { file, manifest } = await backup(store, { pidStarted: () => null });
   assert.ok(file.startsWith(store.p("backups")));
   assert.equal(manifest.counts.employees, 2);
   assert.equal(manifest.counts.sessions, 1); // Pam only: the notice to her manager does not start a turn
   assert.ok(manifest.counts.messages >= 2);
-  assert.ok(manifest.leftOut.some((x) => x.endsWith("node_modules/")), "build folders are left out and named");
-  assert.ok(!Object.keys(manifest.files).some((f) => f.startsWith("backups/") || f.includes("node_modules")));
+  // No project code is in a backup: not the clone, not a working copy. The projects are noted with their remote.
+  assert.ok(!Object.keys(manifest.files).some((f) => f.startsWith("backups/") || f.startsWith("projects/")));
+  assert.deepEqual(manifest.projects, [{ name: "scratch", git: true, remote: null }, { name: "site", git: true, remote: origin }]);
+  assert.ok(manifest.leftOut.some((x) => x.startsWith("projects/site/") && x.includes(origin)), "what is left out is named");
+  assert.ok(manifest.leftOut.some((x) => x.startsWith("projects/scratch/") && /no remote address/.test(x)));
   await backup(store, { pidStarted: () => null }); // a second backup does not swallow the first
   assert.equal(fs.readdirSync(store.p("backups")).length, 2);
 
@@ -83,23 +100,31 @@ test("a backup restored at a different path brings back every employee, message,
   assert.equal(JSON.parse(fs.readFileSync(s2.p("auth.json"), "utf8")).sessions.length, 0, "old login sessions are dropped; the password stays");
   assert.ok(!("error" in new Auth(s2).login("abhi", "a long password")));
 
-  // The working copy works at the new path: same branch, same commit, and a new commit lands.
-  const tree = treeDir(s2, "site", pam.id);
-  assert.equal(git(tree, "branch", "--show-current"), branchOf(pam.id));
-  assert.equal(fs.readFileSync(path.join(tree, "page.txt"), "utf8"), "the page\n");
-  fs.writeFileSync(path.join(tree, "more.txt"), "after restore\n");
-  git(tree, "add", "more.txt");
-  git(tree, "commit", "-q", "-m", "after restore");
-  assert.match(git(repoDir(s2, "site"), "log", "--oneline", branchOf(pam.id)), /after restore/);
+  // The projects are made again: the one with a remote is cloned, the one without comes back empty, and the report says so.
+  assert.deepEqual(report.projects, { cloned: ["site"], notCloned: [], empty: ["scratch"] });
+  assert.ok(report.next.some((n) => /cloned again from its remote \(site\)/.test(n) && /never pushed is gone/.test(n)));
+  assert.ok(report.next.some((n) => /no remote address/.test(n) && /scratch/.test(n)));
+  assert.equal(fs.readFileSync(path.join(repoDir(s2, "site"), "README.md"), "utf8"), "the site\n");
+  assert.ok(!fs.existsSync(path.join(repoDir(s2, "scratch"), "idea.txt")), "code with no remote is not in a backup");
+  assert.ok(!fs.existsSync(treeDir(s2, "site", pam.id)), "a working copy is made on the employee's first turn");
 
-  // And the restored office runs: the employee carries on in its old session.
+  // And the restored office runs: the employee carries on in its old session, in a new working copy
+  // on its own branch. What it had pushed is there; what it never pushed is gone.
   const rt = new FakeRuntime();
   const engine = new Engine(s2, rt, { procs: noProcs });
   ownerSay(s2, pam.id, "What were you working on?");
   await engine.settle();
   const call = rt.calls.find((c) => c.employeeId === pam.id)!;
+  const tree = treeDir(s2, "site", pam.id);
   assert.equal(call.resume, store.state(pam.id).sessionId);
   assert.equal(call.cwd, tree);
+  assert.equal(git(tree, "branch", "--show-current"), branchOf(pam.id));
+  assert.equal(fs.readFileSync(path.join(tree, "page.txt"), "utf8"), "the page\n");
+  assert.ok(!fs.existsSync(path.join(tree, "draft.txt")));
+  fs.writeFileSync(path.join(tree, "more.txt"), "after restore\n");
+  git(tree, "add", "more.txt");
+  git(tree, "commit", "-q", "-m", "after restore");
+  assert.match(git(repoDir(s2, "site"), "log", "--oneline", branchOf(pam.id)), /after restore/);
   assert.ok(stanley.id);
 });
 
@@ -281,4 +306,31 @@ test("only the newest backups are kept in the office's folder, up to the number 
   const second = await backup(store, { pidStarted: () => null });
   assert.deepEqual(names(), [path.basename(second.file)]);
   assert.ok(fs.existsSync(outside));
+});
+
+test("a restore that cannot reach a project's remote says so, leaves no half-made project, and names the command to run later", async () => {
+  const { store, pam, origin } = await busyOffice();
+  const { file } = await backup(store, { pidStarted: () => null });
+  fs.rmSync(origin, { recursive: true, force: true }); // the new machine has no access yet
+  const target = path.join(tmp("dst"), "data");
+  const report = restore(file, target);
+  assert.equal(report.ok, true, "everything that is in the backup came back");
+  assert.deepEqual(report.projects.cloned, []);
+  assert.equal(report.projects.notCloned.length, 1);
+  assert.equal(report.projects.notCloned[0]!.name, "site");
+  assert.ok(report.next.some((n) => n.includes(`office project add site --git ${origin}`)));
+  const s2 = new Store(target);
+  assert.ok(!fs.existsSync(s2.p("projects", "site")), "a failed clone leaves no empty project behind");
+  assert.match(fs.readFileSync(path.join(s2.employeeDir(pam.id), "memory.md"), "utf8"), /KIWI/);
+});
+
+test("a name and password inside a remote address never reach a backup", async () => {
+  const store = new Store(path.join(tmp("cred"), "data"));
+  store.init();
+  addProject(store, "site");
+  git(repoDir(store, "site"), "remote", "add", "origin", "https://someone:s3cret-token@example.com/team/site.git");
+  const { manifest, file } = await backup(store, { pidStarted: () => null });
+  assert.equal(manifest.projects![0]!.remote, "https://example.com/team/site.git");
+  assert.ok(!JSON.stringify(manifest).includes("s3cret-token"));
+  assert.ok(!zlib.gunzipSync(fs.readFileSync(file)).includes("s3cret-token"));
 });

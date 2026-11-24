@@ -267,8 +267,6 @@ export interface OfficeSettings {
   /** Make a backup this often, in hours, and keep this many. 0 hours: only when the owner asks. */
   backupEveryHours: number;
   backupsKeep: number;
-  /** Build folders inside projects that a backup leaves out. */
-  backupLeaveOut?: string[];
 }
 
 /** A tool call the rules did not allow, put to the owner. */

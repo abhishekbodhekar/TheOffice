@@ -123,6 +123,7 @@ async function main() {
     if (!rest[0]) fail("restore needs a backup file");
     const report = restore(rest[0], store.root, { replace: Boolean(flags.replace), say: (l) => console.log(l) });
     console.log(JSON.stringify({ ...report, missing: report.missing.slice(0, 50), changed: report.changed.slice(0, 50) }, null, 2));
+    if (report.projects.notCloned.length) console.log(`${report.projects.notCloned.length} project(s) could not be cloned: see "next" above.`);
     console.log(report.ok ? "RESTORE OK: everything in the backup is present and unchanged." : "RESTORE INCOMPLETE: read the report above.");
     process.exit(report.ok ? 0 : 2);
   }

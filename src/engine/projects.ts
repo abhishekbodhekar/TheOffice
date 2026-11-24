@@ -48,7 +48,11 @@ export function addProject(store: Store, name: string, opts: { git?: string; pla
   if (opts.git) {
     if (/^-/.test(opts.git)) throw new Error("that is not a git address");
     try { git(path.dirname(repo), ["clone", "--", opts.git, "repo"], 10 * 60_000); }
-    catch (e) { fs.rmSync(repo, { recursive: true, force: true }); throw new Error(`the clone failed: ${String((e as { stderr?: string }).stderr ?? (e as Error).message).trim().slice(-300)}`); }
+    catch (e) {
+      // Nothing of a failed clone stays behind: an empty folder would be listed as a project.
+      fs.rmSync(repo, { recursive: true, force: true });
+      try { fs.rmdirSync(path.dirname(repo)); } catch { /* not empty: something else is in it */ }
+      throw new Error(`the clone failed: ${String((e as { stderr?: string }).stderr ?? (e as Error).message).trim().slice(-300)}`); }
   } else {
     fs.mkdirSync(repo);
     if (!opts.plain) git(repo, ["init", "-q", "-b", "main"]);
@@ -58,6 +62,17 @@ export function addProject(store: Store, name: string, opts: { git?: string; pla
   }
   store.log("project-added", { project: name, git: isGit(repo), by: "owner" });
   return repo;
+}
+
+/**
+ * Where a project's code can be fetched from again: the address of its `origin`, or null when it has none.
+ * A name and password written into an https address are taken out: this goes into backups.
+ */
+export function remoteOf(store: Store, project: string): string | null {
+  const repo = repoDir(store, project);
+  if (!isGit(repo)) return null;
+  const url = tryGit(repo, ["remote", "get-url", "origin"]);
+  return url ? url.replace(/^(https?:\/\/)[^/@]+@/i, "$1") : null;
 }
 
 export interface Workspace {
@@ -82,7 +97,9 @@ export function ensureWorkspace(store: Store, emp: Employee): Workspace {
     tryGit(repo, ["worktree", "prune"]);
     const has = tryGit(repo, ["rev-parse", "--verify", "-q", `refs/heads/${branch}`]) !== null;
     const rel = path.relative(repo, tree);
-    const args = has ? ["worktree", "add", rel, branch] : ["worktree", "add", "-b", branch, rel];
+    // After a restore the clone is new: a branch the employee pushed before is taken up again from the remote.
+    const pushed = !has && tryGit(repo, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${branch}`]) !== null;
+    const args = has ? ["worktree", "add", rel, branch] : ["worktree", "add", "-b", branch, rel, ...(pushed ? [`origin/${branch}`] : [])];
     // Relative links survive a move of the data folder (git 2.48 or later). Older git: repaired after a restore.
     if (tryGit(repo, [args[0]!, args[1]!, "--relative-paths", ...args.slice(2)]) === null) git(repo, args);
     store.log("worktree-added", { project: emp.project, employee: emp.id, branch });

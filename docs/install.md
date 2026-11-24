@@ -83,9 +83,21 @@ minutes to end (`--wait SECONDS` changes that), the rest are cut and told so, an
 the floor carries on when the file is written. The file lands in
 `<data>/backups/` unless `--out FILE` names another place. Copy it off the machine.
 
-A backup holds everything in the data folder except other backups and build
-folders inside projects (`node_modules` and the like; the list is
-`backupLeaveOut` in `office.json`). It never holds the Claude token.
+A backup holds the office, not the code: employees, their notes and conversations,
+mail, tasks, schedules, settings, skills. It leaves out other backups and the whole
+`projects` folder (every clone and every employee's working copy), and it never holds
+the Claude token. For each project it notes the name and the remote address, without
+any name or password written into that address.
+
+So before a backup that matters, have the work pushed. What a restore cannot bring back:
+
+- commits that were never pushed (each employee works on its own branch, `office/<id>`),
+- files changed or made but not committed,
+- the code of a project that has no remote address. It comes back as an empty project.
+
+`office backup` says how many projects will be cloned again and names any without a
+remote. The office's own backups folder keeps the newest ones, up to "Backups kept"
+in Settings (7 unless changed); a file written elsewhere with `--out` is never deleted.
 
 ## Restore, or move to another machine
 
@@ -106,6 +118,13 @@ was there is not deleted: it is kept beside the new one as `<data>.before-restor
   Browsers have to log in again.
 - The report of what came back is printed and saved as `<data>/restore-report.json`:
   anything missing or changed, which employees were cut for the backup, what to do next.
+- Each project is cloned again from its remote, so the machine needs git access to it
+  at that moment. A project that could not be cloned is named in the report with the
+  command to run once access is there: `office project add NAME --git ADDRESS`.
+- Every employee gets a new working copy on its first turn. A branch it had pushed is
+  taken up again; anything it never pushed is gone. Tell the floor manager that this is
+  a restored office, and have each lead check its notes against what is on the remote
+  before work goes on.
 - The data folder may be at a different path than before, and a backup from a home
   install restores into a system install and the other way round.
 - If you started the server by hand, stop it first (Ctrl+C); the installer refuses
