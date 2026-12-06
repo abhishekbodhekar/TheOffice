@@ -22,6 +22,10 @@ export class RouterRuntime implements Runtime {
     this.terminal.keep?.(specs.filter((s) => s.runtime === "terminal"));
   }
 
+  holds(employeeId: string): string | null {
+    return this.terminal.holds?.(employeeId) ?? null;
+  }
+
   async close(): Promise<void> {
     await this.terminal.close?.();
     await this.sdk.close?.();

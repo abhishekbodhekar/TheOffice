@@ -6,14 +6,14 @@ import path from "node:path";
 
 const argv = process.argv.slice(2);
 const arg = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
-const sessionId = arg("--resume") ?? arg("--session-id");
+let sessionId = arg("--resume") ?? arg("--session-id");
 const settings = JSON.parse(arg("--settings") ?? "{}");
 // The tool servers come as a file, as the office gives them.
 const servers = JSON.parse(fs.readFileSync(arg("--mcp-config"), "utf8")).mcpServers ?? {};
 const mcp = servers.office;
-const file = path.join(process.env.CLAUDE_CONFIG_DIR, "projects", process.env.CLAUDE_CODE_PROJECT_DIR_NAME, `${sessionId}.jsonl`);
-fs.mkdirSync(path.dirname(file), { recursive: true });
-const line = (o) => fs.appendFileSync(file, `${JSON.stringify(o)}\n`);
+const fileOf = () => path.join(process.env.CLAUDE_CONFIG_DIR, "projects", process.env.CLAUDE_CODE_PROJECT_DIR_NAME, `${sessionId}.jsonl`);
+fs.mkdirSync(path.dirname(fileOf()), { recursive: true });
+const line = (o) => fs.appendFileSync(fileOf(), `${JSON.stringify(o)}\n`);
 let n = 0;
 // The permission mode, named in every hook as the real one does. "/mode <name>" stands in for Shift+Tab.
 let mode = argv.includes("--dangerously-skip-permissions") ? "bypassPermissions" : arg("--permission-mode") ?? "default";
@@ -56,6 +56,8 @@ async function prompt(text) {
   // /model answers with one line and no reply, as Claude Code does.
   if (text.startsWith("/model ")) { line({ type: "user", message: { role: "user", content: `<local-command-stdout>Set model to \`${text.slice(7).trim()}\` and saved as your default for new sessions</local-command-stdout>` } }); return; }
   if (text.startsWith("/mode ")) { mode = text.slice(6).trim(); return; }
+  // /clear begins another session at once; its transcript is written with its first prompt, as in the real one.
+  if (text.startsWith("/clear")) { sessionId = crypto.randomUUID(); hook("SessionStart", { source: "clear" }); return; }
   hook("UserPromptSubmit", { prompt: text });
   line({ type: "user", message: { role: "user", content: text } });
   const model = /MODEL (\S+)/.exec(text)?.[1];

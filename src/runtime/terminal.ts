@@ -419,7 +419,9 @@ export class TerminalRuntime implements Runtime {
 
   private spawn(spec: SessionSpec): Term {
     const id = spec.employeeId;
-    const key = this.keys.get(id) ?? crypto.randomBytes(24).toString("hex");
+    // A key of its own for every start: a hook still on its way from the program just stopped is refused,
+    // so it cannot hand its session to the terminal that took its place.
+    const key = crypto.randomBytes(24).toString("hex");
     this.keys.set(id, key);
     const sessionId = spec.resume ?? crypto.randomUUID();
     const bridgeEnv = { OFFICE_BRIDGE_URL: this.bridgeUrl, OFFICE_EMPLOYEE: id, OFFICE_BRIDGE_KEY: key };
@@ -536,6 +538,12 @@ export class TerminalRuntime implements Runtime {
   }
 
   // ---- what the engine calls ----
+
+  /** The session the employee's open terminal is on, or null with no terminal open. */
+  holds(employeeId: string): string | null {
+    const t = this.terms.get(employeeId);
+    return t && !t.exited ? t.sessionId : null;
+  }
 
   /** Keep a terminal open for each of these employees, and close the terminals of everyone else. */
   keep(specs: SessionSpec[]): void {

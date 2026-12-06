@@ -141,3 +141,44 @@ test("an employee set to run as a terminal: turns, a permission question, an off
   assert.equal(sdk.calls[0]!.resume, session);
   await engine.stop();
 });
+
+test("/clear typed into the terminal: the new session is kept, and the terminal is not started again", async () => {
+  process.env.CLAUDE_CODE_OAUTH_TOKEN ??= "test-token";
+  const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "office-term-")));
+  store.init();
+  const jan = store.addEmployee({ name: "Jan", role: "Manager", runtime: "terminal" });
+  const terminals = new TerminalRuntime({ bin: process.execPath, binArgs: [fake] });
+  const engine = new Engine(store, new RouterRuntime(new FakeRuntime(), terminals), { procs: noProcs, pollMs: 20 });
+  engine.start();
+  const turns = (n: number) => () => store.state(jan.id).turns >= n && !store.state(jan.id).lock;
+  try {
+  await until(() => terminals.has(jan.id), "the terminal to open");
+  ownerSay(store, jan.id, "first");
+  await until(turns(1), "the first turn");
+  const before = store.state(jan.id).sessionId!;
+
+  let seen = "";
+  const view = terminals.attach(jan.id, (d) => { seen += d; })!;
+  terminals.input(jan.id, "/clear\r");
+  await until(() => store.state(jan.id).sessionId !== before, "the new session to be seen");
+  const cleared = store.state(jan.id).sessionId!;
+  // The new session has no transcript yet. The office looks at its terminals every four seconds: wait past that.
+  await sleep(5000);
+  assert.equal(store.state(jan.id).sessionId, cleared, "the session begun by /clear is kept");
+  assert.doesNotMatch(seen, /Fake Claude Code/, "the terminal was not started again");
+  const log = fs.readFileSync(path.join(store.root, "log.jsonl"), "utf8");
+  assert.doesNotMatch(log, /session-lost/);
+
+  // The next wake goes into that session.
+  ownerSay(store, jan.id, "second");
+  await until(turns(2), "the turn after the clear");
+  assert.equal(store.state(jan.id).sessionId, cleared);
+  assert.deepEqual(store.state(jan.id).pastSessions, [before]);
+  view.detach();
+  } finally {
+    // The terminal is closed before the engine stops, as in the test above.
+    store.updateEmployee(jan.id, { runtime: "sdk" });
+    await until(() => !terminals.has(jan.id), "the terminal to close").catch(() => {});
+    await engine.stop();
+  }
+});

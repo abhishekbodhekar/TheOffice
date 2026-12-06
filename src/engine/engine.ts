@@ -508,6 +508,8 @@ export class Engine {
   /** A session whose transcript is gone cannot be resumed: forget it and keep the old id listed. */
   private liveSession(id: string): string | null {
     const st = this.store.state(id);
+    // A session the open terminal is on is alive: one begun there (/clear) has no transcript until its first prompt.
+    if (st.sessionId && this.runtime.holds?.(id) === st.sessionId) return st.sessionId;
     if (st.sessionId && !fs.existsSync(this.store.transcript(id, st.sessionId))) {
       this.store.log("session-lost", { employee: id, session: st.sessionId });
       this.store.setState(id, { sessionId: null, pastSessions: [...st.pastSessions, st.sessionId] });

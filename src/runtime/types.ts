@@ -94,6 +94,8 @@ export interface Runtime {
   runTurn(req: TurnRequest, emit: (e: RuntimeEvent) => void): Promise<TurnOutcome>;
   /** Keep a live session open between turns for exactly these employees (the terminal runtime). */
   keep?(specs: SessionSpec[]): void;
+  /** The session an employee's open terminal is on, or null. A new one has no transcript until its first prompt. */
+  holds?(employeeId: string): string | null;
   /** Told about what happens in a live session between turns. Set by the engine. */
   onLoose?: ((employeeId: string, e: LooseEvent) => void) | undefined;
   close?(): Promise<void>;
