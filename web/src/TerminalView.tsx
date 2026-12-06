@@ -1,12 +1,28 @@
 // The live terminal of an employee that runs as a terminal: what Claude Code shows, and a keyboard into it.
 // The owner can type anything there, slash commands included. One socket per view; it reconnects by itself.
+// On a touch screen a row of keys stands in for the ones a phone keyboard does not have.
 import { useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 
+/** Keys a phone keyboard lacks, and what each sends to the terminal. */
+const KEYS: { label: string; title: string; data: string }[] = [
+  { label: "Esc", title: "Escape: close a menu or stop", data: "\x1b" },
+  { label: "Tab", title: "Tab", data: "\t" },
+  { label: "⇧Tab", title: "Shift+Tab: change the permission mode", data: "\x1b[Z" },
+  { label: "↑", title: "Up", data: "\x1b[A" },
+  { label: "↓", title: "Down", data: "\x1b[B" },
+  { label: "←", title: "Left", data: "\x1b[D" },
+  { label: "→", title: "Right", data: "\x1b[C" },
+  { label: "New line", title: "A new line in the prompt, without sending it", data: "\x1b\r" },
+  { label: "Enter", title: "Enter", data: "\r" },
+  { label: "Ctrl+C", title: "Ctrl+C: stop, or clear the prompt", data: "\x03" },
+];
+
 export function TerminalView({ employee, name }: { employee: string; name: string }) {
   const box = useRef<HTMLDivElement>(null);
+  const sendKey = useRef<(data: string) => void>(() => {});
   const [state, setState] = useState<"connecting" | "open" | "closed">("connecting");
   const [reason, setReason] = useState("");
 
@@ -55,6 +71,15 @@ export function TerminalView({ employee, name }: { employee: string; name: strin
     };
     connect();
     const typed = term.onData((d) => send({ type: "input", data: d }));
+    sendKey.current = (data) => send({ type: "input", data });
+    // Shift+Enter makes a new line in the prompt, as it does in Claude Code in a terminal of its own.
+    // A browser terminal sends the same byte for Enter with and without Shift, so it is told apart here.
+    term.attachCustomKeyEventHandler((ev) => {
+      if (ev.key !== "Enter" || !ev.shiftKey || ev.ctrlKey || ev.metaKey || ev.altKey) return true;
+      if (ev.type === "keydown") send({ type: "input", data: "\x1b\r" });
+      ev.preventDefault();
+      return false;
+    });
 
     // A finger dragged over the terminal scrolls the terminal, never the page. What is scrolled depends on
     // what Claude Code shows: lines kept above the screen are scrolled here; a full-screen view is sent the
@@ -110,6 +135,13 @@ export function TerminalView({ employee, name }: { employee: string; name: strin
         </span>
       </div>
       <div className="term-box" ref={box} />
+      <div className="term-keys" aria-label="Keys for the terminal">
+        {KEYS.map((k) => (
+          // Pressed without taking the focus, so the phone's keyboard stays as it is.
+          <button key={k.label} type="button" title={k.title} tabIndex={-1}
+            onPointerDown={(ev) => { ev.preventDefault(); sendKey.current(k.data); }}>{k.label}</button>
+        ))}
+      </div>
     </div>
   );
 }
