@@ -162,7 +162,10 @@ made before this change, employees keep the way they ran; after updating, run `/
 
 - **File boundaries.** Before every tool call, at every permission level: an employee may write only in its own
   folder and working copy; colleagues' folders and the office's own files are read-only; the office's login,
-  saved token and password file cannot be read; a write outside the data folder is a question to you. This
+  saved token and password file cannot be read; a write outside the data folder is a question to you. A shell
+  command that names a colleague's folder is a question only when it could write there (rm, mv, sed -i, output
+  sent into it, cp or ln aimed at it, git that changes their working copy); reading their files, running their
+  scripts and copying or linking from them are not. This
   reads the call as text. It is not an operating-system sandbox: a shell command that hides a path is not seen.
 - **Notes upkeep.** `handoff.md` keeps its newest 12 sections and `memory.md` stays under 48 KB. What is taken
   out moves, word for word, to `handoff-archive.md` and `memory-archive.md` beside it; the Rules section never

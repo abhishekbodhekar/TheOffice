@@ -97,9 +97,78 @@ test("reading a colleague's file inside a longer command is not a question; chan
   assert.equal(k(`sed -i s/a/b/ ${theirs}/memory.md`), "ask");
   assert.equal(k(`git -C ${theirs} log --oneline`), "pass");
   assert.equal(k(`git -C ${theirs} reset --hard`), "ask");
-  assert.equal(k(`cp ${theirs}/slogan.txt ${mine}/copy.txt`), "ask"); // cp can write either way: asked
+  assert.equal(k(`cp ${theirs}/slogan.txt ${mine}/copy.txt`), "pass"); // copied FROM their folder
+  assert.equal(k(`cp ${mine}/slogan.txt ${theirs}/copy.txt`), "ask"); // copied INTO it
   assert.equal(k(`npm test && cat ${theirs}/notes.md > ${mine}/notes.md`), "pass");
   assert.equal(k(`npm test > ${theirs}/out.log`), "ask");
   assert.equal(k(`cd ${theirs} && rm handoff.md`), "ask");
   assert.equal(k(`cd ${theirs} && ls && cat handoff.md`), "pass");
+});
+
+test("a colleague's folder: reading, running their tools and linking to their files are not questions; writing is", async () => {
+  const { store, pam, jim } = office();
+  const k = (command: string) => boundary(store, pam, "Bash", { command }).kind;
+  const mine = store.employeeDir(pam.id), theirs = store.employeeDir(jim.id);
+  const tree = `${store.root}/projects/game/trees/${jim.id}`;
+  // From the owner's office on 6 Dec 2026: all of these were questions, none writes into the colleague's folder.
+  for (const c of [
+    `cd ${tree} && git log --oneline -6 && wc -l docs/plan.md && grep -n "^## " docs/plan.md`,
+    `source ${theirs}/tools/pg-env.sh && go test -count=1 ./... 2>&1 | grep -v "no test files"`,
+    `cd ${mine}/server && source ${theirs}/tools/pg-env.sh && gofmt -l . ; go vet ./... && go test ./...`,
+    `ln -s ${tree}/mobile/node_modules mobile/node_modules`,
+    `S=/tmp/scratch; cd $S/l1/mobile && ln -s ${tree}/mobile/node_modules node_modules && (npx tsc --noEmit 2>&1 | tail -3) && npx vitest run 2>&1 | tail -6`,
+    `cp -r ${tree}/mobile/node_modules/react-native-share ${mine}/node_modules/ && ls ${mine}/node_modules | head -3`,
+    `F=${theirs}/work/r1-ui.html; sed -n 1052,1136p "$F" | python3 -c 'import sys; print(sys.stdin.read()[:900])'`,
+    `cd ${theirs}/work/themes && ls -la && grep -c "prefers-color-scheme" glass.html`,
+    `cd ${tree}; git branch --show-current; git status --short | head; ls docs`,
+    `cd ${mine}/tools && export FONTCONFIG_FILE=${theirs}/tools/fonts.conf LD_LIBRARY_PATH=${theirs}/tools/lib; timeout 120 node check.mjs file://$PWD/page.html wide 1280 900`,
+    `C=${theirs}/tools/headless_shell; LD_LIBRARY_PATH=/x timeout 60 $C --screenshot=/tmp/a.png file:///x.html`,
+    `cd /home; for p in ${tree} ${mine}; do echo "== $p"; find $p -maxdepth 5 -name "icon*.png" | head -5; done`,
+    `git -C ${tree} diff --stat 275636e HEAD -- mobile server | tail -1`,
+    `python3 - <<'EOF'\nimport json\nv=json.load(open('${tree}/mobile/app.json'))['expo']['version']\np='build.py';s=open(p).read()\nopen(p,'w').write(s.replace('1.4.0', v))\nEOF`,
+  ]) assert.equal(k(c), "pass", c);
+  // Writes into their folder still go to the owner.
+  for (const c of [
+    `rm -rf ${tree}/mobile/node_modules`,
+    `mv ${theirs}/notes.md ${mine}/notes.md`,
+    `ln -s ${mine}/x ${tree}/x`,
+    `cp -t ${tree}/src ${mine}/a.ts`,
+    `touch ${theirs}/x`,
+    `echo hi >> ${theirs}/handoff.md`,
+    `git -C ${tree} commit -am x`,
+    `git -C ${tree} checkout main`,
+    `git -C ${tree} branch -D old`,
+    `cd ${tree} && git tag v9`,
+    `cd ${tree} && git config user.name x`,
+    `git worktree add ${tree}/wt HEAD`,
+    `cd ${tree} && npm install left-pad`,
+    `cd ${tree} && python3 build.py`,
+    `cd ${tree} && git reset --hard`,
+    `cd ${tree} && cat a > b`,
+    `find ${tree} -name "*.log" -delete`,
+    `find ${tree} -name "*.log" -exec rm {} +`,
+    `sed -i s/a/b/ ${tree}/x.ts`,
+    `npm install --prefix ${tree} left-pad`,
+    `python3 -c "open('${theirs}/x.txt','w').write('hi')"`,
+    `tar -xzf a.tgz -C ${tree}`,
+  ]) assert.equal(k(c), "ask", c);
+  // Moving back out of their folder ends it.
+  assert.equal(k(`cd ${tree} && ls && cd ${mine} && npm test`), "pass");
+});
+
+test("a tool the owner allowed for good is not asked again, a bare Bash included; the folder rule still holds", async () => {
+  const { store, pam, jim } = office();
+  store.saveSettings({ ...store.settings(), permissions: "auto" });
+  store.updateEmployee(pam.id, { allowedTools: ["Bash"] });
+  const me = store.employee(pam.id)!;
+  const sig = new AbortController().signal;
+  assert.deepEqual(await askPermission(store, me, "Bash", { command: "pkill -f my-test-server" }, sig, 5), { allow: true });
+  assert.equal(store.permissionRequests().length, 0);
+  // A real write into a colleague's folder is still a question, even with "Bash" allowed.
+  const asking = new AbortController();
+  const p = askPermission(store, me, "Bash", { command: `rm -rf ${store.employeeDir(jim.id)}/notes` }, asking.signal, 5);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(store.permissionRequests().length, 1);
+  asking.abort();
+  assert.equal((await p).allow, false);
 });

@@ -2,7 +2,7 @@
 // permission level, so it holds even when the owner switched permission questions off.
 //
 //   its own folder and working copy     read and write
-//   other employees' folders and work   read only
+//   other employees' folders and work   read only (a shell command is asked about only when it could write there)
 //   the office's own files              read only (they change through the office tools)
 //   the office's secrets                nothing: the Claude login, the saved token, the owner's password file
 //   outside the data folder             read; a write is a question to the owner
@@ -14,7 +14,6 @@ import os from "node:os";
 import path from "node:path";
 import type { Store } from "../store/store.ts";
 import type { Employee } from "../types.ts";
-import { everyday } from "./permissions.ts";
 import { repoDir, treeDir, isGit } from "./projects.ts";
 
 export type Verdict =
@@ -130,23 +129,145 @@ export function boundary(store: Store, emp: Employee, tool: string, input: Recor
   }
   // `env` or `printenv` with nothing to run prints every variable of the session.
   if (/(^|[;&|\n(]\s*)(env|printenv)\s*($|[;&|\n)>])/.test(cmd)) return { kind: "ask", why: "printing every environment variable" };
-  // A colleague's folder or working copy, named in a command that does more than read. Each part of the line is
-  // judged alone: reading a colleague's file beside other work is fine; a part that could change it is asked about.
+  // A colleague's folder or working copy named in a command: asked about only when the command could write there.
   const others = store.employees().filter((e) => e.id !== emp.id).map((e) => e.id);
   const theirs = others.length ? new RegExp(`/(employees|trees)/(${others.map((id) => id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(/|\\s|$|["'])`) : null;
-  if (theirs?.test(cmd)) {
-    const ask: Verdict = { kind: "ask", why: "a command that may change another employee's folder or working copy" };
-    for (const part of cmd.split(/&&|\|\||[;|\n]/)) {
-      if (!theirs.test(part)) continue;
-      const words = part.trim().split(/\s+/).filter((w) => !/^\w+=/.test(w));
-      const first = words[0] ?? "";
-      // Output sent into their folder changes it, whatever the command.
-      if (new RegExp(`>>?\\s*["']?[^\\s"']*${theirs.source}`).test(part)) return ask;
-      // Moving into their folder makes every later path theirs: then the whole line must only read.
-      if (first === "cd") { if (!everyday(cmd, READ_ONLY) || /(?<![0-9&])>(?!&)/.test(cmd.replace(/[0-9]?>\s*\/dev\/null/g, ""))) return ask; continue; }
-      const reads = READ_ONLY.includes(first) || (first === "sed" && !words.some((w) => /^-[a-zA-Z]*i/.test(w) || w === "--in-place")) || (first === "git" && /^(log|diff|show|status|blame|ls-files|rev-parse)$/.test(words[1] === "-C" ? (words[3] ?? "") : (words[1] ?? "")));
-      if (!reads) return ask;
-    }
+  if (theirs?.test(cmd) && colleagueWrite(cmd, theirs)) {
+    return { kind: "ask", why: "a command that may change another employee's folder or working copy" };
   }
   return { kind: "pass" };
+}
+
+/** Commands that change every path they are given. */
+const CHANGES_ITS_PATHS = new Set([
+  "rm", "rmdir", "unlink", "shred", "touch", "mkdir", "chmod", "chown", "chgrp", "truncate", "tee", "mv", "dd", "tar", "unzip", "patch", "mkfifo",
+]);
+/** Commands that write only to their last path: reading a colleague's file into your own place is fine. */
+const WRITES_TO_LAST = new Set(["cp", "ln", "rsync", "install", "scp"]);
+/** git commands that only read. */
+const GIT_READS = new Set([
+  "log", "diff", "show", "status", "blame", "ls-files", "ls-tree", "rev-parse", "rev-list", "cat-file", "grep", "describe", "shortlog", "merge-base", "name-rev", "for-each-ref", "show-ref",
+]);
+/** branch, tag, remote and config read when given only listing flags; with a name they change things. */
+const gitReads = (g: { sub: string; args: string[] }) =>
+  GIT_READS.has(g.sub) ||
+  (["branch", "tag", "remote"].includes(g.sub) && g.args.every((a) => /^(--show-current|-a|--all|-r|--remotes|-v+|--verbose|-l|--list|--contains|--merged|--no-merged|--sort=\S+|--format=\S+|--points-at)$/.test(a))) ||
+  (g.sub === "config" && g.args.some((a) => /^(--get\S*|-l|--list)$/.test(a)));
+/** Words that start a command without being one. */
+const PREFIXES = /^(if|then|else|elif|do|while|until|!|time|sudo|nohup|exec|env|xargs|timeout(\s+-\S+)*\s+\d+[smh]?)\s+/;
+
+/**
+ * True when a shell line could write into the colleague's folder that `theirs` matches. Reading, running a
+ * colleague's program or script, `source`, read-only git, and copying or linking FROM their folder are not writes.
+ * A write is: output sent into their folder; a command that changes its paths (rm, mv, touch, sed -i...) naming
+ * theirs; cp/ln/rsync whose destination is theirs; git run in their working copy that is not a read; find that
+ * deletes or runs something; and, after `cd` into their folder, anything but reading.
+ */
+export function colleagueWrite(cmd: string, theirs: RegExp): boolean {
+  const { shape, bodies } = shapeOf(cmd);
+  let there = false; // the line has moved into their folder
+  for (const raw of shape.split(/&&|\|\||[;|\n]/)) {
+    const part = raw.trim();
+    // Output sent into their folder changes it, whatever the command. Inside it, so does output to a relative path.
+    for (const m of part.replace(/\d?>>?\s*\/dev\/null|\d?>&\d/g, " ").matchAll(/(?<![0-9&])>>?\s*["']?([^\s"']*)/g)) {
+      const to = m[1] ?? "";
+      if (theirs.test(`${to} `)) return true;
+      if (there && !/^[/~$]/.test(to)) return true;
+    }
+    let rest = part.replace(/^[({]+\s*/, "");
+    while (PREFIXES.test(rest)) rest = rest.replace(PREFIXES, "");
+    const words = rest.split(/\s+/).filter((w) => w && !/^\w+=/.test(w));
+    const cmdWord = words[0] ?? "";
+    if (!cmdWord) continue; // only NAME=value: sets a variable
+    if (cmdWord === "cd" || cmdWord === "pushd") {
+      const to = words[1] ?? "";
+      if (theirs.test(part)) there = true;
+      else if (/^[/~$]/.test(to) || to === "") there = false;
+      continue;
+    }
+    // Code given inline (python3 -c, node -e, a heredoc): it is read, and asked about only when it writes.
+    const code = INTERPRETERS.test(cmdWord) && (/^-[ce]$|^-$/.test(words[1] ?? "") || /<<H\d+/.test(part))
+      ? `${part} ${[...part.matchAll(/<<H(\d+)/g)].map((m) => bodies[Number(m[1])] ?? "").join("\n")}` : null;
+    const named = theirs.test(code ?? part);
+    if (!named && !there) continue;
+    if (code !== null) {
+      // Inside their folder any write may land there; from outside, only a write on a line that names their path.
+      if (there ? WRITE_CODE.test(code) : code.split("\n").some((l) => theirs.test(l) && WRITE_CODE.test(l))) return true;
+      continue;
+    }
+    const reads = (READ_ONLY.includes(cmdWord) && cmdWord !== "find") || ["for", "done", "export", "source", ".", "set", "echo", "printf"].includes(cmdWord) ||
+      (cmdWord === "sed" && !words.some((w) => /^-[a-zA-Z]*i/.test(w) || w.startsWith("--in-place"))) ||
+      (cmdWord === "find" && !words.some((w) => /^-(delete|exec|execdir|ok|okdir|fprint\w*)$/.test(w)));
+    const git = cmdWord === "git" ? gitParts(words) : null;
+    if (there) {
+      // Inside their folder every relative path is theirs: only reading is not asked about.
+      if (reads) continue;
+      // git -C elsewhere is judged below like any command naming their path; otherwise git runs in their copy.
+      if (git && !(git.at !== null && !theirs.test(`${git.at} `))) { if (gitReads(git)) continue; return true; }
+      if (!git) return true;
+      if (!named) continue;
+    }
+    // Their path is named somewhere in this part.
+    if (git) {
+      // Run in their working copy (-C, --git-dir, --work-tree): only reads pass. Run in your own: only a command
+      // that creates something at the path it is given (clone, worktree, init) can write into theirs.
+      if (git.at !== null && theirs.test(`${git.at} `)) { if (!gitReads(git)) return true; continue; }
+      if (["clone", "worktree", "init"].includes(git.sub)) return true;
+      continue;
+    }
+    if ((cmdWord === "sed" || cmdWord === "perl") && words.some((w) => /^-[a-zA-Z]*i/.test(w) || w.startsWith("--in-place"))) return true;
+    if (cmdWord === "find" && !reads) return true;
+    if (CHANGES_ITS_PATHS.has(cmdWord)) return true;
+    if (WRITES_TO_LAST.has(cmdWord)) {
+      const args = words.slice(1).filter((w) => !w.startsWith("-"));
+      const t = words.findIndex((w, k) => k > 0 && (w === "-t" || w.startsWith("--target-directory")));
+      const dest = t > 0 ? (words[t]!.includes("=") ? words[t]!.slice(words[t]!.indexOf("=") + 1) : words[t + 1] ?? "") : args.length >= 2 ? args[args.length - 1]! : "";
+      if (dest && theirs.test(`${dest} `)) return true;
+      continue;
+    }
+    if (/^(npm|pnpm|yarn)$/.test(cmdWord) && /^(i|install|ci|add|remove|rm|uninstall|update|link)$/.test(words[1] ?? "")) return true;
+    // Anything else (cat, a colleague's program or script run from your own folder) only reads their folder.
+  }
+  return false;
+}
+
+const INTERPRETERS = /^(python3?|node|perl|ruby)$/;
+/** Inline code that writes, moves or deletes a file. */
+const WRITE_CODE = /open\([^)]*,\s*["'][wax+]|\.write_(text|bytes)\(|write(File|FileSync)\(|append(File|FileSync)\(|os\.(remove|rename|replace|unlink|rmdir|makedirs|mkdir)\(|shutil\.|unlink(Sync)?\(|rmSync|renameSync|mkdirSync|\.(unlink|rmdir|mkdir|touch|rename)\(/;
+
+/**
+ * The line as the shell splits it: heredoc bodies taken out (kept in `bodies`, the line marked <<H0, <<H1...),
+ * and inside quotes the characters that would split or redirect turned into spaces.
+ */
+function shapeOf(cmd: string): { shape: string; bodies: string[] } {
+  const bodies: string[] = [];
+  const lines = cmd.replace(/\\\n/g, " ").split("\n");
+  const kept: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i]!;
+    const tags: string[] = [];
+    line = line.replace(/<<-?\s*(['"]?)(\w+)\1/g, (_m, _q, tag: string) => { tags.push(tag); return `<<H${bodies.length + tags.length - 1}`; });
+    kept.push(line);
+    for (const tag of tags) {
+      const body: string[] = [];
+      while (i + 1 < lines.length && lines[i + 1]!.trim() !== tag) body.push(lines[++i]!);
+      i++; // the closing tag
+      bodies.push(body.join("\n"));
+    }
+  }
+  const shape = kept.join("\n").replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, (q) => q.replace(/[\n;|&<>]/g, " "));
+  return { shape, bodies };
+}
+
+/** The git subcommand, and the folder it runs in when the line names one (-C, --git-dir, --work-tree). */
+function gitParts(words: string[]): { sub: string; args: string[]; at: string | null } {
+  let k = 1, at: string | null = null;
+  while (k < words.length && words[k]!.startsWith("-")) {
+    const w = words[k]!;
+    if (w === "-C" || w === "--git-dir" || w === "--work-tree") { at = words[k + 1] ?? ""; k += 2; continue; }
+    if (w.startsWith("--git-dir=") || w.startsWith("--work-tree=")) { at = w.slice(w.indexOf("=") + 1); k++; continue; }
+    if (w === "-c") { k += 2; continue; }
+    k++;
+  }
+  return { sub: words[k] ?? "", args: words.slice(k + 1), at };
 }

@@ -130,6 +130,11 @@ export async function askPermission(
     store.log("permission-auto", { employee: emp.id, tool, why: "everyday commands only" });
     return allowed();
   }
+  // The owner allowed a tool for good. "Always" on a shell question can save a bare "Bash": every command, then.
+  if (edge.kind !== "ask" && emp.allowedTools.includes(tool)) {
+    store.log("permission-auto", { employee: emp.id, tool, why: "the owner allowed it for good" });
+    return allowed();
+  }
   const text = JSON.stringify(input);
   const req: PermissionRequest = {
     id: newId("perm"), from: emp.id, tool, status: "open", time: nowIso(),
