@@ -114,7 +114,7 @@ function bytesUnder(abs: string): number {
 
 /** Every file and link under the data folder that belongs in a backup, as paths relative to it, and what was left
  *  out of the employees' folders by the rules (made again by a tool, an owner's pattern, larger than the cap). */
-function listFiles(root: string, rules: SkipRules = NO_RULES): { files: string[]; skipped: string[]; left: Skipped[] } {
+export function listFiles(root: string, rules: SkipRules = NO_RULES): { files: string[]; skipped: string[]; left: Skipped[] } {
   const files: string[] = [];
   const skipped: string[] = [];
   const left: Skipped[] = [];
@@ -417,7 +417,7 @@ export function restore(file: string, dataRoot: string, opts: { replace?: boolea
       ...(made.cloned.length ? [`Project code was cloned again from its remote (${made.cloned.join(", ")}). Every employee gets a new working copy on its first turn; a branch it had pushed (office/<id>) is taken up again, work that was never pushed is gone. Tell the floor manager this is a restored office, and have each lead check its notes against what is on the remote before work goes on.`] : []),
       ...made.notCloned.map((p) => `Project ${p.name} could not be cloned (${p.error}). Set up git access, then run: office project add ${p.name} --git ${p.remote}`),
       ...(made.empty.length ? [`These projects had no remote address, so their code was not in the backup and they are empty now: ${made.empty.join(", ")}.`] : []),
-      ...(manifest.skipped?.length ? [`Some folders and files were left out of the backup because a tool makes them again or they were too large (see leftOut). Make them again where they are needed: npm ci in a folder with package-lock.json, npx playwright install chromium for browsers, pip install -r requirements.txt for a Python environment. ${skippedLine(manifest.skipped)}`] : []),
+      ...(manifest.skipped?.length ? [`Some folders and files were left out of the backup because a tool makes them again or they were too large (see leftOut). Make them again where they are needed: npm ci in a folder with package-lock.json, pip install -r requirements.txt for a Python environment. Browsers are shared, outside the data folder: on a new machine run npx playwright@1.58.0 install --with-deps chromium once, as the server's user (it asks for sudo for the system libraries). ${skippedLine(manifest.skipped)}`] : []),
       ...(manifest.interrupted.length ? ["Employees listed under interruptedAtBackup get a recovery notice on their next turn."] : []),
     ],
   };

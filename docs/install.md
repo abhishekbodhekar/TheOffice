@@ -99,6 +99,22 @@ So before a backup that matters, have the work pushed. What a restore cannot bri
 remote. The office's own backups folder keeps the newest ones, up to "Backups kept"
 in Settings (7 unless changed); a file written elsewhere with `--out` is never deleted.
 
+Inside the employees' folders a backup also leaves out what a tool makes again:
+`node_modules`, `.cache`, Playwright browser folders, Python caches and environments
+(`__pycache__`, a `venv` with `pyvenv.cfg`), and build caches (`.next`, `.turbo`,
+`.parcel-cache`, `.vite`). It also leaves out any file there larger than "Leave out
+files larger than" in Settings (100 MB unless changed, 0 for no limit), and the paths
+you list under "Left out of backups". Notes, mail, uploads and conversations are never
+left out for their size. Each backup names what it left out and its size: `office
+backup` prints it, the Settings page shows it under the backup, and the backup's
+manifest lists it.
+
+The office has one browser for everyone: Playwright's Chromium in the server user's
+`~/.cache/ms-playwright`, outside the data folder and so never in a backup. On a new
+machine install it once, as the server's user:
+`npx playwright@1.58.0 install --with-deps chromium` (it asks for sudo for the system
+libraries and fonts).
+
 ## Restore, or move to another machine
 
 Copy the backup file (`office-<time>.tar.gz`) to the machine, then:
@@ -175,8 +191,8 @@ made before this change, employees keep the way they ran; after updating, run `/
   employee yourself.
 - **Temps.** A temp that does nothing for 30 minutes without reporting done is removed; its work stays on its
   branch and its starter is told.
-- **Backups on a schedule** (Settings; off until you set the hours). The newest 7 scheduled backups are kept;
-  backups you make yourself are never deleted.
+- **Backups on a schedule** (Settings; off until you set the hours). The newest backups in the office's
+  backups folder are kept, up to "Backups kept" (7), whoever made them.
 
 ## Before you put it on the internet
 

@@ -10,6 +10,11 @@ A page that builds is not a page that works. Open it.
 Tools named `mcp__playwright__*` mean the owner added one. Use those: navigate, snapshot, click, type, take a screenshot. Skip the script below.
 
 ## Otherwise: a short Playwright script
+The office has **one browser, shared by everyone**: Playwright's Chromium in `~/.cache/ms-playwright`, outside the office's data folder, with its system libraries and fonts installed on the machine.
+- Use Playwright **1.58.0** (`npm i -D playwright@1.58.0`). It runs the Chromium build that is installed there (1208). Another version wants another build that is not there.
+- **Never install a browser into your own folder or a project**, and do not set `PLAYWRIGHT_BROWSERS_PATH`. Never run `npx playwright install`: the browser is already there. A browser is about 450 MB, and a copy in your folder used to end up in every backup. Backups now leave such folders out, so a private copy would also be gone after a restore.
+- If the shared browser does not start, tell your manager. Do not work around it with a copy of your own or with libraries unpacked into your folder.
+
 Start the app first, on a port of your own (never one another employee uses), and stop it when you are done.
 
 ```js
@@ -32,7 +37,7 @@ await browser.close();
 process.exit(problems.length ? 1 : 0);
 ```
 
-If `playwright` is not installed: `npm i -D playwright` in the project, then `npx playwright install chromium`. On a Linux server the browser's system libraries need the owner once (`npx playwright install-deps chromium` asks for root): tell the owner instead of trying around it.
+If `playwright` is not installed in the project: `npm i -D playwright@1.58.0`. That is all: the browser is shared, so do not install one.
 
 ## What to check
 1. The page loads with no console error and no failed request.
