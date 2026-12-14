@@ -206,6 +206,9 @@ test("stepping in and settings: interrupt, stop, schedules, projects, settings a
   assert.equal(o.store.settings().allowedCommands.length, 2);
   assert.equal((await o.api("PUT", "/api/settings", { runSlots: 0 })).status, 400);
   assert.equal((await o.api("PUT", "/api/settings", { allowedCommands: ["rm -rf /"] })).status, 400);
+  assert.deepEqual((await o.api("PUT", "/api/settings", { backupMaxFileMb: 0, backupSkip: [" employees/*/tools/pg "] })).body.settings.backupSkip, ["employees/*/tools/pg"]);
+  for (const bad of [["claude-home/projects/**"], ["employees/../office.json"], "employees/x", ["employees/a b"]])
+    assert.equal((await o.api("PUT", "/api/settings", { backupSkip: bad })).status, 400, `refused: ${JSON.stringify(bad)}`);
   assert.equal((await o.api("POST", "/api/password", { current: "wrong", next: "another long one" })).status, 403);
   o.web.auth.unlock();
   assert.equal((await o.api("POST", "/api/password", { current: "correct horse", next: "another long one" })).status, 200);
@@ -251,11 +254,14 @@ test("delete an employee, pause and resume the floor, and make, list and downloa
   assert.equal(made.counts.employees, 2);
   const list = (await o.api("GET", "/api/backups")).body.backups;
   assert.equal(list.length, 1);
+  assert.deepEqual(made.skipped, []);
+  assert.deepEqual(list[0].skipped, { count: 0, bytes: 0, largest: [] }, "the list says what each backup left out");
   const got = await fetch(`${o.base}/api/backups/${made.name}`, { headers: { cookie: o.cookieOf() } });
   assert.equal(got.status, 200);
   assert.equal((await got.arrayBuffer()).byteLength, made.bytes);
   assert.equal((await o.api("GET", "/api/backups/..%2Fauth.json")).status, 404);
   assert.equal((await o.api("DELETE", `/api/backups/${made.name}`)).status, 200);
+  assert.deepEqual(fs.readdirSync(o.store.p("backups")), [], "its summary goes with it");
 
   // Mail to the owner counts as waiting until it is seen.
   const { sendMessage } = await import("../src/engine/mail.ts");

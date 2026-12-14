@@ -21,7 +21,7 @@ import { answerPermission } from "../engine/permissions.ts";
 import { STANDUP_TEXT } from "../engine/heartbeat.ts";
 import { addProject, isGit, projects, repoDir, retireWorkspace, treeDir } from "../engine/projects.ts";
 import { pidStarted } from "../engine/proc.ts";
-import { backup } from "../backup.ts";
+import { backup, readSummary, summaryFile } from "../backup.ts";
 import { askedBackup } from "../backup-asked.ts";
 import type { TerminalRuntime } from "../runtime/terminal.ts";
 import type { Attachment, Employee, OfficeSettings, RecordEvent, Schedule } from "../types.ts";
@@ -40,9 +40,10 @@ const SETTING_KEYS: (keyof OfficeSettings)[] = [
   "loopLimit", "errorLimit", "outputTokensPerMinute", "stallMs", "compactAt200k", "compactAt1m", "compactEveryMs",
   "heartbeat", "heartbeatQuietMs", "houseRules",
   "handoffKeep", "memoryCapKb", "rulesCapKb", "budgetOfficeTokens", "budgetEmployeeTokens", "tempIdleMs", "tempMaxTokens", "taskDoneKeepDays", "backupEveryHours", "backupsKeep",
+  "backupMaxFileMb", "backupSkip",
 ];
 /** Number settings where 0 means "off" or "no limit". */
-const ZERO_OK = new Set<keyof OfficeSettings>(["budgetOfficeTokens", "budgetEmployeeTokens", "tempMaxTokens", "backupEveryHours"]);
+const ZERO_OK = new Set<keyof OfficeSettings>(["budgetOfficeTokens", "budgetEmployeeTokens", "tempMaxTokens", "backupEveryHours", "backupMaxFileMb"]);
 
 /** For the office's own pages: they load only from this server, and no other site may show them in a frame. */
 const PAGE_HEADERS = {
@@ -528,7 +529,7 @@ export class WebServer {
     R("GET", "/api/backups", () => {
       const dir = store.p("backups");
       const names = fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => n.endsWith(".tar.gz")) : [];
-      return { backups: names.map((n) => { const st = fs.statSync(path.join(dir, n)); return { name: n, bytes: st.size, time: st.mtime.toISOString() }; }).sort((a, b) => b.time.localeCompare(a.time)), busy: this.backingUp };
+      return { backups: names.map((n) => { const st = fs.statSync(path.join(dir, n)); const sum = readSummary(path.join(dir, n)); return { name: n, bytes: st.size, time: st.mtime.toISOString(), skipped: sum ? { count: sum.skipped.length, bytes: sum.skippedBytes, largest: sum.skipped.slice(0, 5) } : null }; }).sort((a, b) => b.time.localeCompare(a.time)), busy: this.backingUp };
     });
     // Backups on a schedule, when the owner set one. Made when the floor is idle; when it never is, after twice the time.
     this.backupTimer = setInterval(() => {
@@ -559,7 +560,7 @@ export class WebServer {
       try {
         const wait = Number(body.waitSeconds);
         const r = await backup(store, { pidStarted, waitMs: Number.isFinite(wait) && wait >= 0 ? wait * 1000 : undefined });
-        return { name: path.basename(r.file), bytes: fs.statSync(r.file).size, counts: r.manifest.counts, interrupted: r.manifest.interrupted, leftOut: r.manifest.leftOut.length };
+        return { name: path.basename(r.file), bytes: fs.statSync(r.file).size, counts: r.manifest.counts, interrupted: r.manifest.interrupted, leftOut: r.manifest.leftOut.length, skipped: r.manifest.skipped ?? [] };
       } finally { this.backingUp = false; }
     });
     R("GET", "/api/backups/:name", ({ params, res }) => {
@@ -573,6 +574,7 @@ export class WebServer {
       const name = params[0]!;
       if (!/^[\w.-]+\.tar\.gz$/.test(name) || !fs.existsSync(store.p("backups", name))) throw new HttpError(404, "no such backup");
       fs.rmSync(store.p("backups", name));
+      fs.rmSync(summaryFile(store.p("backups", name)), { force: true });
       store.log("backup-deleted", { file: name });
     });
     R("POST", "/api/mail/seen", () => { store.setOwnerSeen(nowIso()); store.log("mail-seen", {}); });
@@ -693,6 +695,11 @@ export class WebServer {
         if (k === "allowedCommands") {
           if (!Array.isArray(body[k]) || body[k].some((c: unknown) => typeof c !== "string" || !/^[\w./-]+$/.test(c))) bad("allowedCommands is a list of command names");
           cur[k] = body[k];
+        } else if (k === "backupSkip") {
+          // Paths inside employees' folders only: the rules can never take the office's own records out of a backup.
+          if (!Array.isArray(body[k]) || body[k].length > 100 || body[k].some((c: unknown) => typeof c !== "string" || c.length > 200 || !/^employees\/[^\s]+$/.test(c.trim()) || c.split("/").includes("..")))
+            bad("backupSkip is a list of paths that start with employees/, such as employees/*/tools/pg");
+          cur[k] = body[k].map((c: string) => c.trim());
         } else if (k === "defaultModel") cur[k] = String(body[k]);
         else if (k === "heartbeat") cur[k] = Boolean(body[k]);
         else if (k === "houseRules") {

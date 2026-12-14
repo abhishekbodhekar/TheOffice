@@ -23,7 +23,7 @@ function office() {
   const engine = new Engine(store, new FakeRuntime(async (req) => { seen.push(req.prompt); return {}; }), { procs: noProcs });
   const web = new WebServer(store, engine, { port: 0 });
   const call = (who: Employee, tool: string, args: Record<string, unknown> = {}) => backupTools(store, who).find((t) => t.name === tool)!.run(args);
-  const files = () => { try { return fs.readdirSync(store.p("backups")).sort(); } catch { return []; } };
+  const files = () => { try { return fs.readdirSync(store.p("backups")).filter((n) => n.endsWith(".tar.gz")).sort(); } catch { return []; } };
   return { store, pam, engine, web, call, seen, files };
 }
 
@@ -34,6 +34,8 @@ test("a backup asked for with the tool is made, the asker is told, and a second 
   assert.match((await call(pam, "backup_request")).text, /already asked for/);
   assert.match((await call(pam, "backup_list")).text, /asked for and not made yet/);
   assert.equal(files().length, 0, "nothing is made inside the turn");
+  fs.mkdirSync(path.join(store.employeeDir(pam.id), "work", "node_modules", "x"), { recursive: true });
+  fs.writeFileSync(path.join(store.employeeDir(pam.id), "work", "node_modules", "x", "i.js"), "x".repeat(2000));
 
   await web.backupAsked();
   assert.equal(files().length, 1);
@@ -42,6 +44,7 @@ test("a backup asked for with the tool is made, the asker is told, and a second 
   assert.ok(!fs.existsSync(store.p("hold.json")), "the floor is let go");
   await engine.settle();
   assert.match(seen.join("\n"), /The backup you asked for is made: .*office-auto-/);
+  assert.match(seen.join("\n"), /Left out as remade by a tool or too large: 1 item\(s\), 2 kB: employees\/[^/]+\/work\/node_modules\/ \(2 kB, remade by npm ci\)/, "the asker is told what was left out");
   assert.match((await call(pam, "backup_list")).text, /office-auto-.*KB/);
 
   const again = await call(pam, "backup_request");

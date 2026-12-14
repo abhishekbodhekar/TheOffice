@@ -45,6 +45,8 @@ const DEFAULT_SETTINGS: OfficeSettings = {
   taskDoneKeepDays: 7,
   backupEveryHours: 0,
   backupsKeep: 7,
+  backupMaxFileMb: 100,
+  backupSkip: [],
 };
 
 const EMPTY_STATE: EmployeeState = {

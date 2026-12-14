@@ -3,7 +3,7 @@
 // the number kept. It runs whether or not the browser pages are switched on.
 import fs from "node:fs";
 import path from "node:path";
-import { backup } from "./backup.ts";
+import { backup, skippedLine } from "./backup.ts";
 import { BACKUP_WAIT_MS, backupRequest, backupRequestFile } from "./engine/backup-tools.ts";
 import { pidStarted } from "./engine/proc.ts";
 import { writeJson } from "./store/files.ts";
@@ -28,6 +28,7 @@ export function askedBackup(store: Store, engine: { runningIds(): string[]; tick
       store.log("backup-asked-made", { file: path.basename(r.file), by: req.by });
       const c = r.manifest.counts;
       tell(`The backup you asked for is made: ${r.file} (${Math.max(1, Math.round(fs.statSync(r.file).size / 1024))} KB; ${c.employees} employees, ${c.messages} messages, ${c.tasks} tasks, ${c.files} files).` +
+        `${r.manifest.skipped?.length ? ` ${skippedLine(r.manifest.skipped)}` : ""}` +
         `${r.manifest.interrupted.length ? ` ${r.manifest.interrupted.length} running turn(s) were cut for it and carry on by themselves.` : ""} Tell whoever asked you for it. The owner can download it in Settings.`);
     })
     .catch((e) => {

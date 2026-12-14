@@ -76,7 +76,7 @@ test("a backup restored at a different path brings back every employee, message,
   assert.ok(manifest.leftOut.some((x) => x.startsWith("projects/site/") && x.includes(origin)), "what is left out is named");
   assert.ok(manifest.leftOut.some((x) => x.startsWith("projects/scratch/") && /no remote address/.test(x)));
   await backup(store, { pidStarted: () => null }); // a second backup does not swallow the first
-  assert.equal(fs.readdirSync(store.p("backups")).length, 2);
+  assert.equal(fs.readdirSync(store.p("backups")).filter((n) => n.endsWith(".tar.gz")).length, 2);
 
   const target = path.join(tmp("dst"), "somewhere", "else");
   assert.ok(!target.startsWith(store.root));
@@ -333,4 +333,70 @@ test("a name and password inside a remote address never reach a backup", async (
   assert.equal(manifest.projects![0]!.remote, "https://example.com/team/site.git");
   assert.ok(!JSON.stringify(manifest).includes("s3cret-token"));
   assert.ok(!zlib.gunzipSync(fs.readFileSync(file)).includes("s3cret-token"));
+});
+
+test("a backup leaves out what a tool makes again and files over the cap, names each one, and keeps notes, scripts and records", async () => {
+  const store = new Store(path.join(tmp("skip"), "data"));
+  store.init();
+  const kay = store.addEmployee({ name: "Kay", role: "Designer" });
+  const dir = store.employeeDir(kay.id);
+  const put = (rel: string, bytes = 10) => { const f = path.join(dir, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, "x".repeat(bytes)); };
+  put("work/theme/tools/check.mjs");                                // a hand-written script: kept
+  put("work/theme/tools/node_modules/playwright/index.js", 3000);   // remade by npm ci
+  put("work/theme/tools/browsers/chromium-1148/chrome", 5000);      // Playwright browsers, known by what they hold
+  put("work/theme/tools/browsers/ffmpeg-1011/ffmpeg", 100);
+  put("work/theme/tools/browsers/.links/abc", 1);
+  put("carried/browsers/notes.txt");                                // a folder called browsers that is not one: kept
+  put("carried/dist/game.js");                                      // build output: kept
+  put("work/py/.venv/pyvenv.cfg"); put("work/py/.venv/lib/x.py", 200);
+  put("work/py/venv/notes.md");                                     // no pyvenv.cfg: kept
+  put("work/py/__pycache__/x.pyc"); put("work/.cache/a"); put("work/app/.next/b"); put("work/app/.vite/c");
+  put("tools/pg/postgres", 400);                                    // Toby's kind of folder: kept unless the owner lists it
+  put("work/big.bin", 2 * 1024 * 1024);                             // over a 1 MB cap
+  put("uploads/m-1/huge.zip", 2 * 1024 * 1024);                     // the office's own record: never capped
+  fs.appendFileSync(path.join(dir, "memory.md"), "y".repeat(2 * 1024 * 1024)); // notes: never capped
+  const transcript = store.transcript(kay.id, "s-1");
+  fs.mkdirSync(path.dirname(transcript), { recursive: true });
+  fs.writeFileSync(transcript, "z".repeat(2 * 1024 * 1024));        // conversations: never capped
+  store.saveSettings({ ...store.settings(), backupMaxFileMb: 1 });
+
+  const said: string[] = [];
+  const { file, manifest } = await backup(store, { pidStarted: () => null, say: (l) => said.push(l) });
+  const rel = (p: string) => `employees/${kay.id}/${p}`;
+  const inBackup = Object.keys(manifest.files);
+  for (const kept of ["work/theme/tools/check.mjs", "carried/browsers/notes.txt", "carried/dist/game.js", "work/py/venv/notes.md", "tools/pg/postgres", "uploads/m-1/huge.zip", "memory.md"])
+    assert.ok(inBackup.includes(rel(kept)), `kept: ${kept}`);
+  assert.ok(inBackup.some((f) => f.startsWith("claude-home/projects/")), "the conversation is kept");
+  const left = Object.fromEntries(manifest.skipped!.map((x) => [x.path, x]));
+  for (const gone of ["work/theme/tools/node_modules/", "work/theme/tools/browsers/", "work/py/.venv/", "work/py/__pycache__/", "work/.cache/", "work/app/.next/", "work/app/.vite/", "work/big.bin"]) {
+    assert.ok(left[rel(gone)], `left out: ${gone}`);
+    assert.ok(!inBackup.some((f) => f.startsWith(rel(gone))), `not in the backup: ${gone}`);
+  }
+  assert.equal(left[rel("work/theme/tools/browsers/")]!.bytes, 5101, "a folder's size counts everything in it");
+  assert.match(left[rel("work/big.bin")]!.why, /larger than 1 MB/);
+  assert.equal(manifest.skipped![0]!.path, rel("work/big.bin"), "largest first");
+  // Named everywhere: the manifest's readable list, what the backup says, and the summary beside it.
+  assert.ok(manifest.leftOut.some((x) => x.startsWith(rel("work/theme/tools/browsers/")) && /playwright/.test(x)));
+  assert.ok(said.some((l) => /^Left out as remade by a tool or too large: 8 item\(s\)/.test(l) && l.includes("and 3 more")), said.join("\n"));
+  const summary = JSON.parse(fs.readFileSync(`${file}.json`, "utf8"));
+  assert.equal(summary.skipped.length, 8);
+  assert.equal(summary.skippedBytes, manifest.skipped!.reduce((n, x) => n + x.bytes, 0));
+  // Toby's kind of folder goes only when the owner lists it; 0 turns the cap off.
+  store.saveSettings({ ...store.settings(), backupMaxFileMb: 0, backupSkip: ["employees/*/tools/pg"] });
+  const second = await backup(store, { pidStarted: () => null });
+  const left2 = second.manifest.skipped!.map((x) => x.path);
+  assert.ok(left2.includes(rel("tools/pg/")) && !left2.includes(rel("work/big.bin")));
+  assert.equal(second.manifest.skipped!.find((x) => x.path === rel("tools/pg/"))!.why, "left out in Settings");
+  // The summary goes with its backup when the backup is pruned.
+  store.saveSettings({ ...store.settings(), backupsKeep: 1 });
+  const third = await backup(store, { pidStarted: () => null });
+  assert.deepEqual(fs.readdirSync(store.p("backups")).filter((n) => n.endsWith(".json")), [`${path.basename(third.file)}.json`]);
+  assert.ok(!fs.existsSync(`${file}.json`));
+
+  // A restore does not count them as missing, and says how to make them again.
+  const report = restore(third.file, path.join(tmp("skip-restore"), "data"));
+  assert.deepEqual(report.missing, []);
+  assert.ok(report.ok, JSON.stringify(report.counts));
+  assert.ok(report.leftOut.some((x) => x.startsWith(rel("tools/pg/"))));
+  assert.ok(report.next.some((x) => /npm ci/.test(x) && /playwright install/.test(x)));
 });

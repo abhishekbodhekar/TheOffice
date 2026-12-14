@@ -43,6 +43,7 @@ const GROUPS: { title: string; fields: Field[] }[] = [
   { title: "Backups on a schedule", fields: [
     { key: "backupEveryHours", label: "Make a backup every (hours)", zero: true, help: "0 means only when you ask. A backup waits for a quiet floor; if the floor is never quiet it is made after twice this time, and running turns are then cut and resumed." },
     { key: "backupsKeep", label: "Backups kept", help: "The newest backups on the server are kept, up to this number, and older ones are deleted after each new backup. That counts every backup: scheduled, made with Back up now, or with the office backup command. Download one first if you want to keep it for good. At least 1." },
+    { key: "backupMaxFileMb", label: "Leave out files larger than (MB)", zero: true, help: "A file this large in an employee's folder is left out of a backup and named in the list under the backup. Notes, mail, uploads and conversations are never left out. 0 means no limit." },
   ] },
   { title: "Compacting", fields: [
     { key: "compactAt200k", label: "Compact at (tokens, 200k window)", help: "Compact when a turn ends with the context at or over this." },
@@ -76,6 +77,7 @@ function Limits({ view, onSaved }: { view: SettingsView; onSaved: () => Promise<
   const rulesNow = view.settings.houseRules ?? view.defaultHouseRules;
   const [rules, setRules] = useState(rulesNow);
   const [commands, setCommands] = useState(view.settings.allowedCommands.join("\n"));
+  const [skip, setSkip] = useState(view.settings.backupSkip.join("\n"));
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -104,6 +106,8 @@ function Limits({ view, onSaved }: { view: SettingsView; onSaved: () => Promise<
     if (rules !== rulesNow) body.houseRules = rules;
     const list = commands.split("\n").map((c) => c.trim()).filter(Boolean);
     if (list.join("\n") !== view.settings.allowedCommands.join("\n")) body.allowedCommands = list;
+    const skips = skip.split("\n").map((c) => c.trim()).filter(Boolean);
+    if (skips.join("\n") !== view.settings.backupSkip.join("\n")) body.backupSkip = skips;
     setBusy(true);
     try {
       await api.put("/api/settings", body);
@@ -147,6 +151,18 @@ function Limits({ view, onSaved }: { view: SettingsView; onSaved: () => Promise<
         <p className="help">
           Every employee gets these rules for every job, whether code, research or design. A change reaches each employee on its next turn.{" "}
           <button type="button" className="link" onClick={() => { setRules(view.defaultHouseRules); setSaved(false); }}>Put the built-in rules back</button>
+        </p>
+      </fieldset>
+      <fieldset>
+        <legend>Left out of backups</legend>
+        <label>
+          More paths to leave out, one per line
+          <textarea value={skip} onChange={(e) => { setSkip(e.target.value); setSaved(false); }} placeholder="employees/*/tools/pg" />
+        </label>
+        <p className="help">
+          Paths in employees' folders, starting with <code>employees/</code>. <code>*</code> is any part of one name, <code>**</code> any number of folders.
+          Always left out, without a line here: <code>node_modules</code>, <code>.cache</code>, Playwright browsers, Python caches and environments, and build caches,
+          because a tool makes them again. Each backup lists what it left out.
         </p>
       </fieldset>
       <fieldset>
@@ -434,7 +450,8 @@ function Backups() {
     setNote("");
     try {
       const r = await api.post<BackupMade>("/api/backups", {});
-      setNote(`Backup made: ${r.counts.employees} employees, ${r.counts.messages} messages, ${r.counts.sessions} sessions, ${size(r.bytes)}.${r.interrupted.length ? ` ${r.interrupted.length} running turn(s) were cut for it and carry on by themselves.` : ""}`);
+      const left = r.skipped.reduce((n, x) => n + x.bytes, 0);
+      setNote(`Backup made: ${r.counts.employees} employees, ${r.counts.messages} messages, ${r.counts.sessions} sessions, ${size(r.bytes)}.${r.skipped.length ? ` Left out: ${r.skipped.length} folder(s) or file(s), ${size(left)}.` : ""}${r.interrupted.length ? ` ${r.interrupted.length} running turn(s) were cut for it and carry on by themselves.` : ""}`);
       await load();
     } catch (e) {
       setError(`The backup failed: ${errorText(e)}`);
@@ -457,13 +474,24 @@ function Backups() {
       {view && (view.backups.length === 0 ? <p className="muted">No backups yet.</p> : (
         <div className="table-wrap">
           <table>
-            <thead><tr><th>File</th><th>Made</th><th className="num">Size</th><th /></tr></thead>
+            <thead><tr><th>File</th><th>Made</th><th className="num">Size</th><th>Left out</th><th /></tr></thead>
             <tbody>
               {view.backups.map((b) => (
                 <tr key={b.name}>
                   <td>{b.name}</td>
                   <td className="nowrap" title={fullTime(b.time)}>{when(b.time)}</td>
                   <td className="num">{size(b.bytes)}</td>
+                  <td className="small">
+                    {!b.skipped ? <span className="muted">not listed</span> : b.skipped.count === 0 ? <span className="muted">nothing</span> : (
+                      <details>
+                        <summary>{b.skipped.count} item{b.skipped.count === 1 ? "" : "s"}, {size(b.skipped.bytes)}</summary>
+                        <ul>
+                          {b.skipped.largest.map((x) => <li key={x.path}><code>{x.path}</code> {size(x.bytes)}: {x.why}</li>)}
+                          {b.skipped.count > b.skipped.largest.length && <li>and {b.skipped.count - b.skipped.largest.length} more (all are named in the backup's manifest)</li>}
+                        </ul>
+                      </details>
+                    )}
+                  </td>
                   <td className="nowrap">
                     <a className="button" href={`/api/backups/${encodeURIComponent(b.name)}`} download={b.name}>Download</a>{" "}
                     <button

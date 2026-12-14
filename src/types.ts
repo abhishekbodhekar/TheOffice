@@ -267,6 +267,11 @@ export interface OfficeSettings {
   /** Make a backup this often, in hours, and keep this many. 0 hours: only when the owner asks. */
   backupEveryHours: number;
   backupsKeep: number;
+  /** A file larger than this (MB) in an employee's folder is left out of a backup, and named. Notes and the office's
+   *  own records never are. 0: no limit. */
+  backupMaxFileMb: number;
+  /** More paths left out of a backup, relative to the data folder, inside employees' folders: "employees/*\/tools/pg". */
+  backupSkip: string[];
 }
 
 /** A tool call the rules did not allow, put to the owner. */

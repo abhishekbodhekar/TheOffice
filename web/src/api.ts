@@ -70,7 +70,9 @@ export interface Asks {
   unreadMail: number;
 }
 
-export interface BackupRow { name: string; bytes: number; time: string }
+/** Something a backup left out on purpose: made again by a tool, listed in Settings, or larger than the cap. */
+export interface BackupSkipped { path: string; bytes: number; why: string }
+export interface BackupRow { name: string; bytes: number; time: string; skipped: { count: number; bytes: number; largest: BackupSkipped[] } | null }
 export interface BackupsView { backups: BackupRow[]; busy: boolean }
 export interface BackupMade {
   name: string;
@@ -78,6 +80,7 @@ export interface BackupMade {
   counts: { employees: number; messages: number; tasks: number; sessions: number; files: number; bytes: number };
   interrupted: string[];
   leftOut: number;
+  skipped: BackupSkipped[];
 }
 
 export type FeedMessage = Message & { fromName: string; toName: string };

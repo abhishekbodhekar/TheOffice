@@ -29,6 +29,9 @@ export interface Manifest {
   /** Employees whose turn was cut to make this backup. Each has a recovery notice waiting in its inbox. */
   interrupted: string[];
   leftOut: string[];
+  /** Left out of the employees' folders by the rules: made again by a tool, listed in Settings, or larger than the cap.
+   *  Not in a backup made before these rules. */
+  skipped?: Skipped[];
   /** The projects of the office, without their code. Not in a backup made before code was left out. */
   projects?: ProjectNote[];
   /** Path, relative to the data folder, to its sha256, or to "link:<target>" for a symbolic link. */
@@ -51,10 +54,72 @@ function sha256(file: string): string {
   return h.digest("hex");
 }
 
-/** Every file and link under the data folder that belongs in a backup, as paths relative to it. */
-function listFiles(root: string): { files: string[]; skipped: string[] } {
+/** Something left out of a backup on purpose, though it is in the data folder: it can be made again, or it is too large. */
+export interface Skipped { path: string; bytes: number; why: string }
+
+/** The rules for what a backup leaves out of the employees' folders, from the owner's Settings. */
+export interface SkipRules { maxFileMb: number; patterns: string[] }
+export const skipRules = (store: Store): SkipRules => {
+  const s = store.settings();
+  const n = Number(s.backupMaxFileMb);
+  return { maxFileMb: Number.isFinite(n) && n >= 0 ? n : 100, patterns: Array.isArray(s.backupSkip) ? s.backupSkip : [] };
+};
+const NO_RULES: SkipRules = { maxFileMb: 0, patterns: [] };
+
+/** Folders made again by a tool, by name: never worth a place in a backup. */
+const REMADE: Record<string, string> = {
+  node_modules: "remade by npm ci",
+  ".cache": "a cache",
+  "ms-playwright": "browsers, remade by npx playwright install",
+  __pycache__: "remade by Python",
+  ".next": "a build cache", ".turbo": "a build cache", ".parcel-cache": "a build cache", ".vite": "a build cache",
+};
+/** A browser build as Playwright installs it: chromium-1208, firefox-1497, ffmpeg-1011 and so on. */
+const BROWSER_BUILD = /^(chromium|chromium_headless_shell|chromium-tip-of-tree|chromium-headless-shell|firefox|firefox-beta|webkit|ffmpeg|winldd)-\d+$/;
+/** The office's own records in an employee's folder: never left out for their size. */
+const OWN_RECORDS = new Set(["events", "inbox", "uploads"]);
+
+/** Why a folder under an employee's folder can be made again, or null. Browsers are known by what the folder
+ *  holds, not by its name, so a designer's folder that happens to be called "browsers" is kept. */
+function remade(abs: string, name: string): string | null {
+  if (REMADE[name]) return REMADE[name];
+  try {
+    if ((name === ".venv" || name === "venv") && fs.existsSync(path.join(abs, "pyvenv.cfg"))) return "a Python environment, remade by pip";
+    const inside = fs.readdirSync(abs);
+    if (inside.some((n) => BROWSER_BUILD.test(n)) && inside.every((n) => BROWSER_BUILD.test(n) || n.startsWith("."))) return "browsers, remade by npx playwright install";
+  } catch { /* unreadable: kept, and tar says so */ }
+  return null;
+}
+
+/** A pattern from Settings ("employees/*\/tools/pg") as a test on a path relative to the data folder.
+ *  `*` is any part of one name, `**` any number of folders. */
+export function skipPattern(p: string): RegExp {
+  const body = p.trim().replace(/^\/+|\/+$/g, "").split(/(\*\*|\*|\?)/).map((x) =>
+    x === "**" ? ".*" : x === "*" ? "[^/]*" : x === "?" ? "[^/]" : x.replace(/[.+^${}()|[\]\\]/g, "\\$&")).join("");
+  return new RegExp(`^${body}$`);
+}
+
+/** Bytes of every file under a folder, links not followed. */
+function bytesUnder(abs: string): number {
+  let n = 0;
+  try {
+    for (const d of fs.readdirSync(abs, { withFileTypes: true })) {
+      const p = path.join(abs, d.name);
+      if (d.isDirectory()) n += bytesUnder(p);
+      else if (d.isFile()) n += fs.lstatSync(p).size;
+    }
+  } catch { /* gone or unreadable */ }
+  return n;
+}
+
+/** Every file and link under the data folder that belongs in a backup, as paths relative to it, and what was left
+ *  out of the employees' folders by the rules (made again by a tool, an owner's pattern, larger than the cap). */
+function listFiles(root: string, rules: SkipRules = NO_RULES): { files: string[]; skipped: string[]; left: Skipped[] } {
   const files: string[] = [];
   const skipped: string[] = [];
+  const left: Skipped[] = [];
+  const mine = rules.patterns.filter((p) => p.trim()).map(skipPattern);
+  const cap = rules.maxFileMb > 0 ? rules.maxFileMb * 1024 * 1024 : Infinity;
   const walk = (rel: string) => {
     for (const d of fs.readdirSync(path.join(root, rel), { withFileTypes: true })) {
       const r = rel ? `${rel}/${d.name}` : d.name;
@@ -64,12 +129,46 @@ function listFiles(root: string): { files: string[]; skipped: string[] } {
       // Of Claude Code's own folder only the transcripts are the office's: the rest is per-process and
       // per-machine (short-lived key files, caches, snapshots) and is made again on the next run.
       if (rel === "claude-home" && d.name !== "projects") continue;
+      // Inside an employee's folder (employees/<id>/...): what a tool makes again, what the owner listed, what is too large.
+      const depth = r.split("/").length;
+      if (r.startsWith("employees/") && depth >= 3) {
+        const abs = path.join(root, r);
+        if (d.isDirectory()) {
+          const why = remade(abs, d.name) ?? (mine.some((m) => m.test(r)) ? "left out in Settings" : null);
+          if (why) { left.push({ path: `${r}/`, bytes: bytesUnder(abs), why }); continue; }
+        } else if (d.isFile()) {
+          if (mine.some((m) => m.test(r))) { left.push({ path: r, bytes: fs.lstatSync(abs).size, why: "left out in Settings" }); continue; }
+          // The employee's notes and the office's own records are never left out for their size.
+          const own = depth === 3 || OWN_RECORDS.has(r.split("/")[2]!);
+          if (!own && cap !== Infinity) {
+            const size = fs.lstatSync(abs).size;
+            if (size > cap) { left.push({ path: r, bytes: size, why: `larger than ${rules.maxFileMb} MB` }); continue; }
+          }
+        }
+      }
       if (d.isDirectory()) walk(r);
       else if (d.isFile() || d.isSymbolicLink()) files.push(r);
     }
   };
   walk("");
-  return { files: files.sort(), skipped };
+  return { files: files.sort(), skipped, left: left.sort((a, b) => b.bytes - a.bytes || a.path.localeCompare(b.path)) };
+}
+
+const mb = (b: number) => (b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} kB`);
+
+/** One line naming what a backup left out by the rules: the largest few by name, then how many more. Empty if nothing. */
+export function skippedLine(left: Skipped[], show = 5): string {
+  if (!left.length) return "";
+  const total = left.reduce((n, x) => n + x.bytes, 0);
+  const named = left.slice(0, show).map((x) => `${x.path} (${mb(x.bytes)}, ${x.why})`).join("; ");
+  return `Left out as remade by a tool or too large: ${left.length} item(s), ${mb(total)}: ${named}${left.length > show ? `; and ${left.length - show} more` : ""}.`;
+}
+
+/** What a backup in the office's folder left out, kept beside it for the Settings page: `<backup>.json`. */
+export const summaryFile = (backupFile: string) => `${backupFile}.json`;
+export interface BackupSummary { skipped: Skipped[]; skippedBytes: number }
+export function readSummary(backupFile: string): BackupSummary | null {
+  return readJson<BackupSummary | null>(summaryFile(backupFile), null);
 }
 
 function counts(store: Store, files: string[], bytes: number): Manifest["counts"] {
@@ -124,11 +223,12 @@ export async function backup(store: Store, opts: BackupOptions): Promise<{ file:
     }
   }
   try {
-    const listed = listFiles(store.root);
+    const listed = listFiles(store.root, skipRules(store));
     const notes: ProjectNote[] = projects(store).filter((p) => fs.existsSync(repoDir(store, p)))
       .map((p) => ({ name: p, git: isGit(repoDir(store, p)), remote: remoteOf(store, p) }));
     const skipped = [
       ...listed.skipped,
+      ...listed.left.map((x) => `${x.path} (${x.why}, ${mb(x.bytes)})`),
       ...notes.map((p) => `projects/${p.name}/ (the code: ${p.remote ? `a restore clones it again from ${p.remote}; work not pushed there does not come back` : "it has no remote address, so a restore brings back an empty project"})`),
     ];
     const files: string[] = [];
@@ -147,7 +247,7 @@ export async function backup(store: Store, opts: BackupOptions): Promise<{ file:
     }
     const manifest: Manifest = {
       app: "the-office", appVersion: APP_VERSION, formatVersion: FORMAT_VERSION, time: nowIso(),
-      counts: counts(store, files, bytes), interrupted, leftOut: skipped, projects: notes, files: sums,
+      counts: counts(store, files, bytes), interrupted, leftOut: skipped, skipped: listed.left, projects: notes, files: sums,
     };
     const stamp = manifest.time.replace(/[:.]/g, "-");
     const out = path.resolve(opts.out ?? store.p("backups", `office-${stamp}.tar.gz`));
@@ -166,8 +266,13 @@ export async function backup(store: Store, opts: BackupOptions): Promise<{ file:
       fs.rmSync(manifestFile, { force: true });
       fs.rmSync(work, { recursive: true, force: true });
     }
-    store.log("backup", { file: path.basename(out), files: files.length, bytes, interrupted });
+    const leftBytes = listed.left.reduce((n, x) => n + x.bytes, 0);
+    store.log("backup", { file: path.basename(out), files: files.length, bytes, interrupted, skipped: listed.left.length, skippedBytes: leftBytes });
+    // A sudden big install in someone's folder shows in the log, not only in the backup.
+    if (leftBytes > 100 * 1024 * 1024) store.log("backup-left-out", { file: path.basename(out), bytes: leftBytes, largest: listed.left.slice(0, 5) });
+    if (path.dirname(out) === path.resolve(store.p("backups"))) writeJson(summaryFile(out), { skipped: listed.left, skippedBytes: leftBytes } satisfies BackupSummary);
     say(`Backup written: ${out} (${files.length} files, ${(bytes / 1e6).toFixed(1)} MB before packing).`);
+    if (listed.left.length) say(skippedLine(listed.left));
     if (notes.length) {
       say(`Project code is not in a backup. ${notes.filter((p) => p.remote).length} project(s) are cloned again on a restore; push what must be kept.`);
       const bare = notes.filter((p) => !p.remote).map((p) => p.name);
@@ -202,7 +307,7 @@ export function pruneBackups(store: Store): string[] {
   try { names = fs.readdirSync(dir).filter((n) => /^[\w.-]+\.tar\.gz$/.test(n)); } catch { return []; }
   const byAge = names.map((n) => ({ n, t: fs.statSync(path.join(dir, n)).mtimeMs })).sort((x, y) => y.t - x.t || y.n.localeCompare(x.n));
   const old = byAge.slice(keepCount(store)).map((x) => x.n);
-  for (const n of old) fs.rmSync(path.join(dir, n), { force: true });
+  for (const n of old) { fs.rmSync(path.join(dir, n), { force: true }); fs.rmSync(summaryFile(path.join(dir, n)), { force: true }); }
   if (old.length) store.log("backups-pruned", { removed: old, kept: keepCount(store) });
   return old;
 }
@@ -312,6 +417,7 @@ export function restore(file: string, dataRoot: string, opts: { replace?: boolea
       ...(made.cloned.length ? [`Project code was cloned again from its remote (${made.cloned.join(", ")}). Every employee gets a new working copy on its first turn; a branch it had pushed (office/<id>) is taken up again, work that was never pushed is gone. Tell the floor manager this is a restored office, and have each lead check its notes against what is on the remote before work goes on.`] : []),
       ...made.notCloned.map((p) => `Project ${p.name} could not be cloned (${p.error}). Set up git access, then run: office project add ${p.name} --git ${p.remote}`),
       ...(made.empty.length ? [`These projects had no remote address, so their code was not in the backup and they are empty now: ${made.empty.join(", ")}.`] : []),
+      ...(manifest.skipped?.length ? [`Some folders and files were left out of the backup because a tool makes them again or they were too large (see leftOut). Make them again where they are needed: npm ci in a folder with package-lock.json, npx playwright install chromium for browsers, pip install -r requirements.txt for a Python environment. ${skippedLine(manifest.skipped)}`] : []),
       ...(manifest.interrupted.length ? ["Employees listed under interruptedAtBackup get a recovery notice on their next turn."] : []),
     ],
   };
