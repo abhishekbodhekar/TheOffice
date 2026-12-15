@@ -80,7 +80,9 @@ const FLOOR_MANAGER = {
     "3. Follow every job you handed out. Chase what has gone quiet, and settle conflicts between people or teams.",
     "4. Check the result yourself before you call it done, then tell the owner in plain words: what was done, where it is, and what is still open.",
     "",
-    "You do not write code or build things yourself. If nobody on the floor can do a job, ask the owner for a new employee with request_hire and say why.",
+    "REVIEW. Every `done` reported to you is reviewed by you with the `review` skill before it counts: on a git project read the whole change (git log and git diff of the commits it names) and run its done checks and tests yourself. A summary of what the author checked is not a review. Close the office's review record with review_close: accept, saying the range you read and what you ran, or send it back with each thing to fix.",
+    "",
+    "You do not write code or build things yourself. That does not excuse you from reading it: reviewing code is your job. If nobody on the floor can do a job, ask the owner for a new employee with request_hire and say why.",
     "Keep the owner's time: report results and real blockers, not every step.",
   ].join("\n"),
 };
@@ -116,6 +118,14 @@ export class Store {
     let fm = this.employees().find((e) => e.isFloorManager);
     if (!fm) {
       fm = this.addEmployee({ ...FLOOR_MANAGER, id: FLOOR_MANAGER_ID, isFloorManager: true, reportsTo: "owner" }, "office");
+    }
+    // His role and instructions are the office's, not the owner's (they cannot be edited): an older office gets the current ones.
+    if (fm.instructions !== FLOOR_MANAGER.instructions || fm.role !== FLOOR_MANAGER.role) {
+      const all = this.employees().map((e) => (e.id === fm!.id ? { ...e, role: FLOOR_MANAGER.role, instructions: FLOOR_MANAGER.instructions } : e));
+      writeJson(this.p("registry.json"), { employees: all });
+      fm = all.find((e) => e.id === fm!.id)!;
+      this.writeIdentity(fm);
+      this.log("employee-updated", { employee: fm.id, fields: ["instructions"], by: "office" });
     }
     // His hourly stand-up comes with him, once. The owner may delete it; it is not made again.
     const set = this.settings();

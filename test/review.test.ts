@@ -130,3 +130,18 @@ test("a push to main of commits no review accepted is a question for the owner; 
   assert.match((again as { why: string }).why, new RegExp(c3.slice(0, 8)));
   assert.doesNotMatch((again as { why: string }).why, new RegExp(c.slice(0, 8)));
 });
+
+test("Michael's instructions say he reviews code, and an older office gets them", () => {
+  const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "office-review-fm-")));
+  store.init();
+  const fm = store.ensureFloorManager();
+  assert.match(fm.instructions, /REVIEW\. Every `done` reported to you is reviewed by you/);
+  assert.match(fm.instructions, /reviewing code is your job/);
+  // An office made with the old text.
+  const reg = JSON.parse(fs.readFileSync(store.p("registry.json"), "utf8"));
+  reg.employees[0].instructions = "You do not write code or build things yourself.";
+  fs.writeFileSync(store.p("registry.json"), JSON.stringify(reg));
+  const after = store.ensureFloorManager();
+  assert.match(after.instructions, /review_close/);
+  assert.match(fs.readFileSync(path.join(store.employeeDir(fm.id), "identity.md"), "utf8"), /reviewing code is your job/);
+});
