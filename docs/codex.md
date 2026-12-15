@@ -15,12 +15,25 @@ employee.
    CODEX_HOME=<data folder>/codex-home codex login --device-auth
    ```
 
-3. Hire with `office hire --name N --role "R" --engine codex`.
+   Settings, Codex shows whether Codex is installed, whether its sandbox can run, and whether the office is
+   logged in. When it is not, Settings gives this command with the office's own paths filled in.
+3. Hire: on the Team page, New employee, choose the engine Codex. The model list is Codex's own; leave it at
+   Codex's default or pick one. From the command line: `office hire --name N --role "R" --engine codex [--model M]`.
 
 The engine is chosen at hire and cannot be changed later. A Claude conversation cannot carry on in Codex,
 nor the other way round.
 
 Codex employees run in the background for now. The browser terminal comes later.
+
+## What they get
+
+- **Standing text, mail, tasks, handoff and memory**, as a Claude employee.
+- **The office's skills.** Codex reads them where the office keeps them: the starters in the code's `skills`
+  folder and the owner's own in the data folder. A skill switched off for the employee, in Settings or on its
+  form, is off for Codex too. An owner's skill with a starter's name replaces that starter. Codex's own
+  bundled skills are off: they are kept in `codex-home`, which no employee may read.
+- **The project's instructions.** Codex reads a project's `AGENTS.md`. When there is none, it reads `CLAUDE.md`,
+  so a project written for Claude employees works for Codex ones.
 
 ## What holds them
 
@@ -63,3 +76,6 @@ Codex's settings.
 - The background turn's tests use a stand-in for `codex app-server`. Real Codex runs have been checked only
   by hand.
 - The hook's view of a patch was read from Codex's own hook schema. It has not been seen on a live patch yet.
+- Skills, the model list, the login status and `CLAUDE.md` were checked against real Codex 0.177 without a
+  login (`skills/list`, `model/list`, `account/read`, and `thread/start`'s list of loaded instructions). A
+  logged-in turn that opens a skill comes with the live check.

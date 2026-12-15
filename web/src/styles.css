@@ -875,3 +875,8 @@ input, select, textarea { padding: 8px 10px; border-radius: 9px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Settings, Codex: one line per thing that must be right, the login command whole and selectable. */
+.codex-status { list-style: none; margin: 6px 0; padding: 0; }
+.codex-status li { padding: 4px 0; line-height: 1.5; }
+code.cmd { display: inline-block; margin-top: 4px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); overflow-wrap: anywhere; user-select: all; }

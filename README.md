@@ -122,7 +122,8 @@ again. Either way it keeps the data folder and the saved login, and does not ask
 `OFFICE_PASSWORD` lines from the settings file.
 
 More in `docs/install.md`: backups, moving to another machine, and what to do before you put
-the office on the internet. Employees on OpenAI's Codex: `docs/codex.md`.
+the office on the internet. Employees on OpenAI's Codex (chosen at hire, on the Team page or with
+`office hire --engine codex`): `docs/codex.md`.
 
 ## Versions
 

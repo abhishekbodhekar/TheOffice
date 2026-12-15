@@ -1,10 +1,10 @@
-// The settings page: limits, the everyday command list, schedules, projects, the password, the Claude token state,
+// The settings page: limits, the everyday command list, schedules, projects, the password, the Claude token state, Codex,
 // usage per employee, and the shared task list (read-only).
 import { useCallback, useEffect, useState } from "react";
 import { ModelPicker } from "./ModelPicker.tsx";
 import {
   api, cost, errorText, fullTime, tokens, when,
-  type BackupMade, type BackupsView, type Floor, type OfficeSettings, type SettingsView, type TaskRow, type UsageView,
+  type BackupMade, type BackupsView, type CodexStatus, type Floor, type OfficeSettings, type SettingsView, type TaskRow, type UsageView,
 } from "./api.ts";
 
 // ---- limits ----
@@ -803,6 +803,52 @@ function TokenBox({ floor, refresh }: { floor: Floor; refresh: () => Promise<voi
   );
 }
 
+/** The office's Codex: what is missing before an employee can run on it. Read-only: the owner fixes it on the server. */
+function CodexBox() {
+  const [st, setSt] = useState<CodexStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const load = useCallback(async () => {
+    setBusy(true);
+    setError("");
+    try { setSt(await api.get<CodexStatus>("/api/codex")); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  const ready = !!st && st.installed && st.loggedIn && !st.sandbox && !st.problem;
+  return (
+    <div className="form">
+      <p className="muted">Only employees hired on Codex need it. Codex runs on the office's own ChatGPT login, kept apart from any personal Codex login on the machine.</p>
+      {!st ? <p className="muted">{busy ? "Asking Codex…" : ""}</p> : (
+        <ul className="codex-status">
+          <li>
+            <span className={`dot ${st.installed ? "idle" : "stopped"}`} aria-hidden="true" />{" "}
+            {st.installed ? `Installed${st.version ? `: version ${st.version}` : ""}. The office was tested with ${st.tested}.` : "Codex is not installed on the server's machine (no `codex` program found)."}
+          </li>
+          {st.installed && (
+            <li>
+              <span className={`dot ${st.sandbox ? "stopped" : "idle"}`} aria-hidden="true" />{" "}
+              {st.sandbox ?? "Its sandbox can run here."}
+            </li>
+          )}
+          {st.installed && (
+            <li>
+              <span className={`dot ${st.loggedIn ? "idle" : "stopped"}`} aria-hidden="true" />{" "}
+              {st.loggedIn ? `The office is logged in${st.plan ? ` with ChatGPT (plan: ${st.plan})` : ""}.` : <>The office is not logged in. On the server, run once:<br /><code className="cmd">{st.loginCommand}</code></>}
+            </li>
+          )}
+          {st.problem && <li className="error">Codex could not be asked: {st.problem}</li>}
+        </ul>
+      )}
+      {ready && <p className="help">Ready: hire an employee with the engine Codex.</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="form-actions">
+        <button type="button" disabled={busy} onClick={() => void load()}>{busy ? "Checking…" : "Check again"}</button>
+      </div>
+      <p className="help">How to install and log in: docs/codex.md in the office's code.</p>
+    </div>
+  );
+}
+
 export function SettingsPage({ floor, tick, refresh }: { floor: Floor; tick: number; refresh: () => Promise<void> }) {
   const [view, setView] = useState<SettingsView | null>(null);
   const [usage, setUsage] = useState<UsageView | null>(null);
@@ -840,6 +886,11 @@ export function SettingsPage({ floor, tick, refresh }: { floor: Floor; tick: num
       <section>
         <h2>Claude token</h2>
         <TokenBox floor={floor} refresh={refresh} />
+      </section>
+
+      <section>
+        <h2>Codex</h2>
+        <CodexBox />
       </section>
 
       <section>

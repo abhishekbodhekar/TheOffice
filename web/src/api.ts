@@ -6,6 +6,21 @@ import type {
 
 export type { AskRequest, Attachment, Employee, HireRequest, Message, OfficeSettings, PermissionRequest, RecordEvent, Schedule, Task };
 
+/** The office's Codex, as Settings shows it (`/api/codex`). */
+export interface CodexStatus {
+  installed: boolean;
+  version: string | null;
+  tested: string;
+  sandbox: string | null;
+  loggedIn: boolean;
+  plan: string | null;
+  loginCommand: string;
+  problem: string | null;
+}
+
+/** A model Codex offers (`/api/codex/models`). */
+export interface CodexModel { model: string; name: string; description: string; isDefault: boolean }
+
 /** An employee as `/api/floor` shows it: the saved fields plus live state. */
 export interface EmployeeView extends Employee {
   live: string;

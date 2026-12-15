@@ -9,7 +9,8 @@ import { Store } from "../src/store/store.ts";
 import { Engine } from "../src/engine/engine.ts";
 import { FakeRuntime } from "../src/runtime/fake.ts";
 import { RouterRuntime } from "../src/runtime/router.ts";
-import { CodexRuntime, codexModel, codexServers, patchFiles, patchText } from "../src/runtime/codex.ts";
+import { CodexRuntime, codexModel, codexServers, codexSkills, patchFiles, patchText } from "../src/runtime/codex.ts";
+import { STARTER_DIR } from "../src/skills.ts";
 import { officeConfig, sandboxProblem } from "../src/runtime/codex-home.ts";
 import { listFiles } from "../src/backup.ts";
 import { readLines } from "../src/store/files.ts";
@@ -127,6 +128,38 @@ test("a shell command carrying the patch marker is still judged as a command: a 
   const asked = store.permissionRequests().filter((p) => p.from === emp.id);
   assert.equal(asked.length, 1, "the secret path is refused outright; curl is the owner's question");
   assert.match(asked[0]!.input, /curl/);
+});
+
+test("a Codex turn gets the office's skills where employees may read them, less the ones it may not use, and the project's CLAUDE.md", async () => {
+  const { store, engine } = office();
+  const emp = store.addEmployee({ name: "Oscar", role: "Accountant", engine: "codex" });
+  store.updateEmployee(emp.id, { skills: { spec: false } });
+  // The owner's own "review" replaces the starter of that name; Codex's own bundled skill sits in codex-home.
+  fs.mkdirSync(store.p("skills", "review"), { recursive: true });
+  fs.writeFileSync(store.p("skills", "review", "SKILL.md"), "---\nname: review\ndescription: The owner's review.\n---\nBody.\n");
+  const bundled = path.join(store.codexHome(), "skills", ".system", "imagegen");
+  fs.mkdirSync(bundled, { recursive: true });
+  fs.writeFileSync(path.join(bundled, "SKILL.md"), "---\nname: imagegen\ndescription: Codex's own.\n---\n");
+  store.enqueue(emp.id, { source: "owner", from: "owner", text: "Hello." });
+  await engine.settle(20_000);
+
+  const st = store.state(emp.id);
+  assert.equal(st.lastError, null);
+  const line = rolloutLines(store, st.sessionId!).find((l) => l.start)!;
+  assert.deepEqual(line.extraRoots, [STARTER_DIR, store.p("skills")]);
+  assert.equal(line.argv[0], "-c");
+  const off = line.argv[1] as string;
+  assert.ok(off.startsWith("skills.config=["), off);
+  assert.ok(off.includes(`{name="spec",enabled=false}`), "switched off for this employee");
+  assert.ok(off.includes(`{path=${JSON.stringify(path.join(STARTER_DIR, "review", "SKILL.md"))},enabled=false}`), "the starter the owner replaced");
+  assert.ok(!off.includes(JSON.stringify(store.p("skills", "review", "SKILL.md"))), "the owner's own stays on");
+  assert.ok(off.includes(`{path=${JSON.stringify(path.join(bundled, "SKILL.md"))},enabled=false}`), "Codex's own, unreadable to employees");
+  assert.ok(!off.includes(`name="office"`));
+  assert.deepEqual(line.start.config.project_doc_fallback_filenames, ["CLAUDE.md"]);
+
+  // Nothing to leave off: an empty list, which Codex takes.
+  const bare = fs.mkdtempSync(path.join(os.tmpdir(), "office-codex-skills-"));
+  assert.deepEqual(codexSkills([], bare, path.join(bare, "none"), path.join(bare, "none")), { roots: [], off: "skills.config=[]" });
 });
 
 test("patch text: the files a Codex patch names", () => {

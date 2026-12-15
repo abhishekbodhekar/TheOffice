@@ -13,7 +13,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+if (process.argv[2] === "--version") { console.log("codex-cli 0.0.1-fake"); process.exit(0); }
 if (process.argv[2] !== "app-server") process.exit(2);
+/** What the office gave on the command line (-c key=value), and the skill folders it named. */
+const overrides = process.argv.slice(3);
+let extraRoots = [];
 const home = process.env.CODEX_HOME;
 const configFile = path.join(home, "config.toml");
 const config = () => (fs.existsSync(configFile) ? fs.readFileSync(configFile, "utf8") : "");
@@ -125,12 +129,12 @@ const handlers = {
   },
   "thread/start": (p) => {
     const id = `fake-thread-${crypto.randomBytes(4).toString("hex")}`;
-    note(id, { start: p });
+    note(id, { start: p, argv: overrides, extraRoots });
     return { thread: { id }, model: p.model ?? "gpt-fake" };
   },
   "thread/resume": (p) => {
     if (!fs.existsSync(rollout(p.threadId))) throw new Error(`no rollout found for thread id ${p.threadId}`);
-    note(p.threadId, { resume: p });
+    note(p.threadId, { resume: p, argv: overrides, extraRoots });
     return { thread: { id: p.threadId }, model: p.model ?? "gpt-fake" };
   },
   "turn/start": (p) => {
@@ -147,6 +151,15 @@ const handlers = {
     return {};
   },
   "turn/interrupt": () => ({}),
+  "skills/extraRoots/set": (p) => { extraRoots = p.extraRoots; return {}; },
+  "account/read": () => (fs.existsSync(path.join(home, "auth.json"))
+    ? { account: { type: "chatgpt", email: "someone@example.com", planType: "plus", workspaceName: null }, userId: "u1", requiresOpenaiAuth: true }
+    : { account: null, userId: null, requiresOpenaiAuth: true }),
+  "model/list": () => ({ data: [
+    { id: "gpt-fake-big", model: "gpt-fake-big", displayName: "GPT Fake Big", description: "The big one.", hidden: false, isDefault: true },
+    { id: "gpt-fake-hidden", model: "gpt-fake-hidden", displayName: "Hidden", description: "", hidden: true, isDefault: false },
+    { id: "gpt-fake-small", model: "gpt-fake-small", displayName: "GPT Fake Small", description: "The small one.", hidden: false, isDefault: false },
+  ], nextCursor: null }),
 };
 
 let buf = "";

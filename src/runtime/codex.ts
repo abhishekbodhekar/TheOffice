@@ -10,12 +10,14 @@
 //   - the sandbox lets the employee write only in its working copy and its own folder.
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
+import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { sessionEnv } from "./claude.ts";
 import { CodexRpc } from "./codex-rpc.ts";
 import { codexBin, isLoggedIn, prepareCodexHome, sandboxProblem } from "./codex-home.ts";
+import { STARTER_DIR } from "../skills.ts";
 import type { Runtime, RuntimeEvent, TurnOutcome, TurnRequest } from "./types.ts";
 
 const CLIENT = path.join(path.dirname(fileURLToPath(import.meta.url)), "bridge-client.mjs");
@@ -34,6 +36,24 @@ export function codexServers(servers: Record<string, Record<string, unknown>>): 
     else if (typeof s.url === "string") out[name] = { url: s.url, ...(s.headers ? { http_headers: s.headers } : {}) };
   }
   return out;
+}
+
+const hasSkill = (dir: string, name: string) => fs.existsSync(path.join(dir, name, "SKILL.md"));
+const folders = (dir: string) => { try { return fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name); } catch { return []; } };
+
+/**
+ * The office's skills for a Codex turn. Codex reads them where they are kept (the starters beside the code, the
+ * owner's own in the data folder), not from Claude Code's folder, which no employee may read. Left off: the ones
+ * switched off for this employee; a starter the owner's own skill of that name replaces; and Codex's own bundled
+ * skills, which sit in codex-home where no employee may read.
+ */
+export function codexSkills(skillsOff: string[], home: string, ownDir: string, starterDir = STARTER_DIR): { roots: string[]; off: string } {
+  const roots = [starterDir, ownDir].filter((d) => fs.existsSync(d));
+  const off: string[] = skillsOff.map((n) => `{name=${JSON.stringify(n)},enabled=false}`);
+  for (const n of folders(starterDir)) if (hasSkill(starterDir, n) && hasSkill(ownDir, n)) off.push(`{path=${JSON.stringify(path.join(starterDir, n, "SKILL.md"))},enabled=false}`);
+  const bundled = path.join(home, "skills", ".system");
+  for (const n of folders(bundled)) if (hasSkill(bundled, n)) off.push(`{path=${JSON.stringify(path.join(bundled, n, "SKILL.md"))},enabled=false}`);
+  return { roots, off: `skills.config=[${off.join(",")}]` };
 }
 
 const deny = (reason: string) => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } });
@@ -89,7 +109,9 @@ export class CodexRuntime implements Runtime {
     this.live.set(req.employeeId, { key, req });
     Object.assign(env, { CODEX_HOME: home, OFFICE_BRIDGE_URL: this.bridgeUrl, OFFICE_BRIDGE_KEY: key });
     let stderrTail = "";
-    const child = spawn(bin, ["app-server"], { cwd: req.cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
+    // The owner's own skills are in the data folder, beside claude-home.
+    const skills = codexSkills(req.skillsOff, home, path.join(path.dirname(req.configDir), "skills"));
+    const child = spawn(bin, ["app-server", "-c", skills.off], { cwd: req.cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
     child.stderr!.on("data", (d) => { stderrTail = (stderrTail + String(d)).slice(-2000); });
     if (child.pid) emit({ type: "spawned", pid: child.pid });
     const rpc = new CodexRpc(child);
@@ -205,6 +227,7 @@ export class CodexRuntime implements Runtime {
     try {
       await rpc.request("initialize", { clientInfo: { name: "the-office", version: "1" }, capabilities: { experimentalApi: true } }, 60_000);
       rpc.notify("initialized");
+      if (skills.roots.length) await rpc.request("skills/extraRoots/set", { extraRoots: skills.roots }, 60_000);
       const model = codexModel(req.model);
       const writable = [req.cwd, ...req.extraDirs];
       const servers = codexServers(req.servers);
@@ -221,6 +244,8 @@ export class CodexRuntime implements Runtime {
           // login, keys and colleagues' folders out of reach the same way for both engines.
           sandbox_workspace_write: { writable_roots: writable, network_access: true },
           web_search: "disabled",
+          // Codex reads a project's AGENTS.md; a project written for Claude employees has a CLAUDE.md instead.
+          project_doc_fallback_filenames: ["CLAUDE.md"],
           ...(Object.keys(servers).length ? { mcp_servers: servers } : {}),
         },
       };

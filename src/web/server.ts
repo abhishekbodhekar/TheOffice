@@ -24,6 +24,8 @@ import { pidStarted } from "../engine/proc.ts";
 import { backup, readSummary, summaryFile } from "../backup.ts";
 import { askedBackup } from "../backup-asked.ts";
 import type { TerminalRuntime } from "../runtime/terminal.ts";
+import { codexModels, codexStatus } from "../runtime/codex-info.ts";
+import { codexBin, sandboxProblem } from "../runtime/codex-home.ts";
 import type { Attachment, Employee, OfficeSettings, RecordEvent, Schedule } from "../types.ts";
 
 const COOKIE = "office_session";
@@ -80,6 +82,8 @@ export interface WebOptions {
   terminals?: TerminalRuntime;
   /** How often to look for changes made by another program (the `office` command). Default: every second. */
   outsideCheckMs?: number;
+  /** Where the Codex program is, and why its sandbox cannot run (tests give their own). */
+  codex?: { bin: () => string | null; sandbox: () => string | null };
 }
 
 export class WebServer {
@@ -441,12 +445,17 @@ export class WebServer {
     R("POST", "/api/employees", ({ body }) => {
       if (!String(body.name ?? "").trim() || !String(body.role ?? "").trim()) bad("a name and a role are needed");
       if (body.isFloorManager) bad("there is one floor manager, Michael; another cannot be created");
-      if (body.runtime === "sdk" && !hasToken()) bad(NEEDS_TOKEN);
+      if (body.engine !== undefined && body.engine !== "claude" && body.engine !== "codex") bad("engine is claude or codex");
+      const codex = body.engine === "codex";
+      if (!codex && body.runtime === "sdk" && !hasToken()) bad(NEEDS_TOKEN);
       const e = store.addEmployee({
         name: String(body.name).trim(), role: String(body.role).trim(), instructions: String(body.instructions ?? ""),
-        model: body.model || undefined, reportsTo: body.reportsTo || "owner", project: body.project || null,
-        runtime: body.runtime === "sdk" ? "sdk" : "terminal",
+        // No model on Codex: Codex's own default, not the office's Claude one.
+        model: body.model || (codex ? "" : undefined), reportsTo: body.reportsTo || "owner", project: body.project || null,
+        // A Codex employee runs in the background for now; its terminal comes later.
+        runtime: codex || body.runtime === "sdk" ? "sdk" : "terminal",
         permissions: ["ask", "auto", "all"].includes(body.permissions) ? body.permissions : undefined,
+        ...(codex ? { engine: "codex" as const } : {}),
       });
       const budget = Number(body.tokensPerDay);
       if (body.tokensPerDay !== undefined && body.tokensPerDay !== "" && Number.isFinite(budget) && budget >= 0) return this.view(store.updateEmployee(e.id, { tokensPerDay: budget }));
@@ -460,7 +469,10 @@ export class WebServer {
         if (typeof body[k] === "string") (change as Record<string, unknown>)[k] = body[k];
       }
       if ("project" in body) change.project = body.project || null;
-      if ("runtime" in body) {
+      // The engine is set at hire: naming another one is refused by the store.
+      if ("engine" in body) change.engine = body.engine === "codex" ? "codex" : body.engine === "claude" ? undefined : bad("engine is claude or codex");
+      if ("runtime" in body && e.engine === "codex" && body.runtime !== (e.runtime ?? "sdk")) bad("a Codex employee runs in the background for now");
+      else if ("runtime" in body) {
         if (body.runtime !== "sdk" && body.runtime !== "terminal") bad("runtime is sdk or terminal");
         if (body.runtime === "sdk" && !hasToken()) bad(NEEDS_TOKEN);
         change.runtime = body.runtime;
@@ -657,6 +669,14 @@ export class WebServer {
 
     // Skills: the starters that came with the office and the owner's own. Changed here, then copied to Claude Code's folder.
     const skillsView = () => ({ skills: listSkills(store) });
+    // The office's Codex: installed, its sandbox, its login (the plan only), and the models it offers.
+    const codex = this.opts.codex ?? { bin: codexBin, sandbox: () => sandboxProblem() };
+    R("GET", "/api/codex", () => codexStatus(store.codexHome(), codex.bin(), codex.sandbox));
+    R("GET", "/api/codex/models", async () => {
+      try { return { models: await codexModels(store.codexHome(), codex.bin()), problem: null }; }
+      catch (e) { return { models: [], problem: String((e as Error)?.message ?? e).slice(0, 300) }; }
+    });
+
     R("GET", "/api/skills", skillsView);
     R("PUT", "/api/skills/:name", ({ params, body }) => {
       const name = params[0]!;

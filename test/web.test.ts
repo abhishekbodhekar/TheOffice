@@ -8,19 +8,20 @@ import { WebSocket } from "ws";
 import { Store } from "../src/store/store.ts";
 import { Engine } from "../src/engine/engine.ts";
 import { FakeRuntime } from "../src/runtime/fake.ts";
-import { WebServer } from "../src/web/server.ts";
+import { WebServer, type WebOptions } from "../src/web/server.ts";
+import { fileURLToPath } from "node:url";
 import type { Procs } from "../src/engine/proc.ts";
 
 const noProcs: Procs = { pidStarted: () => null, killGroup: () => false };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function office(step?: ConstructorParameters<typeof FakeRuntime>[0]) {
+async function office(step?: ConstructorParameters<typeof FakeRuntime>[0], opts: WebOptions = {}) {
   const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "office-web-")));
   store.init();
   const rt = new FakeRuntime(step);
   let web!: WebServer;
   const engine = new Engine(store, rt, { procs: noProcs, pollMs: 10, onEvent: (id, ev) => web.onRecord(id, ev) });
-  web = new WebServer(store, engine, { port: 0, outsideCheckMs: 40 });
+  web = new WebServer(store, engine, { port: 0, outsideCheckMs: 40, ...opts });
   web.auth.setOwner("abhi", "correct horse");
   const at = await web.listen();
   const base = `http://127.0.0.1:${at.port}`;
@@ -334,5 +335,46 @@ test("hardening: a bad address, an unreadable file, an SVG, a climbing session i
   fs.writeFileSync(o.store.p("messages", "m-broken.json"), "{ not json");
   assert.equal((await o.api("GET", "/api/feed")).status, 200);
   assert.equal((await o.api("GET", "/api/floor")).status, 200);
+  await o.stop();
+});
+
+test("Codex from the browser: hire on Codex, its engine fixed after, the models it offers, and whether the office's Codex is ready", async () => {
+  const fake = path.join(path.dirname(fileURLToPath(import.meta.url)), "fake-codex.mjs");
+  fs.chmodSync(fake, 0o755);
+  let problem: string | null = null;
+  const o = await office(undefined, { codex: { bin: () => fake, sandbox: () => problem } });
+  await o.login();
+
+  // Not logged in yet: the status says so and gives the command to run.
+  let st = (await o.api("GET", "/api/codex")).body;
+  assert.deepEqual([st.installed, st.version, st.loggedIn, st.plan, st.sandbox, st.problem], [true, "0.0.1-fake", false, null, null, null]);
+  assert.equal(st.loginCommand, `CODEX_HOME=${o.store.codexHome()} ${fake} login --device-auth`);
+  fs.writeFileSync(path.join(o.store.codexHome(), "auth.json"), "{}");
+  problem = "no bubblewrap";
+  st = (await o.api("GET", "/api/codex")).body;
+  assert.deepEqual([st.loggedIn, st.plan, st.sandbox], [true, "plus", "no bubblewrap"]);
+  assert.ok(!JSON.stringify(st).includes("@"), "the login's email is never shown");
+
+  // The models: hidden ones left out, Codex's default first.
+  const models = (await o.api("GET", "/api/codex/models")).body;
+  assert.deepEqual(models.models.map((m: any) => [m.model, m.isDefault]), [["gpt-fake-big", true], ["gpt-fake-small", false]]);
+
+  // Hire on Codex: in the background, no Claude token needed.
+  const r = await o.api("POST", "/api/employees", { name: "Oscar", role: "Accountant", engine: "codex", model: "gpt-fake-small", runtime: "terminal" });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual([r.body.engine, r.body.runtime, r.body.model], ["codex", "sdk", "gpt-fake-small"]);
+  assert.equal((await o.api("POST", "/api/employees", { name: "X", role: "r", engine: "gpt" })).status, 400);
+  assert.equal((await o.api("POST", "/api/employees", { name: "Nora", role: "r", engine: "codex" })).body.model, "", "no model: Codex's own default");
+
+  // The engine is fixed after hire, both ways; naming the same one is fine; a Codex employee has no terminal yet.
+  const id = r.body.id;
+  const toClaude = await o.api("PATCH", `/api/employees/${id}`, { engine: "claude" });
+  assert.equal(toClaude.status, 400);
+  assert.match(toClaude.body.error, /set at hire/);
+  assert.equal((await o.api("PATCH", `/api/employees/${id}`, { engine: "codex", model: "gpt-fake-big" })).status, 200);
+  assert.equal((await o.api("PATCH", `/api/employees/${id}`, { runtime: "terminal" })).status, 400);
+  const pam = (await o.api("POST", "/api/employees", { name: "Pam", role: "r" })).body;
+  assert.equal(pam.engine, undefined);
+  assert.match((await o.api("PATCH", `/api/employees/${pam.id}`, { engine: "codex" })).body.error, /set at hire/);
   await o.stop();
 });
