@@ -187,7 +187,9 @@ made before this change, employees keep the way they ran; after updating, run `/
   reviewer closes it (`review_close`): accepting needs what was read and what was run, sending back names what to fix,
   and the author is told. A `git push` to `main` or `master` of commits that no accepted review covers is a question
   to you, at every permission level; a rebased copy of a reviewed commit still counts as reviewed. The records are in
-  `reviews.json` in the data folder. Merge commits and merges into main made without a push are not checked.
+  `reviews.json` in the data folder. Merge commits and merges into main made without a push are not checked, nor a
+  push hidden from the text (`sh -c "git push ..."`) or a bare `git push` from a branch whose upstream is main. A
+  squash merge makes a new change, so it is asked about until reviewed.
 - **Notes upkeep.** `handoff.md` keeps its newest 12 sections and `memory.md` stays under 48 KB. What is taken
   out moves, word for word, to `handoff-archive.md` and `memory-archive.md` beside it; the Rules section never
   moves. Employees search notes and archives with the `memory_search` tool.
