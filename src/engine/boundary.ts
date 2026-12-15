@@ -131,7 +131,7 @@ export function boundary(store: Store, emp: Employee, tool: string, input: Recor
   if (/(^|[;&|\n(]\s*)(env|printenv)\s*($|[;&|\n)>])/.test(cmd)) return { kind: "ask", why: "printing every environment variable" };
   // A colleague's folder or working copy named in a command: asked about only when the command could write there.
   const others = store.employees().filter((e) => e.id !== emp.id).map((e) => e.id);
-  const theirs = others.length ? new RegExp(`/(employees|trees)/(${others.map((id) => id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(/|\\s|$|["'])`) : null;
+  const theirs = others.length ? new RegExp(`/(employees|trees)/(${others.map((id) => id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(/|\\s|$|["';&|)])`) : null;
   if (theirs?.test(cmd) && colleagueWrite(cmd, theirs)) {
     return { kind: "ask", why: "a command that may change another employee's folder or working copy" };
   }
@@ -140,8 +140,36 @@ export function boundary(store: Store, emp: Employee, tool: string, input: Recor
 
 /** Commands that change every path they are given. */
 const CHANGES_ITS_PATHS = new Set([
-  "rm", "rmdir", "unlink", "shred", "touch", "mkdir", "chmod", "chown", "chgrp", "truncate", "tee", "mv", "dd", "tar", "unzip", "patch", "mkfifo",
+  "rm", "rmdir", "unlink", "shred", "touch", "mkdir", "chmod", "chown", "chgrp", "truncate", "tee", "mv", "tar", "unzip", "patch", "mkfifo",
+  "ed", "ex",
 ]);
+/** Options whose value is a file or folder the command writes to (sort -o, gcc -o, --output=...). */
+const OUT_FLAGS = new Set(["-o", "--output", "--output-document", "--output-file", "--output-dir", "--outdir", "--out-dir", "--out", "--directory-prefix", "--append-output", "--log-file"]);
+/** The same, for options only these commands use that way. */
+const OUT_FLAGS_OF: Record<string, string[]> = {
+  curl: ["-D", "--dump-header", "-c", "--cookie-jar", "--trace", "--trace-ascii", "--stderr"],
+  wget: ["-O", "-P", "-a"],
+};
+/** Where a command writes through its options: the values of output options, and dd's of=. */
+function outputs(cmdWord: string, words: string[], all: string[]): string[] {
+  const out: string[] = [];
+  // A reader's -o means something else (grep -o, ls -o); sort is the reader that writes with it.
+  const generic = !READ_ONLY.includes(cmdWord) || cmdWord === "sort";
+  const extra = OUT_FLAGS_OF[cmdWord] ?? [];
+  const isOut = (f: string) => (generic && OUT_FLAGS.has(f)) || extra.includes(f);
+  for (let k = 1; k < words.length; k++) {
+    const w = words[k]!;
+    const eq = w.indexOf("=");
+    if (w.startsWith("--") && eq > 0 && isOut(w.slice(0, eq))) out.push(w.slice(eq + 1));
+    else if (isOut(w)) out.push(words[k + 1] ?? "");
+    else if (/^-[a-zA-Z]\S/.test(w) && !w.startsWith("--") && isOut(w.slice(0, 2))) out.push(w.slice(2)); // -ofile
+  }
+  if (cmdWord === "dd") for (const w of all) if (w.startsWith("of=")) out.push(w.slice(3)); // of= looks like NAME=value
+  return out.filter((t) => t && t !== "-" && !t.startsWith("/dev/"));
+}
+/** awk editing its files in place (gawk -i inplace). */
+const awkInPlace = (words: string[]) =>
+  words.some((w, k) => w === "-iinplace" || w === "--include=inplace" || ((w === "-i" || w === "--include") && words[k + 1] === "inplace"));
 /** Commands that write only to their last path: reading a colleague's file into your own place is fine. */
 const WRITES_TO_LAST = new Set(["cp", "ln", "rsync", "install", "scp"]);
 /** git commands that only read. */
@@ -161,13 +189,20 @@ const PREFIXES = /^(if|then|else|elif|do|while|until|!|time|sudo|nohup|exec|env|
  * colleague's program or script, `source`, read-only git, and copying or linking FROM their folder are not writes.
  * A write is: output sent into their folder; a command that changes its paths (rm, mv, touch, sed -i...) naming
  * theirs; cp/ln/rsync whose destination is theirs; git run in their working copy that is not a read; find that
- * deletes or runs something; and, after `cd` into their folder, anything but reading.
+ * deletes or runs something; output options aimed there (sort -o, curl -o, wget -O/-P, dd of=); awk -i inplace;
+ * and, after `cd` into their folder, anything but reading. A variable set earlier on the line to their path counts as that path.
  */
 export function colleagueWrite(cmd: string, theirs: RegExp): boolean {
   const { shape, bodies } = shapeOf(cmd);
   let there = false; // the line has moved into their folder
+  // Variables set earlier on the line to a path in their folder (D=/…/their-id; rm -rf $D/x): used later, they are that path.
+  const vars = new Map<string, string>();
   for (const raw of shape.split(/&&|\|\||[;|\n]/)) {
-    const part = raw.trim();
+    const part = vars.size ? raw.trim().replace(/\$\{(\w+)\}|\$(\w+)/g, (m, a?: string, b?: string) => vars.get((a ?? b)!) ?? m) : raw.trim();
+    for (const m of part.matchAll(/(?:^|\s)([A-Za-z_]\w*)=("[^"]*"|'[^']*'|[^\s"']*)/g)) {
+      const value = m[2]!.replace(/^["']|["']$/g, "");
+      if (theirs.test(`${value} `)) vars.set(m[1]!, value); else vars.delete(m[1]!);
+    }
     // Output sent into their folder changes it, whatever the command. Inside it, so does output to a relative path.
     for (const m of part.replace(/\d?>>?\s*\/dev\/null|\d?>&\d/g, " ").matchAll(/(?<![0-9&])>>?\s*["']?([^\s"']*)/g)) {
       const to = m[1] ?? "";
@@ -195,10 +230,12 @@ export function colleagueWrite(cmd: string, theirs: RegExp): boolean {
       if (there ? WRITE_CODE.test(code) : code.split("\n").some((l) => theirs.test(l) && WRITE_CODE.test(l))) return true;
       continue;
     }
-    const reads = (READ_ONLY.includes(cmdWord) && cmdWord !== "find") || ["for", "done", "export", "source", ".", "set", "echo", "printf"].includes(cmdWord) ||
+    const reads = (READ_ONLY.includes(cmdWord) && cmdWord !== "find" && !(cmdWord === "awk" && awkInPlace(words))) || ["for", "done", "export", "source", ".", "set", "echo", "printf"].includes(cmdWord) ||
       (cmdWord === "sed" && !words.some((w) => /^-[a-zA-Z]*i/.test(w) || w.startsWith("--in-place"))) ||
       (cmdWord === "find" && !words.some((w) => /^-(delete|exec|execdir|ok|okdir|fprint\w*)$/.test(w)));
     const git = cmdWord === "git" ? gitParts(words) : null;
+    // Written through an option (sort -o, curl -o, wget -O/-P, dd of=): to their path, or to a relative one once inside.
+    if (outputs(cmdWord, words, rest.split(/\s+/)).some((t) => theirs.test(`${t} `) || (there && !/^[/~$]/.test(t)))) return true;
     if (there) {
       // Inside their folder every relative path is theirs: only reading is not asked about.
       if (reads) continue;
@@ -216,6 +253,7 @@ export function colleagueWrite(cmd: string, theirs: RegExp): boolean {
       continue;
     }
     if ((cmdWord === "sed" || cmdWord === "perl") && words.some((w) => /^-[a-zA-Z]*i/.test(w) || w.startsWith("--in-place"))) return true;
+    if ((cmdWord === "awk" || cmdWord === "gawk") && awkInPlace(words)) return true;
     if (cmdWord === "find" && !reads) return true;
     if (CHANGES_ITS_PATHS.has(cmdWord)) return true;
     if (WRITES_TO_LAST.has(cmdWord)) {

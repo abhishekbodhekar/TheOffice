@@ -151,7 +151,46 @@ test("a colleague's folder: reading, running their tools and linking to their fi
     `npm install --prefix ${tree} left-pad`,
     `python3 -c "open('${theirs}/x.txt','w').write('hi')"`,
     `tar -xzf a.tgz -C ${tree}`,
+    // Found in review, 15 Dec 2026: writes through an option, in place, or through a variable.
+    `curl -sL -o ${theirs}/x.zip https://example.com/x.zip`,
+    `curl -sL --output=${theirs}/x.zip https://example.com/x.zip`,
+    `curl -s -D ${theirs}/headers.txt https://example.com/`,
+    `wget -O ${theirs}/x.zip https://example.com/x.zip`,
+    `wget -q -P ${theirs}/downloads https://example.com/x.zip`,
+    `sort -o ${theirs}/list.txt ${mine}/list.txt`,
+    `sort ${mine}/a -o${theirs}/list.txt`,
+    `awk -i inplace '{print}' ${theirs}/notes.md`,
+    `gawk -i inplace '{print}' ${theirs}/notes.md`,
+    `cd ${theirs} && awk -i inplace '{print}' notes.md`,
+    `D=${tree}; rm -rf $D/x`,
+    `D="${theirs}/work"; cd /tmp && mv a "\${D}/a"`,
+    `D=${tree}; cd $D && touch x`,
+    `dd if=/dev/zero of=${theirs}/big bs=1M count=1`,
+    `cd ${tree} && dd if=/dev/zero of=big bs=1M count=1`,
+    `ed ${theirs}/notes.md`,
+    `install -D ${mine}/a ${tree}/bin/a`,
+    `rsync -a ${mine}/ ${tree}/`,
+    `tee -a ${theirs}/log.txt < ${mine}/x`,
+    `git -C ${tree} apply ${mine}/fix.patch`,
+    `git -C ${tree} restore .`,
+    `git -C ${tree} clean -fdx`,
+    `git -C ${tree} reset --hard HEAD~1`,
+    `git -C ${tree} checkout -- src`,
   ]) assert.equal(k(c), "ask", c);
+  // Reading stays free, through a variable too; and copying out of their folder, or writing to your own.
+  for (const c of [
+    `cat ${theirs}/notes.md`,
+    `git -C ${tree} log --oneline -5`,
+    `cp ${theirs}/notes.md ${mine}/notes.md`,
+    `D=${theirs}; cat $D/notes.md && grep -c x "\${D}/a.txt"`,
+    `D=${tree}; git -C $D log -3 && cp $D/a ${mine}/a`,
+    `sort -o ${mine}/sorted.txt ${theirs}/list.txt`,
+    `curl -s -o ${mine}/x.zip https://example.com/x.zip && ls ${theirs}`,
+    `dd if=${theirs}/big of=${mine}/big bs=1M count=1`,
+    `grep -o "x" ${theirs}/notes.md`,
+    `awk '{print $1}' ${theirs}/notes.md`,
+    `D=${theirs}; D=${mine}; rm -rf $D/x`,
+  ]) assert.equal(k(c), "pass", c);
   // Moving back out of their folder ends it.
   assert.equal(k(`cd ${tree} && ls && cd ${mine} && npm test`), "pass");
 });
