@@ -10,6 +10,8 @@ import type {
 export const FORMAT_VERSION = 1;
 /** Record file used until a new session's id is known; then renamed to that id. */
 const NEW_SESSION = "_new";
+/** Breaks ties between queue items written in the same millisecond, so they keep the order they came in. */
+let queueSeq = 0;
 
 const DEFAULT_SETTINGS: OfficeSettings = {
   formatVersion: FORMAT_VERSION,
@@ -326,7 +328,7 @@ export class Store {
     if (!this.employee(id)) throw new Error(`no such employee: ${id}`);
     const q: QueueItem = {
       id: item.id ?? newId("m"), source: item.source, from: item.from, text: item.text,
-      attachments: item.attachments ?? [], time: nowIso(),
+      attachments: item.attachments ?? [], time: nowIso(), seq: ++queueSeq,
       ...(item.message ? { message: item.message } : {}),
       ...(item.quiet ? { quiet: true } : {}),
     };
@@ -345,7 +347,7 @@ export class Store {
       if (!n.endsWith(".json")) continue;
       try { items.push(readJson<QueueItem>(path.join(dir, n), null as never)); } catch { /* damaged: skip */ }
     }
-    return items.filter(Boolean).sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : a.id.localeCompare(b.id)));
+    return items.filter(Boolean).sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : (a.seq ?? 0) - (b.seq ?? 0) || a.id.localeCompare(b.id)));
   }
 
   /** How many items wait that will start a turn. A quiet notice is not counted: it waits for the next wake. */

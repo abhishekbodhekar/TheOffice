@@ -188,6 +188,8 @@ export interface QueueItem {
   text: string;
   attachments: Attachment[];
   time: string;
+  /** Order among items queued in the same millisecond by this process. Older items have none. */
+  seq?: number;
   /** Does not start a turn by itself: it is read at the employee's next wake, whatever causes that. */
   quiet?: boolean;
 }
