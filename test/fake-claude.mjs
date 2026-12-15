@@ -55,6 +55,9 @@ async function prompt(text) {
   }
   // /model answers with one line and no reply, as Claude Code does.
   if (text.startsWith("/model ")) { line({ type: "user", message: { role: "user", content: `<local-command-stdout>Set model to \`${text.slice(7).trim()}\` and saved as your default for new sessions</local-command-stdout>` } }); return; }
+  // /redraw draws a line over again in place, as Claude Code's spinner does; /size says the terminal's size.
+  if (text.startsWith("/redraw")) { process.stdout.write("spinner 1\x1b[1G\x1b[2Kspinner 2\x1b[1G\x1b[2Kdone ⏺ ok\r\n> "); return; }
+  if (text.startsWith("/size")) { process.stdout.write(`size ${process.stdout.columns}x${process.stdout.rows}\r\n> `); return; }
   if (text.startsWith("/mode ")) { mode = text.slice(6).trim(); return; }
   // /clear begins another session at once; its transcript is written with its first prompt, as in the real one.
   if (text.startsWith("/clear")) { sessionId = crypto.randomUUID(); hook("SessionStart", { source: "clear" }); return; }

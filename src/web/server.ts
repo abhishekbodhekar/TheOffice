@@ -130,8 +130,10 @@ export class WebServer {
   }
 
   /**
-   * One browser's view of an employee's terminal. Server to browser: what the terminal prints, as text.
-   * Browser to server: {type:"input",data}, {type:"resize",cols,rows}.
+   * One browser's view of an employee's terminal. Server to browser: {type:"open",snapshot,cols,rows,yours} with the
+   * screen as it is, then {type:"data",data} as the terminal prints and {type:"size",cols,rows,yours} when its size
+   * changes; `yours` says whether this view sets the size. Browser to server: {type:"input",data} and
+   * {type:"resize",cols,rows,claim}; a view that does not set the size is answered with the size it has, unless it claims it.
    */
   private serveTerminal(ws: WebSocket, employeeId: string): void {
     const terms = this.opts.terminals;
@@ -140,8 +142,12 @@ export class WebServer {
     let timer: NodeJS.Timeout | null = null;
     const connect = () => {
       if (view || !terms) return;
-      view = terms.attach(employeeId, (data) => send({ type: "data", data }));
-      if (view) send({ type: "open", snapshot: view.snapshot, cols: view.cols, rows: view.rows });
+      view = terms.attach(employeeId, {
+        open: (snapshot, cols, rows, yours) => send({ type: "open", snapshot, cols, rows, yours }),
+        data: (data) => send({ type: "data", data }),
+        size: (cols, rows, yours) => send({ type: "size", cols, rows, yours }),
+      });
+      if (view && timer) { clearInterval(timer); timer = null; }
     };
     connect();
     if (!view) {
@@ -149,11 +155,11 @@ export class WebServer {
       timer = setInterval(connect, 1500); // it may be starting
     }
     ws.on("message", (raw) => {
-      let m: { type?: string; data?: string; cols?: number; rows?: number; redraw?: boolean };
+      let m: { type?: string; data?: string; cols?: number; rows?: number; claim?: boolean };
       try { m = JSON.parse(String(raw)); } catch { return; }
       if (!terms || !view) return;
       if (m.type === "input" && typeof m.data === "string" && m.data.length < 100_000) terms.input(employeeId, m.data);
-      else if (m.type === "resize" && Number.isFinite(m.cols) && Number.isFinite(m.rows)) terms.resize(employeeId, m.cols!, m.rows!, Boolean(m.redraw));
+      else if (m.type === "resize" && Number.isFinite(m.cols) && Number.isFinite(m.rows)) view.resize(m.cols!, m.rows!, m.claim === true);
     });
     const end = () => { if (timer) clearInterval(timer); view?.detach(); view = null; };
     ws.on("close", end);

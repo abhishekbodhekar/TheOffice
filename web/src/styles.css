@@ -521,6 +521,9 @@ td button { padding: 1px 8px; }
 .term-bar .muted { color: #8b909b; overflow: hidden; text-overflow: ellipsis; }
 .term-box { flex: 1; min-height: 0; padding: 6px 0 0 8px; overflow: hidden; touch-action: none; overscroll-behavior: contain; }
 .term-box .xterm { height: 100%; }
+/* Drawn at another view's size: it may be larger than this box, so it can be scrolled. */
+.term-box.guest { overflow: auto; }
+.term-box.guest .xterm { height: auto; }
 /* Keys a phone keyboard lacks. Shown where the main pointer is a finger. */
 .term-keys { display: none; flex: none; gap: 6px; padding: 6px 8px; overflow-x: auto; background: #171a20; -webkit-overflow-scrolling: touch; }
 .term-keys button { flex: none; min-width: 44px; height: 36px; padding: 0 10px; font: 600 13px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #d7dae0; background: #262b36; border: 1px solid #353b48; border-radius: 8px; touch-action: manipulation; }

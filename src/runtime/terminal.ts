@@ -62,9 +62,13 @@ interface Term {
   started: Promise<void>;
   markStarted: () => void;
   turn: Turn | null;
-  /** The last part of what the terminal printed, for someone who opens the view later. */
-  buffer: string;
-  viewers: Set<(data: string) => void>;
+  /** A copy of the terminal's screen, kept at its real size: what someone who opens the view later is shown. */
+  screen: Screen;
+  /** The last few thousand characters the terminal printed, to explain a failure. */
+  lastOut: string;
+  viewers: Set<Viewer>;
+  /** The view whose size the terminal has. The other views draw at that size. */
+  owner: Viewer | null;
   cols: number;
   rows: number;
   tail: { file: string; pos: number; rest: string; counted: Set<string> };
@@ -74,7 +78,56 @@ interface Term {
   skipBoundary: boolean;
 }
 
-const BUFFER_CHARS = 200_000;
+const LAST_OUT_CHARS = 4000;
+
+/** Someone watching a terminal in the browser. */
+export interface Viewer {
+  /** The screen as it is now, then everything printed after it. */
+  open(snapshot: string, cols: number, rows: number, yours: boolean): void;
+  data(data: string): void;
+  /** The terminal's size changed, or which view sets it. */
+  size(cols: number, rows: number, yours: boolean): void;
+}
+
+/** The part of @xterm/headless and its serialize add-on this file uses. */
+interface Screen {
+  write(data: string, done?: () => void): void;
+  resize(cols: number, rows: number): void;
+  dispose(): void;
+  /** Everything on the screen and in the lines above it, as text a terminal can be given to show the same. */
+  serialize(): string;
+}
+
+/**
+ * A screen kept by the server, so a view opened later gets the screen as it is, not a replay of old output
+ * drawn at other sizes. Symbol widths are Unicode 11's, as Claude Code counts them and the browser is set to.
+ */
+function newScreen(cols: number, rows: number): Screen {
+  const require = createRequire(import.meta.url);
+  const { Terminal } = require("@xterm/headless") as { Terminal: new (o: object) => HeadlessTerm };
+  const { SerializeAddon } = require("@xterm/addon-serialize") as { SerializeAddon: new () => { serialize(o?: object): string } };
+  const { Unicode11Addon } = require("@xterm/addon-unicode11") as { Unicode11Addon: new () => object };
+  const term = new Terminal({ cols, rows, scrollback: SCREEN_SCROLLBACK, allowProposedApi: true });
+  const ser = new SerializeAddon();
+  term.loadAddon(ser);
+  term.loadAddon(new Unicode11Addon());
+  term.unicode.activeVersion = "11";
+  return {
+    write: (d, done) => term.write(d, done),
+    resize: (c, r) => term.resize(c, r),
+    dispose: () => term.dispose(),
+    serialize: () => ser.serialize(),
+  };
+}
+interface HeadlessTerm {
+  write(d: string, cb?: () => void): void;
+  resize(c: number, r: number): void;
+  dispose(): void;
+  loadAddon(a: object): void;
+  unicode: { activeVersion: string };
+}
+/** Lines kept above the screen for a view opened later; the browser keeps 5000 of its own once open. */
+const SCREEN_SCROLLBACK = 2000;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
@@ -484,14 +537,13 @@ export class TerminalRuntime implements Runtime {
     const t: Term = {
       id, spec, launchKey: this.launchKey(spec), asking: new Set(), liveModel: null, pty,
       liveMode: spec.permissions === "all" && !AS_ROOT ? "bypassPermissions" : spec.permissions === "auto" ? "auto" : "acceptEdits", sessionId, fresh: !spec.resume, busy: false, exited: false,
-      started, markStarted, turn: null, buffer: "", viewers: old?.viewers ?? new Set(), cols, rows,
+      started, markStarted, turn: null, screen: newScreen(cols, rows), lastOut: "", viewers: old?.viewers ?? new Set(),
+      owner: old?.owner ?? null, cols, rows,
       tail: { file, pos, rest: "", counted: new Set() }, waiters: [], spawnedAt: Date.now(), skipBoundary: false,
     };
+    if (old) old.screen.dispose();
     this.terms.set(id, t);
-    pty.onData((d) => {
-      t.buffer = (t.buffer + d).slice(-BUFFER_CHARS);
-      for (const v of t.viewers) v(d);
-    });
+    pty.onData((d) => this.print(t, d));
     pty.onExit((e) => {
       t.exited = true;
       for (const a of t.asking) a.abort();
@@ -502,16 +554,22 @@ export class TerminalRuntime implements Runtime {
       // A terminal that keeps dying at once is not started again in a tight circle.
       this.quickExits.set(id, quick ? { n: q.n + 1, until: Date.now() + Math.min(120_000, 5_000 * 2 ** q.n) } : { n: 0, until: 0 });
       const note = `\r\n\x1b[2m[The Office] This terminal session ended (exit code ${e.exitCode}). It is started again when the employee is next needed.\x1b[0m\r\n`;
-      t.buffer = (t.buffer + note).slice(-BUFFER_CHARS);
-      for (const v of t.viewers) v(note);
+      this.print(t, note);
       if (t.turn || t.busy) this.endTurn(t, { ok: false, error: `the terminal session ended (exit code ${e.exitCode})${this.screenTail(t)}` });
     });
     return t;
   }
 
+  /** What the terminal printed: onto its screen copy and to everyone watching. */
+  private print(t: Term, d: string): void {
+    t.lastOut = (t.lastOut + d).slice(-LAST_OUT_CHARS);
+    if (this.terms.get(t.id) === t) t.screen.write(d);
+    for (const v of t.viewers) v.data(d);
+  }
+
   /** The last readable lines of the terminal, to explain a failure. */
   private screenTail(t: Term): string {
-    const plain = t.buffer.slice(-4000).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\x1b\][^\x07]*\x07/g, "").replace(/\r/g, "\n");
+    const plain = t.lastOut.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\x1b\][^\x07]*\x07/g, "").replace(/\r/g, "\n");
     const lines = plain.split("\n").map((l) => l.trim()).filter((l) => l.length > 2).slice(-6);
     return lines.length ? `. Last on its screen: ${lines.join(" / ").slice(0, 500)}` : "";
   }
@@ -552,7 +610,7 @@ export class TerminalRuntime implements Runtime {
       if (this.closed) return;
       const want = new Set(specs.map((s) => s.employeeId));
       for (const t of this.terms.values()) {
-        if (!want.has(t.id) && !t.turn) { this.kill(t); this.terms.delete(t.id); }
+        if (!want.has(t.id) && !t.turn) { this.kill(t); this.terms.delete(t.id); t.screen.dispose(); }
       }
       for (const s of specs) {
         const t = this.terms.get(s.employeeId);
@@ -660,12 +718,45 @@ export class TerminalRuntime implements Runtime {
 
   // ---- what the browser's terminal view calls ----
 
-  /** Watch a terminal. Null when the employee has none running. */
-  attach(employeeId: string, onData: (data: string) => void): { snapshot: string; cols: number; rows: number; detach: () => void } | null {
+  /**
+   * Watch a terminal. Null when the employee has none running. The viewer is first given the screen as it is,
+   * then what is printed after it, in order. The first view sets the terminal's size; a later one draws at that
+   * size until it claims the size for itself (the owner typed or clicked there), or the view that set it closes.
+   */
+  attach(employeeId: string, viewer: Viewer): { resize: (cols: number, rows: number, claim: boolean) => void; detach: () => void } | null {
     const t = this.terms.get(employeeId);
     if (!t) return null;
-    t.viewers.add(onData);
-    return { snapshot: t.buffer, cols: t.cols, rows: t.rows, detach: () => { this.terms.get(employeeId)?.viewers.delete(onData); t.viewers.delete(onData); } };
+    // Until the screen copy has taken in everything printed so far, what comes is held back for this viewer.
+    let held: (() => void)[] | null = [];
+    const v: Viewer = {
+      open: () => {},
+      data: (d) => { if (held) held.push(() => viewer.data(d)); else viewer.data(d); },
+      size: (c, r, yours) => { if (held) held.push(() => viewer.size(c, r, yours)); else viewer.size(c, r, yours); },
+    };
+    t.viewers.add(v);
+    if (!t.owner || !t.viewers.has(t.owner)) t.owner = v;
+    t.screen.write("", () => {
+      const cur = this.terms.get(employeeId) ?? t;
+      let snapshot = "";
+      try { snapshot = cur.screen.serialize(); } catch { /* closed meanwhile: the view starts empty */ }
+      viewer.open(snapshot, cur.cols, cur.rows, cur.owner === v);
+      for (const f of held ?? []) f();
+      held = null;
+    });
+    const term = () => this.terms.get(employeeId) ?? t;
+    return {
+      resize: (cols, rows, claim) => this.resize(term(), v, cols, rows, claim),
+      detach: () => {
+        for (const x of new Set([t, term()])) {
+          x.viewers.delete(v);
+          if (x.owner === v) {
+            // The view that set the size has closed: the newest one left sets it now.
+            x.owner = [...x.viewers].at(-1) ?? null;
+            if (x.owner) x.owner.size(x.cols, x.rows, true);
+          }
+        }
+      },
+    };
   }
 
   input(employeeId: string, data: string): void {
@@ -673,18 +764,22 @@ export class TerminalRuntime implements Runtime {
     if (t && !t.exited) t.pty.write(data);
   }
 
-  /** Set the terminal's size. `redraw` makes Claude Code paint its whole screen again. */
-  resize(employeeId: string, cols: number, rows: number, redraw = false): void {
-    const t = this.terms.get(employeeId);
-    if (!t || t.exited) return;
+  /** A view asks for a size: it is taken from the view that owns the size, or one that claims it. */
+  private resize(t: Term, v: Viewer, cols: number, rows: number, claim: boolean): void {
+    if (!t.viewers.has(v)) return;
+    if (t.owner && t.owner !== v && t.viewers.has(t.owner) && !claim) { v.size(t.cols, t.rows, false); return; }
+    t.owner = v;
     const c = Math.max(40, Math.min(300, Math.floor(cols)));
     const r = Math.max(10, Math.min(120, Math.floor(rows)));
-    try {
-      if (redraw && c === t.cols && r === t.rows) t.pty.resize(c, r - 1);
-      t.pty.resize(c, r);
-      t.cols = c;
-      t.rows = r;
-    } catch { /* it ended meanwhile */ }
+    if ((c !== t.cols || r !== t.rows) && !t.exited) {
+      try {
+        t.pty.resize(c, r);
+        t.screen.resize(c, r);
+        t.cols = c;
+        t.rows = r;
+      } catch { /* it ended meanwhile */ }
+    }
+    for (const w of t.viewers) w.size(t.cols, t.rows, w === t.owner);
   }
 
   has(employeeId: string): boolean {

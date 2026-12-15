@@ -1,9 +1,12 @@
 // The live terminal of an employee that runs as a terminal: what Claude Code shows, and a keyboard into it.
 // The owner can type anything there, slash commands included. One socket per view; it reconnects by itself.
 // On a touch screen a row of keys stands in for the ones a phone keyboard does not have.
+// The server keeps a copy of the screen and sends it on opening. One view sets the terminal's size; another open
+// view draws at that size until the owner types or clicks in it, which makes it the one that sets the size.
 import { useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { Unicode11Addon } from "@xterm/addon-unicode11";
 import "@xterm/xterm/css/xterm.css";
 
 /** Keys a phone keyboard lacks, and what each sends to the terminal. */
@@ -25,6 +28,7 @@ export function TerminalView({ employee, name }: { employee: string; name: strin
   const sendKey = useRef<(data: string) => void>(() => {});
   const [state, setState] = useState<"connecting" | "open" | "closed">("connecting");
   const [reason, setReason] = useState("");
+  const [guest, setGuest] = useState(false);
 
   useEffect(() => {
     const el = box.current;
@@ -32,35 +36,54 @@ export function TerminalView({ employee, name }: { employee: string; name: strin
     const term = new Terminal({
       fontSize: 13, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace',
       cursorBlink: true, scrollback: 5000, theme: { background: "#0f1115", foreground: "#d7dae0" },
+      allowProposedApi: true, // for the Unicode 11 widths
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
+    // Symbol and emoji widths as Claude Code counts them; with the older default a line shifts after each one.
+    term.loadAddon(new Unicode11Addon());
+    term.unicode.activeVersion = "11";
     term.open(el);
     let ws: WebSocket | null = null;
     let dead = false;
     let retry = 0;
-    let first = true;
+    let mine = false; // this view sets the terminal's size
     const send = (m: Record<string, unknown>) => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m)); };
-    const sendSize = () => {
-      if (el.offsetWidth < 80 || el.offsetHeight < 40) return; // hidden: keep the size it has
-      try { fit.fit(); } catch { return; }
-      // The first size after opening also asks Claude Code to paint its whole screen again.
-      send({ type: "resize", cols: term.cols, rows: term.rows, redraw: first });
-      first = false;
+    /** Draw at the terminal's real size; the server says what it is. */
+    const apply = (cols: number, rows: number) => {
+      if (cols > 0 && rows > 0 && (cols !== term.cols || rows !== term.rows)) term.resize(cols, rows);
     };
+    const setMine = (yours: boolean) => { mine = yours; setGuest(!yours); };
+    /** Ask for the size that fits this view: as the view that sets it, or claiming it from another view. */
+    const sendSize = (claim = false) => {
+      if (el.offsetWidth < 80 || el.offsetHeight < 40) return; // hidden: keep the size it has
+      if (!mine && !claim) return;
+      const d = fit.proposeDimensions();
+      if (!d || !(d.cols > 0) || !(d.rows > 0)) return;
+      if (mine && d.cols === term.cols && d.rows === term.rows) return;
+      send({ type: "resize", cols: d.cols, rows: d.rows, claim });
+    };
+    const claim = () => { if (!mine) sendSize(true); };
     const connect = () => {
       if (dead) return;
       ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/term?employee=${encodeURIComponent(employee)}`);
       ws.onmessage = (msg) => {
-        let m: { type: string; data?: string; snapshot?: string; reason?: string };
+        let m: { type: string; data?: string; snapshot?: string; reason?: string; cols?: number; rows?: number; yours?: boolean };
         try { m = JSON.parse(String(msg.data)); } catch { return; }
         if (m.type === "open") {
           term.reset();
+          apply(m.cols ?? 0, m.rows ?? 0); // the copy of the screen is drawn at the size it was made at
           term.write(m.snapshot ?? "");
           setState("open");
-          first = true;
+          setMine(m.yours === true);
           sendSize();
         } else if (m.type === "data") term.write(m.data ?? "");
+        else if (m.type === "size") {
+          apply(m.cols ?? 0, m.rows ?? 0);
+          const was = mine;
+          setMine(m.yours === true);
+          if (mine && !was) sendSize(); // the view that set the size closed: fit this one
+        }
         else if (m.type === "closed") { setState("closed"); setReason(m.reason ?? ""); }
       };
       ws.onclose = () => {
@@ -70,8 +93,10 @@ export function TerminalView({ employee, name }: { employee: string; name: strin
       };
     };
     connect();
-    const typed = term.onData((d) => send({ type: "input", data: d }));
-    sendKey.current = (data) => send({ type: "input", data });
+    const typed = term.onData((d) => { claim(); send({ type: "input", data: d }); });
+    sendKey.current = (data) => { claim(); send({ type: "input", data }); };
+    const onPointer = () => claim();
+    el.addEventListener("pointerdown", onPointer, { capture: true });
     // Shift+Enter makes a new line in the prompt, as it does in Claude Code in a terminal of its own.
     // A browser terminal sends the same byte for Enter with and without Shift, so it is told apart here.
     term.attachCustomKeyEventHandler((ev) => {
@@ -117,6 +142,7 @@ export function TerminalView({ employee, name }: { employee: string; name: strin
       window.clearTimeout(retry);
       watch.disconnect();
       typed.dispose();
+      el.removeEventListener("pointerdown", onPointer, { capture: true });
       el.removeEventListener("touchstart", onTouchStart, { capture: true });
       el.removeEventListener("touchmove", onTouchMove, { capture: true });
       el.removeEventListener("touchend", onTouchEnd, { capture: true });
@@ -131,10 +157,12 @@ export function TerminalView({ employee, name }: { employee: string; name: strin
       <div className="term-bar">
         <span>{name}'s terminal</span>
         <span className="muted small">
-          {state === "open" ? "live · click and type; slash commands work here" : state === "connecting" ? "connecting…" : reason}
+          {state === "open"
+            ? guest ? "live · shown at the size of another open view; click here to use this one's" : "live · click and type; slash commands work here"
+            : state === "connecting" ? "connecting…" : reason}
         </span>
       </div>
-      <div className="term-box" ref={box} />
+      <div className={guest ? "term-box guest" : "term-box"} ref={box} />
       <div className="term-keys" aria-label="Keys for the terminal">
         {KEYS.map((k) => (
           // Pressed without taking the focus, so the phone's keyboard stays as it is.
