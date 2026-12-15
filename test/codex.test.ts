@@ -137,20 +137,15 @@ test("without a Codex login or program the turn fails with what the owner must d
   assert.match(noBin.error ?? "", /not installed/);
 });
 
-test("switching an employee from Claude to Codex starts a new conversation", async () => {
-  const { store, engine, claude } = office();
-  const emp = store.addEmployee({ name: "Phyllis", role: "Sales" });
-  store.enqueue(emp.id, { source: "owner", from: "owner", text: "hello" });
-  await engine.settle(20_000);
-  const old = store.state(emp.id).sessionId!;
-  assert.match(old, /^fake-session-/);
-  store.updateEmployee(emp.id, { engine: "codex" });
-  store.enqueue(emp.id, { source: "owner", from: "owner", text: "RUN: ls" });
-  await engine.settle(20_000);
-  const st = store.state(emp.id);
-  assert.match(st.sessionId ?? "", /^fake-thread-/);
-  assert.ok(st.pastSessions.includes(old));
-  assert.equal(claude.calls.length, 1);
+test("an employee's engine is set at hire and cannot be switched", () => {
+  const { store } = office();
+  const claudeOne = store.addEmployee({ name: "Phyllis", role: "Sales" });
+  const codexOne = store.addEmployee({ name: "Stanley", role: "Sales", engine: "codex" });
+  assert.throws(() => store.updateEmployee(claudeOne.id, { engine: "codex" }), /set at hire/);
+  assert.throws(() => store.updateEmployee(codexOne.id, { engine: "claude" }), /set at hire/);
+  assert.throws(() => store.updateEmployee(codexOne.id, { engine: undefined }), /set at hire/);
+  assert.equal(store.updateEmployee(codexOne.id, { engine: "codex", role: "Big sales" }).engine, "codex", "naming the same engine is fine");
+  assert.equal(store.employee(claudeOne.id)!.engine ?? "claude", "claude");
 });
 
 test("a backup keeps Codex's conversations and never its login or settings", () => {

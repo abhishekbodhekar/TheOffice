@@ -55,7 +55,7 @@ const HELP = `office: run a lasting team of AI agents.
   office sessions ID                        its current and past sessions
   office feed [--to owner] [--work W]       every message between employees, oldest first
   office reply MESSAGE_ID "text" [--type inform]   answer mail an employee sent to the owner
-  office set ID [--status active|paused|stopped|archived] [--reports-to ID|owner] [--role R] [--instructions T] [--model M] [--project P] [--runtime sdk|terminal] [--engine claude|codex] [--permissions ask|auto|all|office]
+  office set ID [--status active|paused|stopped|archived] [--reports-to ID|owner] [--role R] [--instructions T] [--model M] [--project P] [--runtime sdk|terminal] [--permissions ask|auto|all|office]
   office version                            which version this is
   office update [VERSION]                   move to the newest version (or the one named, such as v1.0.0) and run the installer again
   office serve                              run the office
@@ -379,7 +379,7 @@ async function main() {
       if (one("instructions")) change.instructions = one("instructions");
       if (one("model")) change.model = one("model");
       if (one("runtime")) change.runtime = runtimeOf(one("runtime"));
-      if (one("engine")) change.engine = engineOf(one("engine"));
+      if (one("engine")) fail("an employee's engine is set at hire and cannot be changed");
       if (one("permissions")) change.permissions = levelOf(one("permissions"));
       if (one("project")) change.project = one("project") === "none" ? null : one("project");
       if (!Object.keys(change).length) fail("set needs something to change");

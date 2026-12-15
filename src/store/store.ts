@@ -245,6 +245,8 @@ export class Store {
       if (fixed.length) throw new Error(`the floor manager's ${fixed.join(", ")} cannot be changed; only its model, how it runs and its permissions can`);
       if (change.status === "archived") throw new Error("the floor manager cannot be archived");
     } else if ((change as Partial<Employee>).isFloorManager) throw new Error("an employee cannot be made the floor manager");
+    // The engine is chosen at hire and never changes: a Claude conversation cannot carry on in Codex, nor the other way.
+    if ("engine" in change && (change.engine ?? "claude") !== (all[i]!.engine ?? "claude")) throw new Error("an employee's engine is set at hire and cannot be changed");
     const next = { ...all[i]!, ...change };
     if (change.project && !fs.existsSync(this.p("projects", change.project))) throw new Error(`no such project: ${change.project}`);
     if (change.reportsTo !== undefined && change.reportsTo !== "owner") {
