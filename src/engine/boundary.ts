@@ -31,7 +31,7 @@ const READ_ONLY = [
   "file", "nl", "tree", "cmp", "column", "seq", "sha256sum", "shasum", "md5sum", "printf", "awk",
 ];
 /** Text in a shell command that can only mean reaching for a secret. */
-const SECRET_WORDS = [".office-token", ".credentials.json", "CLAUDE_CODE_OAUTH_TOKEN", "OFFICE_PASSWORD"];
+const SECRET_WORDS = [".office-token", ".credentials.json", "CLAUDE_CODE_OAUTH_TOKEN", "OFFICE_PASSWORD", "CODEX_HOME"];
 /** The environment of a running process, as Linux shows it in a file. */
 const PROC_ENVIRON = /\/proc\/[^\s/]+\/environ\b/;
 /** macOS disks do not tell upper from lower case, so paths are compared without it there. */
@@ -68,7 +68,8 @@ export function ownDirs(store: Store, emp: Employee): string[] {
 
 /** Folders and files no employee may read or write. */
 function secrets(store: Store): string[] {
-  const list = [store.claudeHome(), store.p("auth.json"), "/etc/the-office"];
+  // codex-home holds the office's ChatGPT login (auth.json) and every Codex employee's conversations.
+  const list = [store.claudeHome(), store.codexHome(), store.p("auth.json"), "/etc/the-office"];
   if (process.env.OFFICE_ENV_FILE) list.push(path.resolve(process.env.OFFICE_ENV_FILE));
   list.push(path.join(os.homedir(), ".the-office"));
   return list;
@@ -77,7 +78,7 @@ function secrets(store: Store): string[] {
 /** Places outside the data folder that hold keys: reading them is a question to the owner. */
 function sensitive(file: string): boolean {
   const home = os.homedir();
-  if ([".ssh", ".aws", ".gnupg", ".claude", ".config/gh", ".netrc", ".npmrc"].some((d) => inside(path.join(home, d), file))) return true;
+  if ([".ssh", ".aws", ".gnupg", ".claude", ".codex", ".config/gh", ".netrc", ".npmrc"].some((d) => inside(path.join(home, d), file))) return true;
   return /(^|\/)(\.env(\.[\w.-]+)?|id_(rsa|ed25519|ecdsa)|[\w.-]+\.(pem|key))$/.test(file);
 }
 

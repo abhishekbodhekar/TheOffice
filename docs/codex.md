@@ -1,0 +1,65 @@
+# Codex employees
+
+An employee can run on OpenAI's Codex instead of Claude. Its turns go through `codex app-server`, on the
+office's own ChatGPT login. The standing text, mail, tasks, handoff and memory are the same as for a Claude
+employee.
+
+## Setting one up
+
+1. Install Codex on the server's machine (tested with 0.177). On Linux, also install bubblewrap
+   (`sudo apt install bubblewrap`). Without it, a Codex turn refuses to start.
+2. Log the office in, once. The office keeps its own Codex folder, `codex-home` in the data folder, separate
+   from your personal `~/.codex`:
+
+   ```
+   CODEX_HOME=<data folder>/codex-home codex login --device-auth
+   ```
+
+3. Hire with `office hire --name N --role "R" --engine codex`.
+
+The engine is chosen at hire and cannot be changed later. A Claude conversation cannot carry on in Codex,
+nor the other way round.
+
+Codex employees run in the background for now. The browser terminal comes later.
+
+## What holds them
+
+- **The office's file boundary.** The office puts a hook in `codex-home/config.toml` and has Codex trust it.
+  If Codex does not load and trust the hook, the turn does not start. The hook sees:
+  - every shell command, under the same rules as for Claude;
+  - every office tool call;
+  - every file edit Codex makes with its own patch tool. Each file in the patch is judged as a write to that
+    file, so a patch into a colleague's folder is refused or put to the owner.
+- **Codex's sandbox.** Commands run sandboxed (`workspace-write`). They can write only in the working copy and
+  the employee's own folder. A step outside the sandbox is a question to the office, answered by the
+  employee's permission level.
+- **Secrets.** `codex-home` holds the office's ChatGPT login and every Codex conversation, so it is out of
+  bounds for every employee, as Claude's folder is. So is `~/.codex`.
+- **Web search.** Codex's built-in web search is off. Codex employees reach the web through their shell and
+  the office's tools, as Claude employees do.
+
+## Permission levels
+
+| Level | Claude employee | Codex employee |
+|---|---|---|
+| ask | Shell commands off the everyday list are put to the owner. | Same, through the hook. A command that then also needs to leave the sandbox is asked about a second time. |
+| auto | Claude Code's own checker decides. | Codex has no such checker. Sandboxed commands run; a step outside the sandbox is put to the owner. |
+| all | Nothing is asked. | Nothing is asked. Steps outside the sandbox are allowed, but commands still start inside the sandbox. |
+
+The file boundary holds at every level, for both engines.
+
+**Network and reading.** These are the same at every level and for both engines. Commands can reach the
+network and read the disk; the boundary keeps the login, the keys and colleagues' folders out of reach.
+Codex's sandbox could narrow reading further. The office does not use that yet, so that the two engines
+behave alike.
+
+## Backups
+
+A backup keeps `codex-home/sessions`, the Codex conversations. It never keeps the login (`auth.json`) or
+Codex's settings.
+
+## Known gaps
+
+- The background turn's tests use a stand-in for `codex app-server`. Real Codex runs have been checked only
+  by hand.
+- The hook's view of a patch was read from Codex's own hook schema. It has not been seen on a live patch yet.

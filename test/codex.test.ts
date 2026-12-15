@@ -10,7 +10,7 @@ import { Engine } from "../src/engine/engine.ts";
 import { FakeRuntime } from "../src/runtime/fake.ts";
 import { RouterRuntime } from "../src/runtime/router.ts";
 import { CodexRuntime, codexModel, codexServers, patchFiles, patchText } from "../src/runtime/codex.ts";
-import { officeConfig } from "../src/runtime/codex-home.ts";
+import { officeConfig, sandboxProblem } from "../src/runtime/codex-home.ts";
 import { listFiles } from "../src/backup.ts";
 import { readLines } from "../src/store/files.ts";
 import type { Procs } from "../src/engine/proc.ts";
@@ -26,7 +26,7 @@ function office(login = true) {
   store.init();
   if (login) { fs.mkdirSync(store.codexHome(), { recursive: true }); fs.writeFileSync(path.join(store.codexHome(), "auth.json"), "{}"); }
   const claude = new FakeRuntime();
-  const codex = new CodexRuntime(() => FAKE);
+  const codex = new CodexRuntime(() => FAKE, () => null);
   const engine = new Engine(store, new RouterRuntime(claude, claude, codex), { procs: noProcs });
   return { store, engine, claude, codex };
 }
@@ -55,6 +55,8 @@ test("a Codex employee's turn runs through Codex: the office's hook trusted, its
   assert.match(start.developerInstructions, /Oscar/);
   assert.equal(start.sandbox, "workspace-write");
   assert.equal(start.approvalPolicy, "on-request");
+  assert.equal(start.config.web_search, "disabled", "Codex's own web search is off");
+  assert.match(cfg, /^web_search = "disabled"$/m);
   assert.equal(start.model, undefined, "a Claude model name is not sent to Codex");
   const turn = rolloutLines(store, st.sessionId!).find((l) => l.turn)!.turn;
   assert.ok(turn.sandboxPolicy.writableRoots.includes(store.employeeDir(emp.id)));
@@ -119,6 +121,26 @@ test("patch text: the files a Codex patch names", () => {
   assert.equal(patchText({ command: "ls" }), null);
 });
 
+test("at \"ask\", a Codex shell command off the everyday list is the owner's question, as for Claude; at \"all\" it is not", async () => {
+  const { store, engine } = office();
+  store.saveSettings({ ...store.settings(), permissionTimeoutMs: 150, permissions: "ask" });
+  const asker = store.addEmployee({ name: "Jim", role: "Sales", engine: "codex" });
+  store.enqueue(asker.id, { source: "owner", from: "owner", text: "RUN: ls\nRUN: curl -s http://example.invalid" });
+  await engine.settle(20_000);
+  const asked = store.permissionRequests().filter((p) => p.from === asker.id);
+  assert.equal(asked.length, 1, "ls is everyday; curl is asked about");
+  assert.match(asked[0]!.input, /curl/);
+  const ended = store.readRecord(asker.id, store.state(asker.id).sessionId).find((e) => e.type === "turn_ended") as any;
+  assert.match(ended.result, /ran ls; blocked curl/);
+
+  const trusted = store.addEmployee({ name: "Dwight", role: "Sales", engine: "codex", permissions: "all" });
+  store.enqueue(trusted.id, { source: "owner", from: "owner", text: "RUN: curl -s http://example.invalid\nESCALATE: touch /outside" });
+  await engine.settle(20_000);
+  assert.equal(store.permissionRequests().filter((p) => p.from === trusted.id).length, 0, "no question at all");
+  const done = store.readRecord(trusted.id, store.state(trusted.id).sessionId).find((e) => e.type === "turn_ended") as any;
+  assert.match(done.result, /ran curl.*; escalated touch \/outside/);
+});
+
 test("Codex asking to leave its sandbox is the owner's question; unanswered, it is declined", async () => {
   const { store, engine } = office();
   const emp = store.addEmployee({ name: "Creed", role: "Quality", engine: "codex" });
@@ -154,10 +176,17 @@ test("without a Codex login or program the turn fails with what the owner must d
     model: "", allowedTools: [], standing: "", signal: new AbortController().signal, tools: [], servers: {}, skillsOff: [], extraDirs: [],
     permissions: "ask", askPermission: async () => ({ allow: true }),
   };
-  const noLogin = await new CodexRuntime(() => FAKE).runTurn(base, () => {});
+  const noLogin = await new CodexRuntime(() => FAKE, () => null).runTurn(base, () => {});
   assert.match(noLogin.error ?? "", /not logged in.*CODEX_HOME=.*login --device-auth/);
-  const noBin = await new CodexRuntime(() => null).runTurn(base, () => {});
+  const noBin = await new CodexRuntime(() => null, () => null).runTurn(base, () => {});
   assert.match(noBin.error ?? "", /not installed/);
+  fs.mkdirSync(store.codexHome(), { recursive: true });
+  fs.writeFileSync(path.join(store.codexHome(), "auth.json"), "{}");
+  const noSandbox = await new CodexRuntime(() => FAKE, () => sandboxProblem("linux", () => false)).runTurn(base, () => {});
+  assert.match(noSandbox.error ?? "", /needs bubblewrap/);
+  assert.ok(!fs.existsSync(path.join(store.codexHome(), "config.toml")), "Codex was never started");
+  assert.equal(sandboxProblem("linux", () => true), null);
+  assert.equal(sandboxProblem("darwin", () => false), null);
 });
 
 test("an employee's engine is set at hire and cannot be switched", () => {

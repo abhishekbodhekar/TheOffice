@@ -46,6 +46,9 @@ export function officeConfig(node: string, client: string): string {
     "# Written by The Office on every server start: changes made here are replaced.",
     "# The hook is the office's file boundary; the tool server is the office's tools (mail, tasks and the rest).",
     "",
+    "# Codex's own web search is off: an employee reaches the web through its shell and the office's tools, as a Claude one does.",
+    'web_search = "disabled"',
+    "",
     "[[hooks.PreToolUse]]",
     'matcher = "*"',
     "[[hooks.PreToolUse.hooks]]",
@@ -105,4 +108,21 @@ export async function prepareCodexHome(home: string, bin: string, node: string, 
   if (!hooks.length) throw new Error("Codex did not load the office's hooks from its settings file");
   const untrusted = hooks.filter((h) => h.trustStatus !== "trusted" && h.trustStatus !== "managed");
   if (untrusted.length) throw new Error(`Codex does not trust the office's hooks (${untrusted.map((h) => h.trustStatus).join(", ")})`);
+}
+
+/**
+ * What stops Codex's sandbox from working on this machine, or null. On Linux Codex needs bubblewrap: the copy it
+ * carries is refused by Ubuntu's AppArmor rules, so the office wants the system's. A Codex employee never runs
+ * without its sandbox, since a command it cannot sandbox becomes a request to run unsandboxed.
+ */
+export function sandboxProblem(platform: string = process.platform, find: (name: string) => boolean = onPath): string | null {
+  if (platform !== "linux") return null;
+  return find("bwrap") ? null : "Codex's sandbox needs bubblewrap, and it is not installed. The owner installs it (on Ubuntu: sudo apt install bubblewrap).";
+}
+function onPath(name: string): boolean {
+  for (const d of [...(process.env.PATH ?? "").split(path.delimiter), "/usr/bin", "/usr/local/bin"]) {
+    if (!d) continue;
+    try { fs.accessSync(path.join(d, name), fs.constants.X_OK); return true; } catch { /* not here */ }
+  }
+  return false;
 }

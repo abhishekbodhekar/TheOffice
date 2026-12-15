@@ -211,3 +211,15 @@ test("a tool the owner allowed for good is not asked again, a bare Bash included
   asking.abort();
   assert.equal((await p).allow, false);
 });
+
+test("Codex's login and conversations are the office's secrets, for every employee", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "office-bnd-codex-"));
+  const store = new Store(root);
+  store.init();
+  const emp = store.addEmployee({ name: "Ryan", role: "Temp" });
+  const login = path.join(store.codexHome(), "auth.json");
+  assert.equal(boundary(store, emp, "Read", { file_path: login }).kind, "deny");
+  assert.equal(boundary(store, emp, "Bash", { command: `cat ${login}` }).kind, "deny");
+  assert.equal(boundary(store, emp, "Bash", { command: "cat $CODEX_HOME/auth.json" }).kind, "deny");
+  assert.equal(boundary(store, emp, "Bash", { command: "ls" }).kind, "pass");
+});

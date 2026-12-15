@@ -15,7 +15,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { sessionEnv } from "./claude.ts";
 import { CodexRpc } from "./codex-rpc.ts";
-import { codexBin, isLoggedIn, prepareCodexHome } from "./codex-home.ts";
+import { codexBin, isLoggedIn, prepareCodexHome, sandboxProblem } from "./codex-home.ts";
 import type { Runtime, RuntimeEvent, TurnOutcome, TurnRequest } from "./types.ts";
 
 const CLIENT = path.join(path.dirname(fileURLToPath(import.meta.url)), "bridge-client.mjs");
@@ -55,9 +55,11 @@ export class CodexRuntime implements Runtime {
   private prepared: Promise<void> | null = null;
 
   private readonly bin: () => string | null;
+  private readonly sandbox: () => string | null;
 
-  constructor(bin: () => string | null = codexBin) {
+  constructor(bin: () => string | null = codexBin, sandbox: () => string | null = () => sandboxProblem()) {
     this.bin = bin;
+    this.sandbox = sandbox;
   }
 
   async runTurn(req: TurnRequest, emit: (e: RuntimeEvent) => void): Promise<TurnOutcome> {
@@ -69,6 +71,9 @@ export class CodexRuntime implements Runtime {
     const bin = this.bin();
     if (!bin) { out.error = "Codex is not installed for the office's server (no `codex` program found; OFFICE_CODEX can name it)."; return out; }
     if (!isLoggedIn(home)) { out.error = `Codex is not logged in for the office. The owner runs once: CODEX_HOME=${home} ${bin} login --device-auth`; return out; }
+
+    const noSandbox = this.sandbox();
+    if (noSandbox) { out.error = noSandbox; return out; }
 
     const env = sessionEnv(req.employeeId, req.configDir);
     try {
@@ -205,12 +210,17 @@ export class CodexRuntime implements Runtime {
       const servers = codexServers(req.servers);
       const opts = {
         cwd: req.cwd,
-        approvalPolicy: req.permissions === "all" ? "never" : "on-request",
+        // Always on-request: a step outside the sandbox is the office's question, answered by the employee's level
+        // ("all" says yes without asking). "never" would refuse such steps, not allow them.
+        approvalPolicy: "on-request",
         sandbox: "workspace-write",
         developerInstructions: req.standing,
         ...(model ? { model } : {}),
         config: {
+          // Network and reading are as open as a Claude employee's at every level; the office's hook keeps the
+          // login, keys and colleagues' folders out of reach the same way for both engines.
           sandbox_workspace_write: { writable_roots: writable, network_access: true },
+          web_search: "disabled",
           ...(Object.keys(servers).length ? { mcp_servers: servers } : {}),
         },
       };
@@ -316,7 +326,15 @@ export class CodexRuntime implements Runtime {
     const base = typeof ev.cwd === "string" && ev.cwd ? ev.cwd : req.cwd;
     const each = patch === null ? [req.checkTool?.(tool, input)] : patchFiles(patch).map((f) => req.checkTool?.("Write", { file_path: path.resolve(base, f) }));
     const v = each.find((x) => x?.decision === "deny") ?? each.find(Boolean);
-    if (!v) return {};
+    if (!v) {
+      // At "ask", a shell command off the everyday list is the owner's question, as it is for a Claude employee;
+      // Codex alone would run it in its sandbox without asking. The office's rules pass the everyday ones.
+      if (patch === null && tool === "Bash" && req.permissions === "ask") {
+        const d = await req.askPermission(tool, input, req.signal);
+        return d.allow ? {} : deny(d.message);
+      }
+      return {};
+    }
     if (v.decision === "deny") return deny(v.reason);
     const d = await req.askPermission(tool, input, req.signal);
     return d.allow ? {} : deny(d.message);
