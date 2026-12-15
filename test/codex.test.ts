@@ -9,7 +9,7 @@ import { Store } from "../src/store/store.ts";
 import { Engine } from "../src/engine/engine.ts";
 import { FakeRuntime } from "../src/runtime/fake.ts";
 import { RouterRuntime } from "../src/runtime/router.ts";
-import { CodexRuntime, codexModel, codexServers } from "../src/runtime/codex.ts";
+import { CodexRuntime, codexModel, codexServers, patchFiles, patchText } from "../src/runtime/codex.ts";
 import { officeConfig } from "../src/runtime/codex-home.ts";
 import { listFiles } from "../src/backup.ts";
 import { readLines } from "../src/store/files.ts";
@@ -94,6 +94,29 @@ test("the office's boundary holds for Codex: a command that writes in a colleagu
   assert.match(r.content, /Blocked by hook/);
   assert.ok(rec.some((e) => e.type === "text" && /^\[The office refused a tool call: /.test((e as any).text)));
   assert.ok(fs.existsSync(target));
+});
+
+test("Codex's own file edits meet the office's boundary: a patch into a colleague's folder is refused, one into its own goes through", async () => {
+  const { store, engine } = office();
+  const other = store.addEmployee({ name: "Angela", role: "Accountant" });
+  const emp = store.addEmployee({ name: "Kevin", role: "Accountant", engine: "codex" });
+  store.saveSettings({ ...store.settings(), permissionTimeoutMs: 100 });
+  const theirs = path.join(store.employeeDir(other.id), "notes.md");
+  store.enqueue(emp.id, { source: "owner", from: "owner", text: `PATCH: ${theirs}\nPATCH: mine.md` });
+  await engine.settle(20_000);
+  assert.ok(!fs.existsSync(theirs), "the colleague's folder is untouched");
+  assert.ok(fs.existsSync(path.join(store.employeeDir(emp.id), "mine.md")), "its own folder is written");
+  const rec = store.readRecord(emp.id, store.state(emp.id).sessionId);
+  assert.ok(rec.some((e) => e.type === "text" && /^\[The office refused a tool call: /.test((e as any).text)));
+  const ended = rec.find((e) => e.type === "turn_ended") as any;
+  assert.match(ended.result, /blocked patch .*notes\.md; patched mine\.md/);
+});
+
+test("patch text: the files a Codex patch names", () => {
+  const p = "*** Begin Patch\n*** Update File: a/b.ts\n*** Move to: c/d.ts\n@@\n-x\n+y\n*** Delete File: e.md\n*** Add File: /abs/f.md\n+z\n*** End Patch";
+  assert.deepEqual(patchFiles(p), ["a/b.ts", "c/d.ts", "e.md", "/abs/f.md"]);
+  assert.equal(patchText({ command: p }), p);
+  assert.equal(patchText({ command: "ls" }), null);
 });
 
 test("Codex asking to leave its sandbox is the owner's question; unanswered, it is declined", async () => {

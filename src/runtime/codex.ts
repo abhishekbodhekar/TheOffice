@@ -311,7 +311,11 @@ export class CodexRuntime implements Runtime {
     if (ev.hook_event_name !== "PreToolUse") return {};
     const tool = String(ev.tool_name ?? "");
     const input = (ev.tool_input && typeof ev.tool_input === "object" ? ev.tool_input : {}) as Record<string, unknown>;
-    const v = req.checkTool?.(tool, input);
+    // Codex's own file edits (apply_patch) come as patch text: each file it names is judged as a write to that file.
+    const patch = patchText(input);
+    const base = typeof ev.cwd === "string" && ev.cwd ? ev.cwd : req.cwd;
+    const each = patch === null ? [req.checkTool?.(tool, input)] : patchFiles(patch).map((f) => req.checkTool?.("Write", { file_path: path.resolve(base, f) }));
+    const v = each.find((x) => x?.decision === "deny") ?? each.find(Boolean);
     if (!v) return {};
     if (v.decision === "deny") return deny(v.reason);
     const d = await req.askPermission(tool, input, req.signal);
@@ -322,4 +326,23 @@ export class CodexRuntime implements Runtime {
     this.bridge?.close();
     this.bridge = null;
   }
+}
+
+/** The patch text of a Codex file edit, wherever the hook input carries it; null when the call is not a patch. */
+export function patchText(input: Record<string, unknown>): string | null {
+  for (const v of Object.values(input)) {
+    if (typeof v === "string" && v.includes("*** Begin Patch")) return v;
+    if (Array.isArray(v)) for (const w of v) if (typeof w === "string" && w.includes("*** Begin Patch")) return w;
+  }
+  return null;
+}
+
+/** Every file a patch adds, changes, deletes or moves to. */
+export function patchFiles(patch: string): string[] {
+  const out: string[] = [];
+  for (const line of patch.split("\n")) {
+    const m = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+?)\s*$/.exec(line);
+    if (m) out.push(m[1]!);
+  }
+  return [...new Set(out)];
 }

@@ -5,6 +5,7 @@
 //   RUN: <command>        the shell command, after the office's PreToolUse hook
 //   ESCALATE: <command>   a command that asks to leave the sandbox (an approval request to the office)
 //   TOOL: <name> <json>   an office tool, through the office's tool server
+//   PATCH: <file>         Codex's own file edit (apply_patch), after the office's PreToolUse hook
 //   FAIL                  the turn fails
 //   LIMIT                 the plan's usage limit is reached
 import { spawn, spawnSync } from "node:child_process";
@@ -74,6 +75,15 @@ async function turn(threadId, turnId, prompt) {
       notify("item/started", { threadId, turnId, item: { type: "commandExecution", id, command: m[1], status: "inProgress" } });
       notify("item/completed", { threadId, turnId, item: { type: "commandExecution", id, command: m[1], status: denied ? "declined" : "completed", aggregatedOutput: denied ? `Blocked by hook: ${out.hookSpecificOutput.permissionDecisionReason}` : `ran ${m[1]}`, exitCode: denied ? null : 0 } });
       said.push(denied ? `blocked ${m[1]}` : `ran ${m[1]}`);
+    } else if ((m = /^PATCH: (.*)$/.exec(line))) {
+      const id = `patch-${++n}`;
+      const patch = `*** Begin Patch\n*** Add File: ${m[1]}\n+hello\n*** End Patch\n`;
+      const out = runHook(threadId, "apply_patch", { command: patch });
+      const denied = out?.hookSpecificOutput?.permissionDecision === "deny";
+      if (denied) notify("hook/completed", { threadId, turnId, run: { id: `pre-tool-use:${n}`, status: "blocked", entries: [{ kind: "feedback", text: out.hookSpecificOutput.permissionDecisionReason }] } });
+      else { fs.mkdirSync(path.dirname(path.resolve(process.cwd(), m[1])), { recursive: true }); fs.writeFileSync(path.resolve(process.cwd(), m[1]), "hello\n"); }
+      notify("item/completed", { threadId, turnId, item: { type: "fileChange", id, changes: [{ path: m[1], kind: { type: "add" } }], status: denied ? "declined" : "completed" } });
+      said.push(denied ? `blocked patch ${m[1]}` : `patched ${m[1]}`);
     } else if ((m = /^ESCALATE: (.*)$/.exec(line))) {
       const id = `exec-${++n}`;
       notify("item/started", { threadId, turnId, item: { type: "commandExecution", id, command: m[1], status: "inProgress" } });
