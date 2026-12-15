@@ -10,10 +10,11 @@ import { commitsWithPatchIds, isGit, repoDir, tryGit } from "./projects.ts";
 /** Where a reviewer checks out a review's commits: their own folder, so running the code needs nobody's permission. */
 export const reviewCheckout = (store: Store, r: Review) => path.join(store.employeeDir(r.reviewer), "review", r.id);
 
-/** The command that makes that checkout from the project's shared repository (never from the author's working copy). */
+/** The command that makes that checkout from the project's shared repository (never from the author's working copy).
+ *  --shared borrows the repository's objects instead of copying them, so the checkout's .git stays tiny. */
 export function checkoutCommand(store: Store, r: Review): string {
   const dir = reviewCheckout(store, r);
-  return `git clone -q --no-checkout ${repoDir(store, r.project)} ${dir} && git -C ${dir} checkout -q ${r.commits[r.commits.length - 1]!.slice(0, 12)}`;
+  return `git clone -q --shared --no-checkout ${repoDir(store, r.project)} ${dir} && git -C ${dir} checkout -q ${r.commits[r.commits.length - 1]!.slice(0, 12)}`;
 }
 
 export interface Review {

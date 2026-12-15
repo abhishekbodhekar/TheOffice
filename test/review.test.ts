@@ -75,6 +75,7 @@ test("the reviewer is told a checkout of their own, which runs without the owner
   execFileSync("bash", ["-c", cmd]);
   const dir = reviewCheckout(store, r);
   assert.equal(git(dir, "rev-parse", "HEAD"), c);
+  assert.ok(fs.existsSync(path.join(dir, ".git", "objects", "info", "alternates")), "the history is borrowed, not copied");
   assert.equal(verdict(store, boss, `cd ${dir} && npm ci && npm test`, home).kind, "pass");
   assert.equal(verdict(store, boss, `cd ${tree} && npm test`, home).kind, "ask", "tests in the author's working copy still need the owner");
 });

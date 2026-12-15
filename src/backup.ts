@@ -134,7 +134,8 @@ export function listFiles(root: string, rules: SkipRules = NO_RULES): { files: s
       if (r.startsWith("employees/") && depth >= 3) {
         const abs = path.join(root, r);
         if (d.isDirectory()) {
-          const why = remade(abs, d.name) ?? (mine.some((m) => m.test(r)) ? "left out in Settings" : null);
+          const why = (depth === 4 && r.split("/")[2] === "review" && fs.existsSync(path.join(abs, ".git")) ? "a review checkout, made again from the project's repository" : null)
+            ?? remade(abs, d.name) ?? (mine.some((m) => m.test(r)) ? "left out in Settings" : null);
           if (why) { left.push({ path: `${r}/`, bytes: bytesUnder(abs), why }); continue; }
         } else if (d.isFile()) {
           if (mine.some((m) => m.test(r))) { left.push({ path: r, bytes: fs.lstatSync(abs).size, why: "left out in Settings" }); continue; }

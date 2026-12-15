@@ -20,10 +20,10 @@ On a git project: `git log --oneline <base>..<branch>` and `git diff <base>...<b
 Do not take "tests pass" on trust. Run the tests and the done-when checks yourself, in your own checkout, never in the author's working copy: you may read theirs, but running tests or a build writes files, and a write in a colleague's folder needs the owner's word. When the office opened a review record, its notice gives the exact command. Otherwise clone the project's shared repository (`projects/<project>/repo` in the office's data folder, not the author's working copy) into your own folder and check out the commits:
 
 ```
-git clone -q --no-checkout <data>/projects/<project>/repo <your folder>/review/<name> && git -C <your folder>/review/<name> checkout -q <last commit>
+git clone -q --shared --no-checkout <data>/projects/<project>/repo <your folder>/review/<name> && git -C <your folder>/review/<name> checkout -q <last commit>
 ```
 
-Then install and run inside it. Your own working copy on the same project works too (`git merge` or `git checkout` their branch there). For a page, open it (the `browser-check` skill).
+`--shared` borrows the repository's history instead of copying it, so the checkout stays small. Backups leave out `review/<name>` folders that hold a checkout. Delete yours when the review is closed. Then install and run inside it. Your own working copy on the same project works too (`git merge` or `git checkout` their branch there). For a page, open it (the `browser-check` skill).
 
 ## 4. Answer
 One message to the author, `replyTo` their `done`:

@@ -102,7 +102,8 @@ in Settings (7 unless changed); a file written elsewhere with `--out` is never d
 Inside the employees' folders a backup also leaves out what a tool makes again:
 `node_modules`, `.cache`, Playwright browser folders, Python caches and environments
 (`__pycache__`, a `venv` with `pyvenv.cfg`), and build caches (`.next`, `.turbo`,
-`.parcel-cache`, `.vite`). It also leaves out any file there larger than "Leave out
+`.parcel-cache`, `.vite`), and reviewers' checkouts (`employees/<id>/review/<name>/`
+holding a `.git`, made with `git clone --shared` from the project's repository). It also leaves out any file there larger than "Leave out
 files larger than" in Settings (100 MB unless changed, 0 for no limit), and the paths
 you list under "Left out of backups". Notes, mail, uploads and conversations are never
 left out for their size. Each backup names what it left out and its size: `office

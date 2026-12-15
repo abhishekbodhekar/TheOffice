@@ -400,3 +400,23 @@ test("a backup leaves out what a tool makes again and files over the cap, names 
   assert.ok(report.leftOut.some((x) => x.startsWith(rel("tools/pg/"))));
   assert.ok(report.next.some((x) => /npm ci/.test(x) && /playwright install/.test(x)));
 });
+
+test("a reviewer's checkout under review/ is left out of a backup; other things there are kept", async () => {
+  const store = new Store(path.join(tmp("review-skip"), "data"));
+  store.init();
+  const boss = store.addEmployee({ name: "Jan", role: "lead" });
+  const dir = store.employeeDir(boss.id);
+  const put = (rel: string, bytes = 10) => { const f = path.join(dir, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, "x".repeat(bytes)); };
+  put("review/r-1/.git/HEAD"); put("review/r-1/src/a.ts", 4000);   // a checkout: left out
+  put("review/notes.md");                                           // notes: kept
+  put("review/plain/x.md");                                         // a folder with no .git: kept
+  put("work/r-2/.git/HEAD");                                        // a repository elsewhere: kept
+  const { manifest } = await backup(store, { pidStarted: () => null });
+  const rel = (p: string) => `employees/${boss.id}/${p}`;
+  const files = Object.keys(manifest.files);
+  assert.ok(!files.some((f) => f.startsWith(rel("review/r-1/"))));
+  for (const kept of ["review/notes.md", "review/plain/x.md", "work/r-2/.git/HEAD"]) assert.ok(files.includes(rel(kept)), kept);
+  const left = manifest.skipped!.find((x) => x.path === rel("review/r-1/"))!;
+  assert.match(left.why, /review checkout/);
+  assert.equal(left.bytes, 4010);
+});
