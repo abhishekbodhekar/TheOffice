@@ -9,7 +9,7 @@ import { Store } from "../src/store/store.ts";
 import { officeTools, sendMessage } from "../src/engine/mail.ts";
 import { addProject, ensureWorkspace } from "../src/engine/projects.ts";
 import { boundary } from "../src/engine/boundary.ts";
-import { reviews } from "../src/engine/review.ts";
+import { checkoutCommand, reviewCheckout, reviews } from "../src/engine/review.ts";
 import type { Employee } from "../src/types.ts";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" }).trim();
@@ -61,6 +61,22 @@ test("a done naming commits opens a review for the receiver, who is told; other 
   sendMessage(store, dev.id, { to: "owner", type: "done", subject: "to owner", body: `Commit ${c}`, work: "b2" });
   sendMessage(store, dev.id, { to: boss.id, type: "inform", subject: "fyi", body: `Commit ${c}`, work: "b3" });
   assert.equal(reviews(store).length, 1);
+});
+
+test("the reviewer is told a checkout of their own, which runs without the owner; the author's working copy does not", () => {
+  const { store, boss, dev, tree } = office();
+  const c = commit(tree, "b.txt");
+  sendMessage(store, dev.id, { to: boss.id, type: "done", subject: "b", body: `Commit ${c}`, work: "b" });
+  const r = reviews(store)[0]!;
+  const cmd = checkoutCommand(store, r);
+  assert.ok(store.queue(boss.id).some((i) => i.text.includes(cmd)), "the notice gives the command");
+  const home = store.employeeDir(boss.id);
+  assert.equal(verdict(store, boss, cmd, home).kind, "pass");
+  execFileSync("bash", ["-c", cmd]);
+  const dir = reviewCheckout(store, r);
+  assert.equal(git(dir, "rev-parse", "HEAD"), c);
+  assert.equal(verdict(store, boss, `cd ${dir} && npm ci && npm test`, home).kind, "pass");
+  assert.equal(verdict(store, boss, `cd ${tree} && npm test`, home).kind, "ask", "tests in the author's working copy still need the owner");
 });
 
 test("only the reviewer closes a review, and accepting needs what was read and run", async () => {
@@ -137,6 +153,7 @@ test("Michael's instructions say he reviews code, and an older office gets them"
   const fm = store.ensureFloorManager();
   assert.match(fm.instructions, /REVIEW\. Every `done` reported to you is reviewed by you/);
   assert.match(fm.instructions, /reviewing code is your job/);
+  assert.match(fm.instructions, /never run them in the author's working copy/);
   // An office made with the old text.
   const reg = JSON.parse(fs.readFileSync(store.p("registry.json"), "utf8"));
   reg.employees[0].instructions = "You do not write code or build things yourself.";

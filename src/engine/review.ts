@@ -7,6 +7,15 @@ import type { OfficeTool } from "../runtime/types.ts";
 import type { Employee, Message } from "../types.ts";
 import { commitsWithPatchIds, isGit, repoDir, tryGit } from "./projects.ts";
 
+/** Where a reviewer checks out a review's commits: their own folder, so running the code needs nobody's permission. */
+export const reviewCheckout = (store: Store, r: Review) => path.join(store.employeeDir(r.reviewer), "review", r.id);
+
+/** The command that makes that checkout from the project's shared repository (never from the author's working copy). */
+export function checkoutCommand(store: Store, r: Review): string {
+  const dir = reviewCheckout(store, r);
+  return `git clone -q --no-checkout ${repoDir(store, r.project)} ${dir} && git -C ${dir} checkout -q ${r.commits[r.commits.length - 1]!.slice(0, 12)}`;
+}
+
 export interface Review {
   id: string;
   project: string;
@@ -68,6 +77,8 @@ export function reviewNotice(store: Store, r: Review): string {
   const who = store.employee(r.author)?.name ?? r.author;
   return `${who}'s done (${r.done}) names ${r.commits.length} commit(s) of ${r.project}: ${r.commits.map((c) => c.slice(0, 8)).join(", ")}. ` +
     `The office opened review ${r.id} for you. Review it with the \`review\` skill: read every changed line (git show or git diff of those commits) and run the done checks and tests yourself. ` +
+    `Run them in your own checkout, never in the author's working copy (a command that can write there needs the owner): ${checkoutCommand(store, r)} ` +
+    "then install and test inside it. " +
     `Then close it with review_close: accept (say the range you read and the commands you ran, with results), or send_back (name each thing to fix). ` +
     "Until a review accepts them, these commits cannot be pushed to a main branch without the owner's word.";
 }
