@@ -15,6 +15,7 @@ import path from "node:path";
 import type { Store } from "../store/store.ts";
 import type { Employee } from "../types.ts";
 import { repoDir, treeDir, isGit } from "./projects.ts";
+import { unreviewedPush } from "./review.ts";
 
 export type Verdict =
   | { kind: "pass" }                    // nothing to say: the usual rules decide
@@ -134,6 +135,11 @@ export function boundary(store: Store, emp: Employee, tool: string, input: Recor
   const theirs = others.length ? new RegExp(`/(employees|trees)/(${others.map((id) => id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(/|\\s|$|["';&|)])`) : null;
   if (theirs?.test(cmd) && colleagueWrite(cmd, theirs)) {
     return { kind: "ask", why: "a command that may change another employee's folder or working copy" };
+  }
+  // Work reaches a main branch only after a review accepted it, or with the owner's word.
+  if (emp.project) {
+    const why = unreviewedPush(store, emp, cmd, from);
+    if (why) return { kind: "ask", why };
   }
   return { kind: "pass" };
 }

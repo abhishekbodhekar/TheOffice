@@ -10,17 +10,37 @@ const NAME = /^[a-z0-9][a-z0-9._-]{0,60}$/;
 /** What the office's own git calls may see of the server's environment: never its token or passwords. */
 const GIT_ENV = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "SSH_AUTH_SOCK", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR", "GIT_SSL_CAINFO"];
 
-function git(cwd: string, args: string[], timeoutMs = 120_000): string {
+function git(cwd: string, args: string[], timeoutMs = 120_000, input?: string): string {
   const env: Record<string, string> = { GIT_TERMINAL_PROMPT: "0" };
   for (const k of GIT_ENV) if (process.env[k]) env[k] = process.env[k]!;
   // An employee can write the repository's git settings. The office's own calls run no hook and no helper from them.
   return execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], {
-    cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env, timeout: timeoutMs,
+    cwd, encoding: "utf8", stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"], env, timeout: timeoutMs, input, maxBuffer: 256 * 1024 * 1024,
   }).trim();
 }
 
-function tryGit(cwd: string, args: string[]): string | null {
+export function tryGit(cwd: string, args: string[]): string | null {
   try { return git(cwd, args); } catch { return null; }
+}
+
+/**
+ * The commits `revs` select (merges left out), each with its patch id: the same change keeps its patch id when a
+ * rebase gives the commit a new id. A commit with no change has no patch id. Null when git cannot answer.
+ */
+export function commitsWithPatchIds(cwd: string, revs: string[]): { commit: string; patchId: string | null }[] | null {
+  const list = tryGit(cwd, ["rev-list", "--no-merges", ...revs, "--"]);
+  if (list === null) return null;
+  const commits = list.split("\n").filter(Boolean);
+  if (!commits.length) return [];
+  try {
+    const log = git(cwd, ["log", "-p", "--no-walk=unsorted", "--no-color", "--no-ext-diff", "--format=commit %H", ...commits, "--"], 60_000);
+    const ids = new Map<string, string>();
+    for (const line of git(cwd, ["patch-id", "--stable"], 60_000, log + "\n").split("\n")) {
+      const [pid, c] = line.split(" ");
+      if (pid && c) ids.set(c, pid);
+    }
+    return commits.map((commit) => ({ commit, patchId: ids.get(commit) ?? null }));
+  } catch { return null; }
 }
 
 /** Commit as the office itself, without touching anyone's git settings. */

@@ -2,6 +2,7 @@
 import { notesTools } from "./upkeep.ts";
 import { scheduleTools } from "./schedules.ts";
 import { backupTools } from "./backup-tools.ts";
+import { openReview, reviewNotice, reviewTools, type Review } from "./review.ts";
 import { newId, nowIso } from "../store/files.ts";
 import type { Store } from "../store/store.ts";
 import type { OfficeTool } from "../runtime/types.ts";
@@ -23,7 +24,7 @@ export interface SendInput {
   quiet?: boolean;
 }
 
-export type SendResult = { ok: true; message: Message } | { ok: false; reason: string };
+export type SendResult = { ok: true; message: Message; review?: Review } | { ok: false; reason: string };
 
 /** Who a `to` value means for this sender: an employee id, or "owner". */
 export function resolveTo(store: Store, from: Employee | null, to: string): { id: string } | { reason: string } {
@@ -103,7 +104,18 @@ export function sendMessage(store: Store, fromId: string, input: SendInput): Sen
     store.enqueue(dest.id, { id, source: "mail", from: fromId, text: body, message, quiet: fromId === "office" && Boolean(input.quiet) });
   }
   store.log("message", { id, from: fromId, to: dest.id, type, subject, work, thread: message.thread, hops });
-  return { ok: true, message };
+  // A `done` naming commits opens a review for the receiver; it is in front of the reviewer at the wake the `done` brings.
+  let review: Review | null = null;
+  if (type === "done" && from) {
+    try { review = openReview(store, message); } catch (e) { store.log("review-problem", { message: id, error: String((e as Error)?.message ?? e).slice(0, 300) }); }
+    if (review) {
+      sendMessage(store, "office", {
+        to: review.reviewer, type: "note", work: `review ${review.id}`, quiet: true,
+        subject: `Review ${review.id}: ${subject}`.slice(0, 200), body: reviewNotice(store, review),
+      });
+    }
+  }
+  return { ok: true, message, ...(review ? { review } : {}) };
 }
 
 /**
@@ -148,11 +160,13 @@ export function officeTools(store: Store, emp: Employee): OfficeTool[] {
         const who = m.to === "owner" ? "the owner" : (store.employee(m.to)?.name ?? m.to);
         const there = m.to === "owner" ? undefined : store.employee(m.to);
         const away = there && there.status !== "active" ? ` Note: ${there.name} is ${there.status} and takes no turns now; the message waits until the owner starts them again. If it is urgent, tell your manager.` : "";
-        return { text: `Sent to ${who} as ${m.id} (${m.type}).${away} ${expectsReply(m.type) ? "You will be woken when the reply comes; do not wait in this turn." : "This ends the thread; no reply will come."}` };
+        const rev = r.review ? ` The office opened review ${r.review.id} of ${r.review.commits.length} commit(s) for ${who}; you are told its verdict. Do not push these commits to a main branch before it is accepted.` : "";
+        return { text: `Sent to ${who} as ${m.id} (${m.type}).${away} ${expectsReply(m.type) ? "You will be woken when the reply comes; do not wait in this turn." : "This ends the thread; no reply will come."}${rev}` };
       },
     },
     ...notesTools(store, emp),
     ...scheduleTools(store, emp),
     ...backupTools(store, emp),
+    ...reviewTools(store, emp, sendMessage),
   ];
 }
