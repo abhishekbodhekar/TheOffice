@@ -7,6 +7,7 @@ import path from "node:path";
 import { NO_END, Store } from "./store/store.ts";
 import { Engine } from "./engine/engine.ts";
 import { ClaudeRuntime } from "./runtime/claude.ts";
+import { CodexRuntime } from "./runtime/codex.ts";
 import { TerminalRuntime } from "./runtime/terminal.ts";
 import { RouterRuntime } from "./runtime/router.ts";
 import { newId, readJson, readLines, writeJson } from "./store/files.ts";
@@ -27,7 +28,7 @@ const HELP = `office: run a lasting team of AI agents.
   office init                               make the data folder, with Michael the floor manager in it
   office project add NAME [--git URL | --plain]   make a project: clone, new git repository, or plain folder
   office project list
-  office hire --name N --role "R" [--model M] [--reports-to ID] [--project P] [--instructions "T"] [--runtime terminal|sdk] [--permissions ask|auto|all]   (terminal unless you say sdk)
+  office hire --name N --role "R" [--model M] [--reports-to ID] [--project P] [--instructions "T"] [--runtime terminal|sdk] [--engine claude|codex] [--permissions ask|auto|all]   (terminal unless you say sdk; codex runs in the background)
   office hire --request HIRE_ID [--name N] [--model M]   create the employee a hire request asked for
   office decline HIRE_ID ["reason"]         turn a hire request down
   office asks                               everything waiting on the owner
@@ -54,7 +55,7 @@ const HELP = `office: run a lasting team of AI agents.
   office sessions ID                        its current and past sessions
   office feed [--to owner] [--work W]       every message between employees, oldest first
   office reply MESSAGE_ID "text" [--type inform]   answer mail an employee sent to the owner
-  office set ID [--status active|paused|stopped|archived] [--reports-to ID|owner] [--role R] [--instructions T] [--model M] [--project P] [--runtime sdk|terminal] [--permissions ask|auto|all|office]
+  office set ID [--status active|paused|stopped|archived] [--reports-to ID|owner] [--role R] [--instructions T] [--model M] [--project P] [--runtime sdk|terminal] [--engine claude|codex] [--permissions ask|auto|all|office]
   office version                            which version this is
   office update [VERSION]                   move to the newest version (or the one named, such as v1.0.0) and run the installer again
   office serve                              run the office
@@ -70,6 +71,12 @@ function levelOf(v: string | undefined): "ask" | "auto" | "all" | undefined {
 function runtimeOf(v: string | undefined): "sdk" | "terminal" | undefined {
   if (v === undefined) return undefined;
   if (v !== "sdk" && v !== "terminal") fail("--runtime is sdk or terminal");
+  return v;
+}
+
+function engineOf(v: string | undefined): "claude" | "codex" | undefined {
+  if (v === undefined) return undefined;
+  if (v !== "claude" && v !== "codex") fail("--engine is claude or codex");
   return v;
 }
 
@@ -155,6 +162,7 @@ async function main() {
         name, role, model: one("model"), instructions: one("instructions"),
         reportsTo: one("reports-to") ? need(one("reports-to")).id : "owner",
         project: one("project") ?? null, runtime: runtimeOf(one("runtime")), permissions: levelOf(one("permissions")),
+        engine: engineOf(one("engine")),
       });
       return console.log(e.id);
     }
@@ -371,6 +379,7 @@ async function main() {
       if (one("instructions")) change.instructions = one("instructions");
       if (one("model")) change.model = one("model");
       if (one("runtime")) change.runtime = runtimeOf(one("runtime"));
+      if (one("engine")) change.engine = engineOf(one("engine"));
       if (one("permissions")) change.permissions = levelOf(one("permissions"));
       if (one("project")) change.project = one("project") === "none" ? null : one("project");
       if (!Object.keys(change).length) fail("set needs something to change");
@@ -408,7 +417,7 @@ async function main() {
       writeJson(lockFile, { pid: process.pid, started: pidStarted(process.pid) });
       let web: WebServer | null = null;
       const terminals = new TerminalRuntime();
-      const engine = new Engine(store, new RouterRuntime(new ClaudeRuntime(), terminals), {
+      const engine = new Engine(store, new RouterRuntime(new ClaudeRuntime(), terminals, new CodexRuntime()), {
         onEvent: (id, ev) => {
           web?.onRecord(id, ev);
           if (ev.type !== "text" && ev.type !== "tool_result") console.log(`${id} ${showEvent(ev).trim().split("\n")[0]}`);

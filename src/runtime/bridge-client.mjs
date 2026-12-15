@@ -38,8 +38,10 @@ async function hook() {
   try { event = JSON.parse(text); } catch { return; }
   try {
     // A permission question may wait for the owner; everything else is answered at once.
-    const answer = await call("/hook", event, event.hook_event_name === "PermissionRequest" ? 24 * 3600_000 : 10_000);
-    if (answer && answer.output) process.stdout.write(JSON.stringify(answer.output));
+    // `hook wait` (Codex): the check before a tool call may itself ask the owner, since Codex hooks cannot ask.
+    const long = event.hook_event_name === "PermissionRequest" || process.argv[3] === "wait";
+    const answer = await call("/hook", event, long ? 24 * 3600_000 : 10_000);
+    if (answer && answer.output && Object.keys(answer.output).length) process.stdout.write(JSON.stringify(answer.output));
   } catch {
     // The server is gone or busy. For most hooks: say nothing, and Claude Code carries on as if there were no hook.
     // The check before a tool call is the office's file boundary, so that one refuses rather than let the call through.

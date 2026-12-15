@@ -1,5 +1,7 @@
 // Shared shapes. Every path stored in the data folder is relative to it.
 
+export type Engine = "claude" | "codex";
+
 export type EmployeeStatus = "active" | "paused" | "stopped" | "archived";
 
 export interface Employee {
@@ -12,6 +14,8 @@ export interface Employee {
   isFloorManager: boolean;
   /** How it runs: through the Agent SDK (the default), or as a live Claude Code terminal the owner can watch and type into. */
   runtime?: "sdk" | "terminal";
+  /** Which agent does the work: Claude Code (the default) or OpenAI's Codex. A Codex employee runs in the background for now. */
+  engine?: Engine;
   /** How this employee's tool calls are checked. Unset: the office setting. The owner may change it at any time, during a turn too. */
   permissions?: PermissionLevel;
   /** This employee's own token budget for 24 hours. Unset: the office's number for every employee. 0: no limit. */

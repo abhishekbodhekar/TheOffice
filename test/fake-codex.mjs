@@ -1,0 +1,159 @@
+#!/usr/bin/env node
+// A stand-in for `codex app-server`, for tests: it speaks the same JSON lines, reads the office's hook and tool
+// server from CODEX_HOME/config.toml, runs them the way Codex does, and writes a conversation file.
+// What a turn does is read from the prompt, one line each:
+//   RUN: <command>        the shell command, after the office's PreToolUse hook
+//   ESCALATE: <command>   a command that asks to leave the sandbox (an approval request to the office)
+//   TOOL: <name> <json>   an office tool, through the office's tool server
+//   FAIL                  the turn fails
+//   LIMIT                 the plan's usage limit is reached
+import { spawn, spawnSync } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+
+if (process.argv[2] !== "app-server") process.exit(2);
+const home = process.env.CODEX_HOME;
+const configFile = path.join(home, "config.toml");
+const config = () => (fs.existsSync(configFile) ? fs.readFileSync(configFile, "utf8") : "");
+const after = (text, head, key) => {
+  const at = text.indexOf(head);
+  if (at < 0) return null;
+  const m = new RegExp(`^${key} = (.*)$`, "m").exec(text.slice(at));
+  return m ? JSON.parse(m[1]) : null;
+};
+const hookCmd = () => after(config(), "[[hooks.PreToolUse.hooks]]", "command");
+const hashOf = (cmd) => `sha256:${crypto.createHash("sha256").update(cmd).digest("hex")}`;
+
+let next = 1000;
+const waiting = new Map();
+const send = (m) => process.stdout.write(`${JSON.stringify(m)}\n`);
+const notify = (method, params) => send({ method, params });
+const ask = (method, params) => new Promise((resolve) => { const id = next++; waiting.set(id, resolve); send({ id, method, params }); });
+
+const rollout = (id) => path.join(home, "sessions", "2026", "12", "15", `rollout-2026-12-15T00-00-00-${id}.jsonl`);
+const note = (id, o) => { fs.mkdirSync(path.dirname(rollout(id)), { recursive: true }); fs.appendFileSync(rollout(id), `${JSON.stringify(o)}\n`); };
+
+function runHook(threadId, toolName, toolInput) {
+  const cmd = hookCmd();
+  if (!cmd) return null;
+  const r = spawnSync("sh", ["-c", cmd], { input: JSON.stringify({ hook_event_name: "PreToolUse", session_id: threadId, tool_name: toolName, tool_input: toolInput }), encoding: "utf8", env: process.env });
+  try { return JSON.parse(r.stdout); } catch { return null; }
+}
+
+function officeTool(name, args) {
+  const text = config();
+  const command = after(text, "[mcp_servers.office]", "command");
+  const argv = after(text, "[mcp_servers.office]", "args");
+  return new Promise((resolve) => {
+    const p = spawn(command, argv, { env: process.env, stdio: ["pipe", "pipe", "ignore"] });
+    let buf = "";
+    p.stdout.on("data", (d) => {
+      buf += d;
+      for (const line of buf.split("\n").slice(0, -1)) {
+        const m = JSON.parse(line);
+        if (m.id === 2) { p.kill(); resolve(m.result); }
+      }
+      buf = buf.slice(buf.lastIndexOf("\n") + 1);
+    });
+    p.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } })}\n`);
+    p.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } })}\n`);
+  });
+}
+
+async function turn(threadId, turnId, prompt) {
+  const said = [];
+  let n = 0;
+  for (const line of prompt.split("\n")) {
+    let m;
+    if ((m = /^RUN: (.*)$/.exec(line))) {
+      const id = `exec-${++n}`;
+      const out = runHook(threadId, "Bash", { command: m[1] });
+      const denied = out?.hookSpecificOutput?.permissionDecision === "deny";
+      notify("item/started", { threadId, turnId, item: { type: "commandExecution", id, command: m[1], status: "inProgress" } });
+      notify("item/completed", { threadId, turnId, item: { type: "commandExecution", id, command: m[1], status: denied ? "declined" : "completed", aggregatedOutput: denied ? `Blocked by hook: ${out.hookSpecificOutput.permissionDecisionReason}` : `ran ${m[1]}`, exitCode: denied ? null : 0 } });
+      said.push(denied ? `blocked ${m[1]}` : `ran ${m[1]}`);
+    } else if ((m = /^ESCALATE: (.*)$/.exec(line))) {
+      const id = `exec-${++n}`;
+      notify("item/started", { threadId, turnId, item: { type: "commandExecution", id, command: m[1], status: "inProgress" } });
+      const r = await ask("item/commandExecution/requestApproval", { kind: "command", threadId, turnId, itemId: id, command: m[1], reason: "outside the workspace" });
+      const ok = r?.decision === "accept";
+      notify("item/completed", { threadId, turnId, item: { type: "commandExecution", id, command: m[1], status: ok ? "completed" : "declined", aggregatedOutput: ok ? `ran ${m[1]}` : "rejected by user", exitCode: ok ? 0 : null } });
+      said.push(ok ? `escalated ${m[1]}` : `declined ${m[1]}`);
+    } else if ((m = /^TOOL: (\S+) (.*)$/.exec(line))) {
+      const id = `mcp-${++n}`;
+      const args = JSON.parse(m[2]);
+      notify("item/started", { threadId, turnId, item: { type: "mcpToolCall", id, server: "office", tool: m[1], status: "inProgress", arguments: args } });
+      const r = await officeTool(m[1], args);
+      notify("item/completed", { threadId, turnId, item: { type: "mcpToolCall", id, server: "office", tool: m[1], status: "completed", arguments: args, result: { content: r.content }, error: null } });
+      said.push(`tool ${m[1]}: ${r.content?.[0]?.text ?? ""}`);
+    }
+  }
+  notify("thread/tokenUsage/updated", { threadId, turnId, tokenUsage: { total: {}, last: { totalTokens: 107, inputTokens: 100, cachedInputTokens: 40, cacheWriteInputTokens: 0, outputTokens: 7, reasoningOutputTokens: 0 }, modelContextWindow: 400000 } });
+  if (prompt.includes("LIMIT")) {
+    notify("account/rateLimits/updated", { rateLimits: { limitId: "codex", primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 1800000000 }, secondary: null, rateLimitReachedType: "primary" } });
+    notify("error", { threadId, turnId, willRetry: false, error: { message: "You've hit your usage limit.", codexErrorInfo: "usageLimitExceeded" } });
+    notify("turn/completed", { threadId, turn: { id: turnId, status: "failed", error: { message: "You've hit your usage limit." } } });
+    return;
+  }
+  if (prompt.includes("FAIL")) {
+    notify("turn/completed", { threadId, turn: { id: turnId, status: "failed", error: { message: "it went wrong" } } });
+    return;
+  }
+  const text = `finished: ${said.join("; ") || "nothing to do"}`;
+  notify("item/completed", { threadId, turnId, item: { type: "agentMessage", id: `msg-${turnId}`, text, phase: "final_answer" } });
+  notify("turn/completed", { threadId, turn: { id: turnId, status: "completed", error: null } });
+}
+
+const handlers = {
+  initialize: () => ({ userAgent: "fake-codex", codexHome: home }),
+  "hooks/list": () => {
+    const cmd = hookCmd();
+    const hooks = cmd ? [{ key: `${configFile}:pre_tool_use:0:0`, sourcePath: configFile, command: cmd, currentHash: hashOf(cmd), trustStatus: config().includes(`trusted_hash = "${hashOf(cmd)}"`) ? "trusted" : "untrusted" }] : [];
+    return { data: [{ cwd: home, hooks, warnings: [], errors: [] }] };
+  },
+  "thread/start": (p) => {
+    const id = `fake-thread-${crypto.randomBytes(4).toString("hex")}`;
+    note(id, { start: p });
+    return { thread: { id }, model: p.model ?? "gpt-fake" };
+  },
+  "thread/resume": (p) => {
+    if (!fs.existsSync(rollout(p.threadId))) throw new Error(`no rollout found for thread id ${p.threadId}`);
+    note(p.threadId, { resume: p });
+    return { thread: { id: p.threadId }, model: p.model ?? "gpt-fake" };
+  },
+  "turn/start": (p) => {
+    const turnId = `turn-${next++}`;
+    note(p.threadId, { turn: p });
+    setImmediate(() => void turn(p.threadId, turnId, p.input?.[0]?.text ?? ""));
+    return { turn: { id: turnId, status: "inProgress", items: [] } };
+  },
+  "thread/compact/start": (p) => {
+    setImmediate(() => {
+      notify("item/completed", { threadId: p.threadId, turnId: "c1", item: { type: "contextCompaction", id: "cc1" } });
+      notify("turn/completed", { threadId: p.threadId, turn: { id: "c1", status: "completed" } });
+    });
+    return {};
+  },
+  "turn/interrupt": () => ({}),
+};
+
+let buf = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (d) => {
+  buf += d;
+  for (;;) {
+    const nl = buf.indexOf("\n");
+    if (nl < 0) break;
+    const line = buf.slice(0, nl).trim();
+    buf = buf.slice(nl + 1);
+    if (!line) continue;
+    const m = JSON.parse(line);
+    if (m.id !== undefined && !m.method) { waiting.get(m.id)?.(m.result); waiting.delete(m.id); continue; }
+    if (m.id === undefined) continue; // a notification (initialized)
+    const h = handlers[m.method];
+    if (!h) { send({ id: m.id, error: { code: -32601, message: `unknown ${m.method}` } }); continue; }
+    try { send({ id: m.id, result: h(m.params) }); } catch (e) { send({ id: m.id, error: { code: -32603, message: e.message } }); }
+  }
+});
+process.stdin.on("end", () => process.exit(0));

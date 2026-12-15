@@ -129,6 +129,8 @@ export function listFiles(root: string, rules: SkipRules = NO_RULES): { files: s
       // Of Claude Code's own folder only the transcripts are the office's: the rest is per-process and
       // per-machine (short-lived key files, caches, snapshots) and is made again on the next run.
       if (rel === "claude-home" && d.name !== "projects") continue;
+      // The same for Codex's folder: only its conversations. Its login (auth.json) is never in a backup.
+      if (rel === "codex-home" && d.name !== "sessions") continue;
       // Inside an employee's folder (employees/<id>/...): what a tool makes again, what the owner listed, what is too large.
       const depth = r.split("/").length;
       if (r.startsWith("employees/") && depth >= 3) {

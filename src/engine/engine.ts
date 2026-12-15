@@ -49,6 +49,9 @@ interface Running {
   runtime: "sdk" | "terminal";
 }
 
+/** How an employee's turns run. A Codex employee runs in the background whatever its runtime says (no Codex terminal yet). */
+export const runsAs = (emp: Employee): "sdk" | "terminal" => (emp.engine === "codex" ? "sdk" : emp.runtime ?? "sdk");
+
 export class Engine {
   readonly serverRunId = newId("run");
   private readonly running = new Map<string, Running>();
@@ -378,7 +381,7 @@ export class Engine {
   }
 
   private startTurn(emp: Employee, mode: Mode): void {
-    const entry: Running = { abort: new AbortController(), done: Promise.resolve(), cut: null, trip: null, lastEventAt: Date.now(), runtime: emp.runtime ?? "sdk" };
+    const entry: Running = { abort: new AbortController(), done: Promise.resolve(), cut: null, trip: null, lastEventAt: Date.now(), runtime: runsAs(emp) };
     this.running.set(emp.id, entry);
     const run = mode === "work" ? this.runTurn(emp, entry) : this.runHousekeeping(emp, entry, mode);
     entry.done = run
@@ -404,7 +407,8 @@ export class Engine {
       employeeId: emp.id,
       servers,
       skillsOff: skillsOffFor(store, emp),
-      runtime: emp.runtime ?? "sdk",
+      runtime: runsAs(emp),
+      engine: emp.engine ?? "claude",
       cwd: work.cwd,
       extraDirs: work.cwd === store.employeeDir(emp.id) ? [] : [store.employeeDir(emp.id)],
       permissions: level,
@@ -429,7 +433,7 @@ export class Engine {
     const specs: SessionSpec[] = [];
     for (const emp of this.store.employees()) {
       // A turn keeps the way of running it began with: switched to a terminal during an SDK turn, the terminal opens when that turn ends.
-      const kind = this.running.get(emp.id)?.runtime ?? emp.runtime ?? "sdk";
+      const kind = this.running.get(emp.id)?.runtime ?? runsAs(emp);
       if (emp.status !== "active" || kind !== "terminal") continue;
       try { specs.push(this.spec(emp, this.running.has(emp.id) ? this.store.state(emp.id).sessionId : this.liveSession(emp.id))); }
       catch (e) { this.store.log("terminal-problem", { employee: emp.id, error: String((e as Error)?.message ?? e).slice(0, 300) }); }

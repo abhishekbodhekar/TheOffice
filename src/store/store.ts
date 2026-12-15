@@ -89,6 +89,8 @@ const FLOOR_MANAGER = {
 
 export class Store {
   readonly root: string;
+  /** Where each Codex conversation file was found, by thread id. */
+  private readonly rollouts = new Map<string, string>();
 
   constructor(root: string) {
     this.root = path.resolve(root);
@@ -98,8 +100,33 @@ export class Store {
   p(...parts: string[]): string { return path.join(this.root, ...parts); }
   employeeDir(id: string): string { return this.p("employees", id); }
   claudeHome(): string { return this.p("claude-home"); }
+  /** Codex's own folder for the office (CODEX_HOME): its login, settings and conversations. */
+  codexHome(): string { return this.p("codex-home"); }
   transcript(id: string, sessionId: string): string {
+    if (this.employee(id)?.engine === "codex") return this.codexTranscript(sessionId);
     return this.p("claude-home", "projects", id, `${sessionId}.jsonl`);
+  }
+  /** Codex keeps a conversation in codex-home/sessions/<year>/<month>/<day>/rollout-<time>-<thread id>.jsonl.
+   *  The path of one that is not there (yet) is given in the same folder, so a check for it fails. */
+  codexTranscript(threadId: string): string {
+    const root = this.p("codex-home", "sessions");
+    const known = this.rollouts.get(threadId);
+    if (known && fs.existsSync(known)) return known;
+    const end = `-${threadId}.jsonl`;
+    const down = (dir: string, depth: number): string | null => {
+      let names: string[];
+      try { names = fs.readdirSync(dir).sort().reverse(); } catch { return null; } // newest first
+      for (const n of names) {
+        const p = path.join(dir, n);
+        if (depth === 3) { if (n.endsWith(end)) return p; continue; }
+        const hit = down(p, depth + 1);
+        if (hit) return hit;
+      }
+      return null;
+    };
+    const hit = /^[\w-]+$/.test(threadId) ? down(root, 0) : null;
+    if (hit) this.rollouts.set(threadId, hit);
+    return hit ?? path.join(root, `rollout${end}`);
   }
 
   // ---- office ----
@@ -186,6 +213,7 @@ export class Store {
       // (OFFICE_DEFAULT_RUNTIME=sdk is for the live test scripts.)
       runtime: input.runtime ?? ((input.kind === "temp" && process.env.CLAUDE_CODE_OAUTH_TOKEN) || process.env.OFFICE_DEFAULT_RUNTIME === "sdk" ? "sdk" : "terminal"),
       ...(input.permissions ? { permissions: input.permissions } : {}),
+      ...(input.engine === "codex" ? { engine: "codex" as const } : {}),
       ...(input.startedBy ? { startedBy: input.startedBy } : {}),
       ...(input.objective ? { objective: input.objective } : {}),
     };

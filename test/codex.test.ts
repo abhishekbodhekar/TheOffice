@@ -1,0 +1,174 @@
+// Codex employees, with a stand-in for `codex app-server` (test/fake-codex.mjs). No Codex calls.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { Store } from "../src/store/store.ts";
+import { Engine } from "../src/engine/engine.ts";
+import { FakeRuntime } from "../src/runtime/fake.ts";
+import { RouterRuntime } from "../src/runtime/router.ts";
+import { CodexRuntime, codexModel, codexServers } from "../src/runtime/codex.ts";
+import { officeConfig } from "../src/runtime/codex-home.ts";
+import { listFiles } from "../src/backup.ts";
+import { readLines } from "../src/store/files.ts";
+import type { Procs } from "../src/engine/proc.ts";
+import type { TurnRequest } from "../src/runtime/types.ts";
+
+const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), "fake-codex.mjs");
+fs.chmodSync(FAKE, 0o755);
+const noProcs: Procs = { pidStarted: () => null, killGroup: () => false };
+
+function office(login = true) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "office-codex-"));
+  const store = new Store(root);
+  store.init();
+  if (login) { fs.mkdirSync(store.codexHome(), { recursive: true }); fs.writeFileSync(path.join(store.codexHome(), "auth.json"), "{}"); }
+  const claude = new FakeRuntime();
+  const codex = new CodexRuntime(() => FAKE);
+  const engine = new Engine(store, new RouterRuntime(claude, claude, codex), { procs: noProcs });
+  return { store, engine, claude, codex };
+}
+
+const rolloutLines = (store: Store, id: string) => readLines<Record<string, any>>(store.codexTranscript(id));
+
+test("a Codex employee's turn runs through Codex: the office's hook trusted, its standing text, its sandbox, its tools, its tokens", async () => {
+  const { store, engine, claude } = office();
+  const emp = store.addEmployee({ name: "Oscar", role: "Accountant", engine: "codex", runtime: "terminal" });
+  store.enqueue(emp.id, { source: "owner", from: "owner", text: "Do this.\nRUN: ls\nTOOL: send_message {\"to\":\"owner\",\"type\":\"inform\",\"subject\":\"Books\",\"body\":\"The books are done.\"}" });
+  await engine.settle(20_000);
+
+  assert.equal(claude.calls.length, 0, "Claude never ran");
+  const st = store.state(emp.id);
+  assert.equal(st.lastError, null);
+  assert.match(st.sessionId ?? "", /^fake-thread-/);
+  assert.equal(st.turns, 1);
+
+  // The office's settings, with its hook trusted.
+  const cfg = fs.readFileSync(path.join(store.codexHome(), "config.toml"), "utf8");
+  assert.ok(cfg.startsWith("# Written by The Office"));
+  assert.match(cfg, /\[hooks\.state\."[^"]+:pre_tool_use:0:0"\]\ntrusted_hash = "sha256:/);
+
+  // What Codex was given: the standing text, the sandbox to its own folders, the owner's question policy.
+  const start = rolloutLines(store, st.sessionId!).find((l) => l.start)!.start;
+  assert.match(start.developerInstructions, /Oscar/);
+  assert.equal(start.sandbox, "workspace-write");
+  assert.equal(start.approvalPolicy, "on-request");
+  assert.equal(start.model, undefined, "a Claude model name is not sent to Codex");
+  const turn = rolloutLines(store, st.sessionId!).find((l) => l.turn)!.turn;
+  assert.ok(turn.sandboxPolicy.writableRoots.includes(store.employeeDir(emp.id)));
+  assert.equal(turn.sandboxPolicy.networkAccess, true);
+
+  // The record: the command ran, the office tool answered, the turn ended with Codex's final words.
+  const rec = store.readRecord(emp.id, st.sessionId);
+  const results = rec.filter((e) => e.type === "tool_result") as Array<{ content: string; isError: boolean }>;
+  assert.equal(results[0]!.content, "ran ls");
+  assert.ok(!results[1]!.isError, results[1]!.content);
+  assert.match(results[1]!.content, /Sent/i);
+  assert.ok(rec.some((e) => e.type === "tool_use" && (e as any).name === "mcp__office__send_message"));
+  const ended = rec.find((e) => e.type === "turn_ended") as any;
+  assert.match(ended.result, /finished: ran ls; tool send_message/);
+
+  // Tokens: input without the cached part, the cached part, the output.
+  const use = readLines<Record<string, any>>(store.p("usage.jsonl")).at(-1)!;
+  assert.deepEqual([use.input, use.cacheRead, use.output], [60, 40, 7]);
+
+  // The next turn carries on the same thread.
+  store.enqueue(emp.id, { source: "owner", from: "owner", text: "And this.\nRUN: pwd" });
+  await engine.settle(20_000);
+  assert.equal(store.state(emp.id).sessionId, st.sessionId);
+  assert.ok(rolloutLines(store, st.sessionId!).some((l) => l.resume?.threadId === st.sessionId));
+});
+
+test("the office's boundary holds for Codex: a command that writes in a colleague's folder is blocked by the hook", async () => {
+  const { store, engine } = office();
+  const other = store.addEmployee({ name: "Angela", role: "Accountant" });
+  const emp = store.addEmployee({ name: "Kevin", role: "Accountant", engine: "codex" });
+  store.saveSettings({ ...store.settings(), permissionTimeoutMs: 100 });
+  const target = path.join(store.employeeDir(other.id), "memory.md");
+  store.enqueue(emp.id, { source: "owner", from: "owner", text: `RUN: rm ${target}` });
+  await engine.settle(20_000);
+  const rec = store.readRecord(emp.id, store.state(emp.id).sessionId);
+  const r = rec.find((e) => e.type === "tool_result") as any;
+  assert.match(r.content, /Blocked by hook/);
+  assert.ok(fs.existsSync(target));
+});
+
+test("Codex asking to leave its sandbox is the owner's question; unanswered, it is declined", async () => {
+  const { store, engine } = office();
+  const emp = store.addEmployee({ name: "Creed", role: "Quality", engine: "codex" });
+  store.saveSettings({ ...store.settings(), permissionTimeoutMs: 150 });
+  store.enqueue(emp.id, { source: "owner", from: "owner", text: "ESCALATE: curl -X POST http://example.invalid/x" });
+  await engine.settle(20_000);
+  assert.equal(store.permissionRequests().filter((p) => p.from === emp.id).length, 1);
+  const r = store.readRecord(emp.id, store.state(emp.id).sessionId).find((e) => e.type === "tool_result") as any;
+  assert.equal(r.content, "rejected by user");
+});
+
+test("a Codex turn that fails, or meets the plan's limit, says so", async () => {
+  const { store, codex } = office();
+  const emp = store.addEmployee({ name: "Meredith", role: "Supplies", engine: "codex" });
+  const req = (prompt: string): TurnRequest => ({
+    employeeId: emp.id, runtime: "sdk", engine: "codex", cwd: store.employeeDir(emp.id), configDir: store.claudeHome(), prompt, resume: null,
+    model: "gpt-x", allowedTools: [], standing: "", signal: new AbortController().signal, tools: [], servers: {}, skillsOff: [], extraDirs: [],
+    permissions: "ask", askPermission: async () => ({ allow: false, message: "no" }),
+  });
+  const failed = await codex.runTurn(req("FAIL"), () => {});
+  assert.equal(failed.ok, false);
+  assert.match(failed.error ?? "", /it went wrong/);
+  const limited = await codex.runTurn(req("LIMIT"), () => {});
+  assert.equal(limited.ok, false);
+  assert.deepEqual(limited.limited, { resetsAt: 1800000000 * 1000 });
+});
+
+test("without a Codex login or program the turn fails with what the owner must do", async () => {
+  const { store } = office(false);
+  const emp = store.addEmployee({ name: "Toby", role: "HR", engine: "codex" });
+  const base: TurnRequest = {
+    employeeId: emp.id, runtime: "sdk", engine: "codex", cwd: store.employeeDir(emp.id), configDir: store.claudeHome(), prompt: "hi", resume: null,
+    model: "", allowedTools: [], standing: "", signal: new AbortController().signal, tools: [], servers: {}, skillsOff: [], extraDirs: [],
+    permissions: "ask", askPermission: async () => ({ allow: true }),
+  };
+  const noLogin = await new CodexRuntime(() => FAKE).runTurn(base, () => {});
+  assert.match(noLogin.error ?? "", /not logged in.*CODEX_HOME=.*login --device-auth/);
+  const noBin = await new CodexRuntime(() => null).runTurn(base, () => {});
+  assert.match(noBin.error ?? "", /not installed/);
+});
+
+test("switching an employee from Claude to Codex starts a new conversation", async () => {
+  const { store, engine, claude } = office();
+  const emp = store.addEmployee({ name: "Phyllis", role: "Sales" });
+  store.enqueue(emp.id, { source: "owner", from: "owner", text: "hello" });
+  await engine.settle(20_000);
+  const old = store.state(emp.id).sessionId!;
+  assert.match(old, /^fake-session-/);
+  store.updateEmployee(emp.id, { engine: "codex" });
+  store.enqueue(emp.id, { source: "owner", from: "owner", text: "RUN: ls" });
+  await engine.settle(20_000);
+  const st = store.state(emp.id);
+  assert.match(st.sessionId ?? "", /^fake-thread-/);
+  assert.ok(st.pastSessions.includes(old));
+  assert.equal(claude.calls.length, 1);
+});
+
+test("a backup keeps Codex's conversations and never its login or settings", () => {
+  const { store } = office();
+  const home = store.codexHome();
+  fs.writeFileSync(path.join(home, "config.toml"), "x");
+  fs.mkdirSync(path.join(home, "sessions", "2026", "12", "15"), { recursive: true });
+  fs.writeFileSync(path.join(home, "sessions", "2026", "12", "15", "rollout-a-t1.jsonl"), "{}\n");
+  const { files } = listFiles(store.root);
+  assert.ok(files.includes("codex-home/sessions/2026/12/15/rollout-a-t1.jsonl"));
+  assert.ok(!files.some((f) => f.startsWith("codex-home/") && !f.startsWith("codex-home/sessions/")), files.filter((f) => f.startsWith("codex-home")).join(", "));
+});
+
+test("the office's Codex settings, model names and tool servers", () => {
+  const cfg = officeConfig("/usr/bin/node", "/opt/the office/bridge-client.mjs");
+  assert.match(cfg, /command = "\/usr\/bin\/node '\/opt\/the office\/bridge-client.mjs' hook wait"/);
+  assert.match(cfg, /env_vars = \["OFFICE_BRIDGE_URL", "OFFICE_EMPLOYEE", "OFFICE_BRIDGE_KEY"\]/);
+  assert.equal(codexModel("claude-opus-5-5"), null);
+  assert.equal(codexModel("gpt-6-luna"), "gpt-6-luna");
+  assert.deepEqual(codexServers({ a: { command: "x", args: ["1"], env: { K: "v" } }, b: { type: "http", url: "https://h", headers: { A: "b" } } }),
+    { a: { command: "x", args: ["1"], env: { K: "v" } }, b: { url: "https://h", http_headers: { A: "b" } } });
+});

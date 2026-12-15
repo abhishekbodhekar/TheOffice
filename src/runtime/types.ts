@@ -5,6 +5,8 @@ export interface TurnRequest {
   employeeId: string;
   /** How this employee runs: through the Agent SDK, or as a live Claude Code terminal. */
   runtime: "sdk" | "terminal";
+  /** Which agent runs the turn: Claude Code, or Codex (in the background; `runtime` is then "sdk"). */
+  engine?: "claude" | "codex";
   /** Folder the session works in. */
   cwd: string;
   /** Claude Code's own folder inside the data folder. */

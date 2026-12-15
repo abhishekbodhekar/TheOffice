@@ -87,7 +87,8 @@ A backup holds the office, not the code: employees, their notes and conversation
 mail, tasks, schedules, settings, skills. It leaves out other backups and the whole
 `projects` folder (every clone and every employee's working copy), and it never holds
 the Claude token. For each project it notes the name and the remote address, without
-any name or password written into that address.
+any name or password written into that address. Of Codex's folder (`codex-home`, for Codex employees) it
+keeps only the conversations: never its login (`auth.json`) or its settings.
 
 So before a backup that matters, have the work pushed. What a restore cannot bring back:
 
