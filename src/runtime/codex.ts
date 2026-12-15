@@ -324,12 +324,13 @@ export class CodexRuntime implements Runtime {
     // Codex's own file edits (apply_patch) come as patch text: each file it names is judged as a write to that file.
     const patch = patchText(input);
     const base = typeof ev.cwd === "string" && ev.cwd ? ev.cwd : req.cwd;
-    const each = patch === null ? [req.checkTool?.(tool, input)] : patchFiles(patch).map((f) => req.checkTool?.("Write", { file_path: path.resolve(base, f) }));
+    // The call itself is always judged; a patch it carries (apply_patch, or one fed to the shell) adds its files.
+    const each = [req.checkTool?.(tool, input), ...(patch === null ? [] : patchFiles(patch).map((f) => req.checkTool?.("Write", { file_path: path.resolve(base, f) })))];
     const v = each.find((x) => x?.decision === "deny") ?? each.find(Boolean);
     if (!v) {
       // At "ask", a shell command off the everyday list is the owner's question, as it is for a Claude employee;
       // Codex alone would run it in its sandbox without asking. The office's rules pass the everyday ones.
-      if (patch === null && tool === "Bash" && req.permissions === "ask") {
+      if (tool === "Bash" && req.permissions === "ask") {
         const d = await req.askPermission(tool, input, req.signal);
         return d.allow ? {} : deny(d.message);
       }

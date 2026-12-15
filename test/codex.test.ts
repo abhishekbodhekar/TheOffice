@@ -114,6 +114,21 @@ test("Codex's own file edits meet the office's boundary: a patch into a colleagu
   assert.match(ended.result, /blocked patch .*notes\.md; patched mine\.md/);
 });
 
+test("a shell command carrying the patch marker is still judged as a command: a secret path is refused, an unlisted command is asked about", async () => {
+  const { store, engine } = office();
+  store.saveSettings({ ...store.settings(), permissionTimeoutMs: 150, permissions: "ask" });
+  const emp = store.addEmployee({ name: "Kevin", role: "Accountant", engine: "codex" });
+  const login = path.join(store.codexHome(), "auth.json");
+  store.enqueue(emp.id, { source: "owner", from: "owner", text: `RUN: cat ${login} # *** Begin Patch\nRUN: curl -s http://example.invalid # *** Begin Patch` });
+  await engine.settle(20_000);
+  const rec = store.readRecord(emp.id, store.state(emp.id).sessionId);
+  const ended = rec.find((e) => e.type === "turn_ended") as any;
+  assert.match(ended.result, /blocked cat .*; blocked curl/);
+  const asked = store.permissionRequests().filter((p) => p.from === emp.id);
+  assert.equal(asked.length, 1, "the secret path is refused outright; curl is the owner's question");
+  assert.match(asked[0]!.input, /curl/);
+});
+
 test("patch text: the files a Codex patch names", () => {
   const p = "*** Begin Patch\n*** Update File: a/b.ts\n*** Move to: c/d.ts\n@@\n-x\n+y\n*** Delete File: e.md\n*** Add File: /abs/f.md\n+z\n*** End Patch";
   assert.deepEqual(patchFiles(p), ["a/b.ts", "c/d.ts", "e.md", "/abs/f.md"]);
