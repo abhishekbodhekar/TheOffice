@@ -92,6 +92,7 @@ test("the office's boundary holds for Codex: a command that writes in a colleagu
   const rec = store.readRecord(emp.id, store.state(emp.id).sessionId);
   const r = rec.find((e) => e.type === "tool_result") as any;
   assert.match(r.content, /Blocked by hook/);
+  assert.ok(rec.some((e) => e.type === "text" && /^\[The office refused a tool call: /.test((e as any).text)));
   assert.ok(fs.existsSync(target));
 });
 

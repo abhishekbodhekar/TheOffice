@@ -136,7 +136,8 @@ export class CodexRuntime implements Runtime {
             lastText = it.text;
             if (it.phase === "final_answer") finals.push(it.text);
           } else if (it.type === "commandExecution") {
-            emit({ type: "tool_result", id: it.id, content: String(it.aggregatedOutput ?? ""), isError: it.status !== "completed" || (it.exitCode ?? 0) !== 0 });
+            const failed = it.status !== "completed" || (it.exitCode ?? 0) !== 0;
+            emit({ type: "tool_result", id: it.id, content: String(it.aggregatedOutput || (it.status !== "completed" ? `(${it.status ?? "not run"})` : "")), isError: failed });
           } else if (it.type === "fileChange") {
             emit({ type: "tool_result", id: it.id, content: `${it.status}: ${(it.changes ?? []).map((c: any) => c.path).join(", ")}`, isError: it.status !== "completed" });
           } else if (it.type === "mcpToolCall") {
@@ -144,6 +145,13 @@ export class CodexRuntime implements Runtime {
           } else if (it.type === "contextCompaction") {
             emit({ type: "compacted", preTokens: out.contextTokens ?? 0, postTokens: null });
           }
+          break;
+        }
+        case "hook/completed": {
+          // A call the office's hook refused never becomes an item: say so in the record.
+          if (p.run?.status !== "blocked") break;
+          const why = (p.run.entries ?? []).map((x: any) => String(x?.text ?? "")).filter(Boolean).join(" ");
+          emit({ type: "text", text: `[The office refused a tool call${why ? `: ${why}` : ""}]` });
           break;
         }
         case "thread/tokenUsage/updated": {

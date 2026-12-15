@@ -70,6 +70,7 @@ async function turn(threadId, turnId, prompt) {
       const id = `exec-${++n}`;
       const out = runHook(threadId, "Bash", { command: m[1] });
       const denied = out?.hookSpecificOutput?.permissionDecision === "deny";
+      if (denied) notify("hook/completed", { threadId, turnId, run: { id: `pre-tool-use:${n}`, status: "blocked", entries: [{ kind: "feedback", text: out.hookSpecificOutput.permissionDecisionReason }] } });
       notify("item/started", { threadId, turnId, item: { type: "commandExecution", id, command: m[1], status: "inProgress" } });
       notify("item/completed", { threadId, turnId, item: { type: "commandExecution", id, command: m[1], status: denied ? "declined" : "completed", aggregatedOutput: denied ? `Blocked by hook: ${out.hookSpecificOutput.permissionDecisionReason}` : `ran ${m[1]}`, exitCode: denied ? null : 0 } });
       said.push(denied ? `blocked ${m[1]}` : `ran ${m[1]}`);
