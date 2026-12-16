@@ -103,6 +103,9 @@ on it. Every office turn runs on that connection, and the office sees the turns 
 - A turn typed in the terminal app goes into the employee's record as typed by the owner, not inside an office
   turn. The office knows which turn is its own by the turn's id.
 - An office turn waits until a typed turn has ended.
+- A question to the owner closes when Codex no longer waits for it: when Codex ends the call (the hook goes),
+  or when the office turn it came from ends. Until then it holds the employee's mail, as for a Claude terminal.
+  (Seen 16 Dec: Codex ended a call still waiting on the owner, and its question stayed open for 10 minutes.)
 - A cut office turn is asked to stop. If it has not stopped 5 seconds later, the app-server is stopped, which
   always ends it, and is started again when the employee is next needed.
 - When the employee's standing text, model, level, skills or tools change, the app-server is started again once

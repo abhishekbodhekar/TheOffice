@@ -91,7 +91,12 @@ function contentText(content: unknown): string {
   return content.map((b: any) => (b?.type === "text" ? String(b.text ?? "") : `[${b?.type ?? "block"}]`)).join("\n");
 }
 
-interface Live { key: string; req: TurnRequest }
+interface Live {
+  key: string;
+  req: TurnRequest;
+  /** Aborted when the office turn this is for ends: a question still open from it is no longer waited for. */
+  ends?: AbortController;
+}
 
 /** An employee's own long-lived app-server, for an employee that runs as a terminal. */
 interface Host {
@@ -817,7 +822,8 @@ export class CodexRuntime implements Runtime {
     try { host = await this.startHost(req); }
     catch (e) { out.error = String((e as Error)?.message ?? e).slice(0, 600); return out; }
     host.turn = true;
-    this.live.set(req.employeeId, { key: host.key, req });
+    const ends = new AbortController();
+    this.live.set(req.employeeId, { key: host.key, req, ends });
     try {
       if (host.child.pid) emit({ type: "spawned", pid: host.child.pid });
       // What the owner typed in the terminal app may still be running: wait for it to end.
@@ -882,6 +888,8 @@ export class CodexRuntime implements Runtime {
       }
       return out;
     } finally {
+      // A question from this turn that is still open (its hook left running) closes with it, as for a Claude terminal.
+      ends.abort();
       host.turn = false;
       if (host.thread && out.sessionId === host.thread && !host.stopping) { host.shown = true; this.showHost(host); }
       // Between the office's turns the host's hooks are judged by the employee's standing rules.
@@ -915,7 +923,13 @@ export class CodexRuntime implements Runtime {
       for await (const c of q) chunks.push(c as Buffer);
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
       const req = live.req;
-      if (q.url === "/hook") return reply(200, { output: await this.onHook(req, body) });
+      if (q.url === "/hook") {
+        // The hook gone before the office answered (Codex ended the call): nobody waits for this answer any more.
+        const gone = new AbortController();
+        s.on("close", () => { if (!s.writableEnded) gone.abort(); });
+        const signal = AbortSignal.any([req.signal, gone.signal, ...(live.ends ? [live.ends.signal] : [])]);
+        return reply(200, { output: await this.onHook(req, body, signal) });
+      }
       if (q.url === "/tools") {
         return reply(200, {
           tools: req.tools.map((t) => ({
@@ -941,7 +955,7 @@ export class CodexRuntime implements Runtime {
   }
 
   /** The office's file boundary, before every tool call. Codex hooks can allow or deny, not ask: a question goes to the owner here, and the hook waits. */
-  private async onHook(req: TurnRequest, ev: Record<string, any>): Promise<unknown> {
+  private async onHook(req: TurnRequest, ev: Record<string, any>, signal: AbortSignal = req.signal): Promise<unknown> {
     if (ev.hook_event_name !== "PreToolUse") return {};
     const tool = String(ev.tool_name ?? "");
     const input = (ev.tool_input && typeof ev.tool_input === "object" ? ev.tool_input : {}) as Record<string, unknown>;
@@ -955,13 +969,13 @@ export class CodexRuntime implements Runtime {
       // At "ask", a shell command off the everyday list is the owner's question, as it is for a Claude employee;
       // Codex alone would run it in its sandbox without asking. The office's rules pass the everyday ones.
       if (tool === "Bash" && req.permissions === "ask") {
-        const d = await req.askPermission(tool, input, req.signal);
+        const d = await req.askPermission(tool, input, signal);
         return d.allow ? {} : deny(d.message);
       }
       return {};
     }
     if (v.decision === "deny") return deny(v.reason);
-    const d = await req.askPermission(tool, input, req.signal);
+    const d = await req.askPermission(tool, input, signal);
     return d.allow ? {} : deny(d.message);
   }
 

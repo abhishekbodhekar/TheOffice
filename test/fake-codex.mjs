@@ -3,6 +3,8 @@
 // server from CODEX_HOME/config.toml, runs them the way Codex does, and writes a conversation file.
 // What a turn does is read from the prompt, one line each:
 //   RUN: <command>        the shell command, after the office's PreToolUse hook
+//   RUN-GONE: <command>   the hook is ended after 800 ms, before it is answered (Codex ending a pending call)
+//   RUN-LEFT: <command>   the hook is started and left running; the turn goes on without its answer
 //   ESCALATE: <command>   a command that asks to leave the sandbox (an approval request to the office)
 //   TOOL: <name> <json>   an office tool, through the office's tool server
 //   PATCH: <file>         Codex's own file edit (apply_patch), after the office's PreToolUse hook
@@ -116,10 +118,10 @@ function write(id) {
 const rollout = (id) => path.join(home, "sessions", "2026", "12", "15", `rollout-2026-12-15T00-00-00-${id}.jsonl`);
 const note = (id, o) => { fs.mkdirSync(path.dirname(rollout(id)), { recursive: true }); fs.appendFileSync(rollout(id), `${JSON.stringify(o)}\n`); };
 
-function runHook(threadId, toolName, toolInput) {
+function runHook(threadId, toolName, toolInput, timeout) {
   const cmd = hookCmd();
   if (!cmd) return null;
-  const r = spawnSync("sh", ["-c", cmd], { input: JSON.stringify({ hook_event_name: "PreToolUse", session_id: threadId, tool_name: toolName, tool_input: toolInput }), encoding: "utf8", env: process.env });
+  const r = spawnSync("sh", ["-c", `exec ${cmd}`], { input: JSON.stringify({ hook_event_name: "PreToolUse", session_id: threadId, tool_name: toolName, tool_input: toolInput }), encoding: "utf8", env: process.env, ...(timeout ? { timeout, killSignal: "SIGKILL" } : {}) });
   try { return JSON.parse(r.stdout); } catch { return null; }
 }
 
@@ -160,7 +162,16 @@ async function turn(threadId, turnId, prompt) {
       const end = Date.now() + Number(m[1]);
       while (Date.now() < end && !stopped()) await new Promise((r) => setTimeout(r, 20));
     }
-    else if ((m = /^RUN: (.*)$/.exec(line))) {
+    else if ((m = /^RUN-GONE: (.*)$/.exec(line))) {
+      runHook(threadId, "Bash", { command: m[1] }, 800);
+      said.push(`ended ${m[1]}`);
+    } else if ((m = /^RUN-LEFT: (.*)$/.exec(line))) {
+      const p = spawn("sh", ["-c", `exec ${hookCmd()}`], { env: process.env, stdio: ["pipe", "ignore", "ignore"] });
+      p.stdin.end(JSON.stringify({ hook_event_name: "PreToolUse", session_id: threadId, tool_name: "Bash", tool_input: { command: m[1] } }));
+      setTimeout(() => p.kill("SIGKILL"), 5_000).unref();
+      await new Promise((r) => setTimeout(r, 300));
+      said.push(`left ${m[1]}`);
+    } else if ((m = /^RUN: (.*)$/.exec(line))) {
       const id = `exec-${++n}`;
       const out = runHook(threadId, "Bash", { command: m[1] });
       const denied = out?.hookSpecificOutput?.permissionDecision === "deny";
