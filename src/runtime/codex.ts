@@ -590,6 +590,9 @@ export class CodexRuntime implements Runtime {
     Object.assign(env, { TERM: "xterm-256color", COLORTERM: "truecolor" });
     const args = [
       "--remote", `unix://${checked.target}`, "-C", spec.cwd,
+      // Inline, not full screen: the lines stay in the terminal's scrollback, so the Terminal tab scrolls with the
+      // wheel or a finger as a Claude terminal does. Full screen, Codex keeps no lines above and the tab cannot scroll.
+      "--no-alt-screen",
       // No sandbox or approval flags: Codex 0.177 refuses writable_roots with --remote ("Configure additional workspace
       // roots on the server") and -s/-a when resuming a remote thread. The app-server and the thread hold them.
       "resume", host.thread!,

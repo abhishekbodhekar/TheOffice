@@ -301,6 +301,7 @@ test("the Terminal tab shows Codex's terminal app viewing the employee's app-ser
   assert.equal(args[args.indexOf("-C") + 1], s.cwd);
   assert.ok(!args.includes("-s") && !args.includes("-a"), "the terminal app refuses permission overrides when resuming a remote thread");
   assert.deepEqual(args.slice(-2), ["resume", t1.sessionId]);
+  assert.ok(args.indexOf("--no-alt-screen") > 0 && args.indexOf("--no-alt-screen") < args.indexOf("resume"), "inline, so the Terminal tab can scroll");
   assert.ok(!args.some((a) => a.includes("writable_roots")), "the terminal app refuses writable roots with --remote");
   const served = fs.readFileSync(path.join(home, "fake-spawns.log"), "utf8").trim().split("\n").filter((l) => l.includes(" listen "));
   assert.equal(served.length, 1);
