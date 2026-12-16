@@ -2,54 +2,8 @@
 // with Ctrl+S and comes back once the message is taken. Against the Claude Code stand-in (test/fake-claude.mjs).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { Store } from "../src/store/store.ts";
-import { Engine } from "../src/engine/engine.ts";
-import { FakeRuntime } from "../src/runtime/fake.ts";
-import { RouterRuntime } from "../src/runtime/router.ts";
-import { draftOf, TerminalRuntime } from "../src/runtime/terminal.ts";
-import { ownerSay } from "../src/engine/mail.ts";
-import type { Procs } from "../src/engine/proc.ts";
-
-const noProcs: Procs = { pidStarted: () => null, killGroup: () => false };
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const fake = path.join(path.dirname(fileURLToPath(import.meta.url)), "fake-claude.mjs");
-const until = async (ok: () => boolean, what: string, ms = 15_000) => {
-  const end = Date.now() + ms;
-  while (!ok()) { if (Date.now() > end) throw new Error(`timed out waiting for ${what}`); await sleep(25); }
-};
-
-/** An office with one terminal employee that has had a first turn; `run` gets what the tests need. */
-async function withTerminal(run: (o: {
-  terminals: TerminalRuntime; id: string; say: (text: string) => void; texts: () => string[]; turns: (n: number) => () => boolean; screen: () => Promise<string>; log: () => string;
-}) => Promise<void>): Promise<void> {
-  process.env.CLAUDE_CODE_OAUTH_TOKEN ??= "test-token";
-  const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "office-draft-")));
-  store.init();
-  const jan = store.addEmployee({ name: "Jan", role: "Manager", runtime: "terminal" });
-  const terminals = new TerminalRuntime({ bin: process.execPath, binArgs: [fake] });
-  const engine = new Engine(store, new RouterRuntime(new FakeRuntime(), terminals), { procs: noProcs, pollMs: 20 });
-  engine.start();
-  const texts = () => store.readRecord(jan.id, store.state(jan.id).sessionId).filter((e) => e.type === "text").map((e) => (e as { text: string }).text);
-  const turns = (n: number) => () => store.state(jan.id).turns >= n && !store.state(jan.id).lock;
-  // The screen as a view opened now is shown it.
-  const screen = () => new Promise<string>((resolve) => {
-    const v = terminals.attach(jan.id, { open: (s) => { resolve(s); queueMicrotask(() => v?.detach()); }, data: () => {}, size: () => {} });
-  });
-  try {
-    await until(() => terminals.has(jan.id), "the terminal to open");
-    ownerSay(store, jan.id, "first");
-    await until(turns(1), "the first turn");
-    await run({ terminals, id: jan.id, say: (text) => ownerSay(store, jan.id, text), texts, turns, screen, log: () => fs.readFileSync(path.join(store.root, "log.jsonl"), "utf8") });
-  } finally {
-    store.updateEmployee(jan.id, { runtime: "sdk" });
-    await until(() => !terminals.has(jan.id), "the terminal to close").catch(() => {});
-    await engine.stop();
-  }
-}
+import { draftOf } from "../src/runtime/terminal.ts";
+import { sleep, until, withTerminal } from "./terminal-box.ts";
 
 test("the box's text is read from the screen, and the grey hint in an empty box is not text", () => {
   const rule = "─".repeat(60);
@@ -61,7 +15,7 @@ test("the box's text is read from the screen, and the grey hint in an empty box 
 });
 
 test("text the owner left in the box is put aside, the office's message goes alone, and the text comes back", async () => {
-  await withTerminal(async ({ terminals, id, say, texts, turns, screen }) => {
+  await withTerminal(async ({ terminals, id, say, texts, turns, screen, escs }) => {
     terminals.draftQuietMs = 300;
     terminals.input(id, "half typed");
     await sleep(500);
@@ -72,7 +26,8 @@ test("text the owner left in the box is put aside, the office's message goes alo
     assert.match(last, /^echo: /);
     assert.doesNotMatch(last, /half typed/, "the owner's text did not go with the office's message");
     await until(() => texts().length >= 2, "the reply");
-    assert.match(await screen(), /❯ half typed\s*$/, "the owner's text is back in the box");
+    assert.match(await screen(), /❯ half typed(\s|\x1b\[[\d;?]*[A-Za-z])*$/, "the owner's text is back in the box (cursor moves may follow)");
+    assert.deepEqual(escs(), [], "a box on the screen gets no Esc");
   });
 });
 

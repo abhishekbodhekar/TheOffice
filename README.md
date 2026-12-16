@@ -50,6 +50,8 @@ second Linux machine at a different path, where the manager answered from its ol
   message: once the owner has pressed no key for 2 minutes, the office puts it aside
   with Ctrl+S (Claude Code's stash) before typing, and Claude Code puts it back in the
   box as soon as the message is taken. While the owner is still typing, the office waits.
+  A picker or panel left open over the box (/model, /usage, a menu) is closed with Esc first, once
+  the owner has pressed no key for 2 minutes; a box that is showing never gets an Esc.
 - Secrets: keys and passwords for the employees' work are saved by the owner in Settings
   (or `office secret set NAME`). An employee uses one by name, `office-secret run NAME -- command`:
   the command gets the value in its environment, the employee does not see it, and the value is

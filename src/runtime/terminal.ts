@@ -85,14 +85,30 @@ const DRAFT_QUIET_MS = 2 * 60_000;
  * after it up to the next rule. The grey hint shown in an empty box is dim, so it is not text.
  */
 export function draftOf(lines: string[]): string {
-  const rule = (l: string) => /^─{8,}/.test(l);
-  for (let i = lines.length - 1; i > 0; i--) {
-    if (!lines[i]!.startsWith("❯") || !rule(lines[i - 1]!)) continue;
-    const text = [lines[i]!.slice(1)];
-    for (let j = i + 1; j < lines.length && !rule(lines[j]!); j++) text.push(lines[j]!);
-    return text.join("\n").trim();
-  }
-  return "";
+  const i = boxAt(lines);
+  if (i < 0) return "";
+  const text = [lines[i]!.slice(1)];
+  for (let j = i + 1; j < lines.length && !isRule(lines[j]!); j++) text.push(lines[j]!);
+  return text.join("\n").trim();
+}
+
+const isRule = (l: string) => /^─{8,}/.test(l);
+
+/**
+ * The row of Claude Code's input box on its screen, or -1 when no box is shown. A picker or panel (/model, /help,
+ * /usage, a menu) takes the box's place until it is closed (seen on 2.1.326: Esc closes it and the box is back).
+ */
+export function boxAt(lines: string[]): number {
+  for (let i = lines.length - 1; i > 0; i--) if (lines[i]!.startsWith("❯") && isRule(lines[i - 1]!)) return i;
+  return -1;
+}
+
+/**
+ * What a browser's terminal sends by itself rather than the owner: focus in and out, and answers to the
+ * terminal's queries (device attributes, cursor position, status, colours). Arrows, Esc and other keys are the owner's.
+ */
+export function isTerminalReply(data: string): boolean {
+  return /^\x1b\[[IO]$/.test(data) || /^\x1b\[[?>=]?[\d;]*[cRn]$/.test(data) || /^\x1b[\]P_^]/.test(data);
 }
 
 export function claudeBinary(): string {
@@ -128,6 +144,8 @@ export class TerminalRuntime implements Runtime {
   private readonly opts: TerminalOptions;
   /** How long the owner must have pressed no key before the office puts aside what they left typed in the box. */
   draftQuietMs = DRAFT_QUIET_MS;
+  /** How long no box must be on the screen before the office takes it as covered (it may just be drawing). */
+  coverSettleMs = 3_000;
   private readonly client = path.join(path.dirname(fileURLToPath(import.meta.url)), "bridge-client.mjs");
 
   constructor(opts: TerminalOptions = {}) {
@@ -677,8 +695,35 @@ export class TerminalRuntime implements Runtime {
     }
   }
 
+  /**
+   * A picker or panel left open in the terminal (the owner's /usage, /model, a menu) covers the box, and what the
+   * office types goes into it instead (seen 16 Dec: Michael got no mail for 9 minutes, until the owner pressed Esc).
+   * When no box has been on the screen for a moment and the owner has pressed no key for the quiet time, the office
+   * presses Esc, which closes it. A box on the screen gets no Esc. If the box does not come back after three, the
+   * office says so in the log and types anyway: a message the terminal does not take fails the turn, which is retried.
+   */
+  private async uncover(t: Term, turn: Turn): Promise<boolean> {
+    let since = Date.now();
+    let settle = this.coverSettleMs;
+    for (let escs = 0; ;) {
+      if (t.exited || t.turn !== turn) return false;
+      if (boxAt(await t.screen.lines()) >= 0) return true;
+      if (Date.now() - since < settle) { await sleep(200); continue; }
+      if (Date.now() - t.keyAt < this.draftQuietMs) { await sleep(500); continue; }
+      if (escs === 3) {
+        this.onLoose?.(t.id, { type: "problem", text: `no input box on the terminal's screen after ${escs} Esc; the message is typed anyway${this.screenTail(t)}` });
+        return true;
+      }
+      t.pty.write("\x1b");
+      escs++;
+      since = Date.now();
+      settle = Math.min(settle, 1_000);
+    }
+  }
+
   /** Put the prompt into the terminal and press Enter; make sure Claude Code took it. */
   private async submit(t: Term, turn: Turn, prompt: string): Promise<void> {
+    if (!(await this.uncover(t, turn))) return;
     if (!(await this.putDraftAside(t, turn))) return;
     // Typed, never pasted: Claude Code wraps a paste as "pasted content", and the model then treats what
     // it says as something the user may not have written. Small pieces, so it is not taken for a paste
@@ -733,8 +778,8 @@ export class TerminalRuntime implements Runtime {
   input(employeeId: string, data: string): void {
     const t = this.terms.get(employeeId);
     if (!t || t.exited) return;
-    // What the browser's terminal answers by itself (focus, queries) starts with Esc; a key the owner types does not.
-    if (!data.startsWith("\x1b")) t.keyAt = Date.now();
+    // A key the owner pressed, arrows in a menu included; not what the browser's terminal answers by itself.
+    if (!isTerminalReply(data)) t.keyAt = Date.now();
     t.pty.write(data);
   }
 

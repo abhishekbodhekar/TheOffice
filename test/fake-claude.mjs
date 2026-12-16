@@ -89,7 +89,8 @@ async function prompt(text) {
     said = `tools: ${r.names.length}`;
   }
   reply([{ type: "text", text: said }]);
-  process.stdout.write(`${said}\r\n`);
+  // The reply goes above the box: the box (its rule and its one row) is wiped, the reply written, the box drawn under it.
+  process.stdout.write(`\r\x1b[2K\x1b[1A\x1b[2K${said}\r\n`);
   box();
   hook("Stop", { last_assistant_message: said });
 }
@@ -109,16 +110,35 @@ process.stdin.setRawMode?.(true);
 process.stdin.setEncoding("utf8");
 let answered = null;
 let chain = Promise.resolve();
+// /panel opens a picker in the box's place, as /model or /usage do: it takes the keys, and Esc closes it.
+// /stuckpanel opens one that Esc does not close. Neither is a prompt. With --esc-log FILE, each Esc adds a line there.
+let panel = null;
 process.stdin.on("data", (d) => {
+  if (/^\x1b[[O]./.test(d)) return; // an arrow or other key sequence: moves in a picker, nothing here
   for (const ch of d) {
+    if (ch === "\x1b") {
+      if (arg("--esc-log")) fs.appendFileSync(arg("--esc-log"), `esc ${panel ?? "box"}\n`);
+      if (panel === "/panel") { panel = null; process.stdout.write("\r\x1b[2K  ⎿  Picker dismissed\r\n"); box(); }
+      continue;
+    }
+    if (ch === "\x03") process.exit(0);
+    if (panel) continue;
     if (ch === "\r") {
       const text = buf.trim();
       buf = "";
+      if (text === "/panel" || text === "/stuckpanel") {
+        // The box goes: its rule and row are wiped, and the picker is drawn there.
+        panel = text;
+        process.stdout.write("\r\x1b[2K\x1b[1A\x1b[2K  Select something\r\n  ❯ 1. One\r\n  Esc to cancel");
+        continue;
+      }
       if (text) {
         // The prompt taken goes up the screen and a new box is drawn under it, as in the real one.
         chain = chain.then(() => prompt(text));
         if (stash !== null) { buf = stash; stash = null; }
-        process.stdout.write("\r\n");
+        // As in the real one, the prompt stays above with no rule over it (seen on 2.1.326). A long prompt has
+        // wrapped over many rows, so the screen is cleared and the prompt shown short.
+        process.stdout.write(`\x1b[H\x1b[2J❯ ${text.slice(0, 30)}\r\n`);
         box();
       } else redraw();
     }
