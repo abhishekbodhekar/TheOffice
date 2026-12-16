@@ -8,6 +8,12 @@
 //   PATCH: <file>         Codex's own file edit (apply_patch), after the office's PreToolUse hook
 //   FAIL                  the turn fails
 //   LIMIT                 the plan's usage limit is reached
+//   WAIT: <ms>            the turn waits that long first
+// `app-server --listen unix://<path>` serves WebSocket clients the way Codex does: the socket is made in
+// <FAKE_DAEMON_ROOT or the temp folder>/codex-daemon-<uid>/<sha256 of path> (folder 0700, socket 0600, a .lock),
+// and <path> becomes a link to it. Answers go to the client that asked, everything else to every client, and a
+// question (an approval) to every client: the first answer counts, and the others are told it is settled.
+// Each start is noted in fake-spawns.log in Codex's home folder, as "<pid> stdio|listen".
 import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -15,8 +21,9 @@ import path from "node:path";
 
 if (process.argv[2] === "--version") { console.log("codex-cli 0.0.1-fake"); process.exit(0); }
 if (process.argv[2] !== "app-server") process.exit(2);
+const listenAt = process.argv[3] === "--listen" ? process.argv[4].replace(/^unix:\/\//, "") : null;
 /** What the office gave on the command line (-c key=value), and the skill folders it named. */
-const overrides = process.argv.slice(3);
+const overrides = process.argv.slice(listenAt ? 5 : 3);
 let extraRoots = [];
 const home = process.env.CODEX_HOME;
 const configFile = path.join(home, "config.toml");
@@ -28,13 +35,21 @@ const after = (text, head, key) => {
   return m ? JSON.parse(m[1]) : null;
 };
 const hookCmd = () => after(config(), "[[hooks.PreToolUse.hooks]]", "command");
+fs.appendFileSync(path.join(home, "fake-spawns.log"), `${process.pid} ${listenAt ? "listen" : "stdio"}\n`);
 const hashOf = (cmd) => `sha256:${crypto.createHash("sha256").update(cmd).digest("hex")}`;
 
 let next = 1000;
 const waiting = new Map();
-const send = (m) => process.stdout.write(`${JSON.stringify(m)}\n`);
-const notify = (method, params) => send({ method, params });
-const ask = (method, params) => new Promise((resolve) => { const id = next++; waiting.set(id, resolve); send({ id, method, params }); });
+/** Who is connected: stdout alone, or every WebSocket client. */
+const clients = new Set();
+if (!listenAt) clients.add((t) => process.stdout.write(`${t}\n`));
+const sendTo = (c, m) => c(JSON.stringify(m));
+const notify = (method, params) => { for (const c of clients) sendTo(c, { method, params }); };
+const ask = (method, params) => new Promise((resolve) => {
+  const id = next++;
+  waiting.set(id, (r) => { resolve(r); notify("serverRequest/resolved", { threadId: params.threadId, requestId: id }); });
+  for (const c of clients) sendTo(c, { id, method, params });
+});
 
 /** One process at a time writes a thread, as in Codex: a second one is refused while the first is alive. */
 const held = [];
@@ -82,7 +97,8 @@ async function turn(threadId, turnId, prompt) {
   let n = 0;
   for (const line of prompt.split("\n")) {
     let m;
-    if ((m = /^RUN: (.*)$/.exec(line))) {
+    if ((m = /^WAIT: (\d+)$/.exec(line))) await new Promise((r) => setTimeout(r, Number(m[1])));
+    else if ((m = /^RUN: (.*)$/.exec(line))) {
       const id = `exec-${++n}`;
       const out = runHook(threadId, "Bash", { command: m[1] });
       const denied = out?.hookSpecificOutput?.permissionDecision === "deny";
@@ -203,25 +219,59 @@ const handlers = {
   ], nextCursor: null }),
 };
 
-let buf = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (d) => {
-  buf += d;
-  for (;;) {
-    const nl = buf.indexOf("\n");
-    if (nl < 0) break;
-    const line = buf.slice(0, nl).trim();
-    buf = buf.slice(nl + 1);
-    if (!line) continue;
-    const m = JSON.parse(line);
-    if (m.id !== undefined && !m.method) { waiting.get(m.id)?.(m.result); waiting.delete(m.id); continue; }
-    if (m.id === undefined) continue; // a notification (initialized)
-    const h = handlers[m.method];
-    if (!h) { send({ id: m.id, error: { code: -32601, message: `unknown ${m.method}` } }); continue; }
-    try { send({ id: m.id, result: h(m.params) }); } catch (e) { send({ id: m.id, error: { code: -32603, message: e.message } }); }
-  }
-});
-process.stdin.on("end", () => process.exit(0));
+/** One message from a client: an answer to a question, a notification, or a request answered to it alone. */
+function receive(c, line) {
+  const m = JSON.parse(line);
+  if (m.id !== undefined && !m.method) { const w = waiting.get(m.id); waiting.delete(m.id); w?.(m.result); return; }
+  if (m.id === undefined) return; // a notification (initialized)
+  const h = handlers[m.method];
+  if (!h) { sendTo(c, { id: m.id, error: { code: -32601, message: `unknown ${m.method}` } }); return; }
+  try { sendTo(c, { id: m.id, result: h(m.params) }); } catch (e) { sendTo(c, { id: m.id, error: { code: -32603, message: e.message } }); }
+}
+
+let socketFile = null;
+if (listenAt) {
+  const { WebSocketServer } = await import("ws");
+  const http = await import("node:http");
+  const os = await import("node:os");
+  const dir = path.join(process.env.FAKE_DAEMON_ROOT || os.tmpdir(), `codex-daemon-${process.getuid()}`);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  socketFile = path.join(dir, crypto.createHash("sha256").update(listenAt).digest("hex"));
+  fs.rmSync(socketFile, { force: true });
+  fs.writeFileSync(`${socketFile}.lock`, "");
+  const server = http.createServer();
+  const wss = new WebSocketServer({ server });
+  wss.on("connection", (ws) => {
+    const c = (t) => ws.send(t);
+    clients.add(c);
+    ws.on("message", (d) => receive(c, String(d)));
+    ws.on("close", () => clients.delete(c));
+  });
+  server.listen(socketFile, () => {
+    fs.chmodSync(socketFile, process.env.FAKE_SOCKET_MODE ? Number.parseInt(process.env.FAKE_SOCKET_MODE, 8) : 0o600);
+    fs.rmSync(listenAt, { force: true });
+    fs.symlinkSync(socketFile, listenAt);
+  });
+} else {
+  const stdout = [...clients][0];
+  let buf = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (d) => {
+    buf += d;
+    for (;;) {
+      const nl = buf.indexOf("\n");
+      if (nl < 0) break;
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (line) receive(stdout, line);
+    }
+  });
+  process.stdin.on("end", () => process.exit(0));
+}
 // Like Codex, a process shuts down a moment after SIGTERM, and holds its threads until it is gone.
 process.on("SIGTERM", () => setTimeout(() => process.exit(0), 400));
-process.on("exit", () => { for (const f of held) fs.rmSync(f, { force: true }); });
+// Like Codex, it removes its socket and lock when it stops (the link is left).
+process.on("exit", () => {
+  for (const f of held) fs.rmSync(f, { force: true });
+  if (socketFile) { fs.rmSync(socketFile, { force: true }); fs.rmSync(`${socketFile}.lock`, { force: true }); }
+});
