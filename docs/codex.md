@@ -88,6 +88,16 @@ Codex's terminal app will view it. The office never starts a second Codex for th
 lets only one process write a conversation. A background turn first stops the employee's app-server and
 waits for it to exit.
 
+**One connection.** The office keeps one connection open to the app-server, with the employee's conversation
+on it. Every office turn runs on that connection, and the office sees the turns typed in the terminal app too:
+- A turn typed in the terminal app goes into the employee's record as typed by the owner, not inside an office
+  turn. The office knows which turn is its own by the turn's id.
+- An office turn waits until a typed turn has ended.
+- A cut office turn is asked to stop. If it has not stopped 5 seconds later, the app-server is stopped, which
+  always ends it, and is started again when the employee is next needed.
+- When the employee's standing text, model, level, skills or tools change, the app-server is started again once
+  no turn is running on it.
+
 **Where it listens.** The office asks for a socket at `codex-home/run/<employee>.sock`. Codex always makes
 that path a link to `/tmp/codex-daemon-<uid>/<sha256 of the path>`, whatever the path's length, so the real
 socket is always under `/tmp`. That folder is Codex's own, the one its daemon uses too. Codex makes the

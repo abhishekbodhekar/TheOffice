@@ -111,268 +111,52 @@ interface Host {
   /** An office turn is running on it. */
   turn: boolean;
   stopping: Promise<void> | null;
+  /** What the host was started with; a host that no longer fits is started again when it is idle. */
+  launchKey: string;
+  /** The office's one connection to it, open for the host's whole life. Every office turn runs on it. */
+  rpc: CodexRpc | null;
+  /** Resolves when that connection closes. */
+  rpcClosed: Promise<void>;
+  /** The thread the office's connection has open, and the model Codex named for it. */
+  thread: string | null;
+  model: string;
+  /** The office turn running now, whose events it follows. turnId is null until turn/start has answered. */
+  office: { turnId: string | null; all: boolean; follow: Follow; held: [string, any][] } | null;
+  /** Turns the office did not start (typed in the terminal app, or an office turn that was cut), by turn id. */
+  others: Map<string, Follow>;
+  /** Called when a turn in `others` ends. */
+  quiet: (() => void)[];
 }
 
-/** How long a host may take to make its socket. */
-const HOST_START_MS = 30_000;
+/** Follows one Codex turn's notifications. */
+interface Follow { notify(method: string, p: any): void }
 
-export class CodexRuntime implements Runtime {
-  private bridge: http.Server | null = null;
-  private bridgeUrl = "";
-  /** Employees in a turn now, with the key their hooks and tool server must show. */
-  private readonly live = new Map<string, Live>();
-  /** codex-home made ready in this server run (settings written, hooks trusted). */
-  private prepared: Promise<void> | null = null;
-  /** Each terminal employee's own app-server, by employee. */
-  private readonly hosts = new Map<string, Host>();
-  private closed = false;
-  onLoose?: ((employeeId: string, e: LooseEvent) => void) | undefined;
+/** The turn a notification belongs to, when it names one. */
+const turnOf = (method: string, p: any): string | undefined =>
+  method === "turn/started" || method === "turn/completed" ? p?.turn?.id : typeof p?.turnId === "string" ? p.turnId : undefined;
 
-  private readonly bin: () => string | null;
-  private readonly sandbox: () => string | null;
-  private readonly procs: Procs;
+/** The text of a user message item (what was typed). */
+const userText = (it: any): string =>
+  typeof it?.text === "string" ? it.text : Array.isArray(it?.content) ? it.content.map((c: any) => (c?.type === "text" ? String(c.text ?? "") : "")).join("") : "";
 
-  constructor(bin: () => string | null = codexBin, sandbox: () => string | null = () => sandboxProblem(), procs: Procs = realProcs) {
-    this.bin = bin;
-    this.sandbox = sandbox;
-    this.procs = procs;
-  }
-
-  /** The program, or why Codex cannot run now. */
-  private canRun(home: string): { bin: string } | { error: string } {
-    const bin = this.bin();
-    if (!bin) return { error: "Codex is not installed for the office's server (no `codex` program found; OFFICE_CODEX can name it)." };
-    if (!isLoggedIn(home)) return { error: `Codex is not logged in for the office. The owner runs once: CODEX_HOME=${home} ${bin} login --device-auth` };
-    const noSandbox = this.sandbox();
-    if (noSandbox) return { error: noSandbox };
-    return { bin };
-  }
-
-  /** The bridge is up, and codex-home holds the office's settings with its hooks trusted. */
-  private async prepare(home: string, bin: string, env: Record<string, string>): Promise<void> {
-    await this.ready();
-    this.prepared ??= prepareCodexHome(home, bin, process.execPath, CLIENT, env).catch((e) => { this.prepared = null; throw e; });
-    await this.prepared;
-  }
-
-  /** The environment an app-server of the office runs with: Codex's folder, and the way back to the office. */
-  private codexEnv(env: Record<string, string>, home: string, key: string): Record<string, string> {
-    return Object.assign(env, { CODEX_HOME: home, OFFICE_BRIDGE_URL: this.bridgeUrl, OFFICE_BRIDGE_KEY: key });
-  }
-
-  // ---- hosts: one long-lived app-server for each employee that runs as a terminal ----
-
-  /** Exactly these employees (Codex, as a terminal) have their app-server running; the others' are stopped. */
-  keep(specs: SessionSpec[]): void {
-    if (this.closed) return;
-    const want = new Map(specs.map((s) => [s.employeeId, s]));
-    for (const h of [...this.hosts.values()]) if (!want.has(h.employeeId) && !h.turn) void this.stopHost(h.employeeId);
-    for (const s of want.values()) {
-      if (this.hosts.has(s.employeeId)) continue;
-      this.startHost(s).catch((e) => this.onLoose?.(s.employeeId, { type: "problem", text: String((e as Error)?.message ?? e) }));
-    }
-  }
-
-  /** The employee's host, started if it is not running. Throws when it cannot start or its socket fails the checks. */
-  private async startHost(spec: SessionSpec): Promise<Host> {
-    const had = this.hosts.get(spec.employeeId);
-    if (had && !had.stopping) { await had.started; return had; }
-    if (had?.stopping) await had.stopping;
-    if (this.closed) throw new Error("the office is stopping");
-    const home = codexHomeOf(spec.configDir);
-    const can = this.canRun(home);
-    if ("error" in can) throw new Error(can.error);
-    const env = sessionEnv(spec.employeeId, spec.configDir);
-    await this.prepare(home, can.bin, env);
-    if (this.hosts.has(spec.employeeId)) return this.startHost(spec); // started meanwhile
-    makeRunDir(home);
-    const link = linkOf(home, spec.employeeId);
-    const pidFile = pidFileOf(home, spec.employeeId);
-    await this.endLeftover(pidFile);
-    cleanSocket(link);
-
-    const key = crypto.randomBytes(24).toString("hex");
-    const abort = new AbortController();
-    const req: TurnRequest = { ...spec, prompt: "", signal: abort.signal };
-    const skills = codexSkills(spec.skillsOff, home, path.join(path.dirname(spec.configDir), "skills"));
-    const child = spawn(can.bin, ["app-server", "--listen", `unix://${link}`, "-c", skills.off], { cwd: spec.cwd, env: this.codexEnv(env, home, key), stdio: ["ignore", "ignore", "pipe"], detached: true });
-    let tail = "";
-    child.stderr!.on("data", (d) => { tail = (tail + String(d)).slice(-1000); });
-    child.once("error", () => { /* the exit, or the start check, says so */ });
-    const exited = new Promise<void>((r) => { if (child.exitCode !== null || child.signalCode !== null) r(); else child.once("exit", () => r()); });
-    if (child.pid) fs.writeFileSync(pidFile, JSON.stringify({ pid: child.pid, started: this.procs.pidStarted(child.pid) }), { mode: 0o600 });
-
-    const host: Host = { employeeId: spec.employeeId, child, link, key, req, abort, started: Promise.resolve(), up: false, exited, turn: false, stopping: null };
-    host.started = (async () => {
-      const until = Date.now() + HOST_START_MS;
-      for (;;) {
-        if (child.exitCode !== null || child.signalCode !== null || !child.pid) throw new Error(`Codex's app-server ended at once${tail ? `: ${tail.slice(-400)}` : ""}`);
-        const r = checkSocket(link);
-        if ("target" in r) { host.up = true; return; }
-        // A folder open to others does not close by waiting; a socket may still be on its way.
-        if (Date.now() > until || /socket folder/.test(r.problem)) throw new Error(`Codex's app-server made no socket the office can trust: ${r.problem}`);
-        await new Promise((ok) => setTimeout(ok, 50));
-      }
-    })();
-    this.hosts.set(spec.employeeId, host);
-    this.live.set(spec.employeeId, { key, req });
-    // A host that ends by itself (a crash) leaves nothing behind that a later start would trust.
-    void exited.then(() => {
-      if (host.stopping || this.hosts.get(spec.employeeId) !== host) return;
-      this.hosts.delete(spec.employeeId);
-      if (this.live.get(spec.employeeId)?.key === key) this.live.delete(spec.employeeId);
-      abort.abort();
-      cleanSocket(link);
-      fs.rmSync(pidFile, { force: true });
-      this.onLoose?.(spec.employeeId, { type: "problem", text: `Codex's app-server stopped by itself${tail ? `: ${tail.slice(-300)}` : ""}` });
-    });
-    try {
-      await host.started;
-    } catch (e) {
-      await this.stopHost(spec.employeeId);
-      throw e;
-    }
-    return host;
-  }
-
-  /** An app-server an earlier run of the office left running for this employee is ended, when it is surely that one. */
-  private async endLeftover(pidFile: string): Promise<void> {
-    let old: { pid?: number; started?: string | null } = {};
-    try { old = JSON.parse(fs.readFileSync(pidFile, "utf8")); } catch { /* none, or unreadable */ }
-    fs.rmSync(pidFile, { force: true });
-    if (!old.pid || !old.started || this.procs.pidStarted(old.pid) !== old.started) return;
-    this.procs.killGroup(old.pid);
-    for (let i = 0; i < 100 && this.procs.pidStarted(old.pid) === old.started; i++) await new Promise((r) => setTimeout(r, 50));
-  }
-
-  /** Stop an employee's host and wait until its process is gone; its socket, link and process id file go with it. */
-  private stopHost(employeeId: string): Promise<void> {
-    const h = this.hosts.get(employeeId);
-    if (!h) return Promise.resolve();
-    h.stopping ??= (async () => {
-      h.abort.abort();
-      const pid = h.child.pid;
-      const gone = (ms: number) => Promise.race([h.exited.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), ms).unref())]);
-      const sig = (s: NodeJS.Signals) => { try { if (pid) process.kill(-pid, s); } catch { /* gone */ } };
-      sig("SIGTERM");
-      if (!(await gone(10_000))) { sig("SIGKILL"); await gone(5_000); }
-      if (this.hosts.get(employeeId) === h) this.hosts.delete(employeeId);
-      if (this.live.get(employeeId)?.key === h.key) this.live.delete(employeeId);
-      cleanSocket(h.link);
-      fs.rmSync(h.link.replace(/\.sock$/, ".pid"), { force: true });
-    })();
-    return h.stopping;
-  }
-
-  /** The employees whose host is running with its socket checked, with its process id. */
-  hostPids(): Record<string, number> {
-    return Object.fromEntries([...this.hosts.values()].filter((h) => h.up && !h.stopping && h.child.pid).map((h) => [h.employeeId, h.child.pid!]));
-  }
-
-  async runTurn(req: TurnRequest, emit: (e: RuntimeEvent) => void): Promise<TurnOutcome> {
-    const out: TurnOutcome = {
-      ok: false, sessionId: req.resume, result: "", error: null, costUsd: 0,
-      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null,
-    };
-    const home = codexHomeOf(req.configDir);
-    const can = this.canRun(home);
-    if ("error" in can) { out.error = can.error; return out; }
-    const bin = can.bin;
-
-    const env = sessionEnv(req.employeeId, req.configDir);
-    try {
-      await this.prepare(home, bin, env);
-    } catch (e) {
-      out.error = `Codex could not be made ready: ${String((e as Error)?.message ?? e).slice(0, 500)}`;
-      return out;
-    }
-
-    // As a terminal: the turn goes to the employee's own app-server, which Codex's terminal app may be viewing.
-    // In the background: one app-server for this turn, once a host of the employee's is gone (it holds the thread).
-    // The owner's own skills are in the data folder, beside claude-home.
-    const skills = codexSkills(req.skillsOff, home, path.join(path.dirname(req.configDir), "skills"));
-    let host: Host | null = null;
-    if (req.runtime === "terminal") {
-      try { host = await this.startHost(req); }
-      catch (e) { out.error = String((e as Error)?.message ?? e).slice(0, 600); return out; }
-    } else {
-      await this.stopHost(req.employeeId);
-    }
-
-    let stderrTail = "";
-    let rpc: CodexRpc;
-    /** The turn's line to Codex is gone: the process, or the connection to the host. */
-    let lineEnded: Promise<void>;
-    /** Let go of Codex at the end of the turn, and wait for it. */
-    let release: () => Promise<void>;
-    /** Stop Codex's work for a cut turn: the process, or for a host only the connection. */
-    let stop: () => void;
-    let key: string;
-    if (host) {
-      key = host.key;
-      const checked = checkSocket(host.link);
-      if ("problem" in checked) { out.error = checked.problem; return out; }
-      const ws = new WebSocket(`ws+unix://${checked.target}:/`);
-      try { await new Promise<void>((ok, no) => { ws.once("open", () => ok()); ws.once("error", no); }); }
-      catch (e) { out.error = `could not reach Codex's app-server: ${String((e as Error)?.message ?? e)}`; return out; }
-      rpc = new CodexRpc(socketLine(ws));
-      const closed = new Promise<void>((r) => { if (ws.readyState === ws.CLOSED) r(); else ws.once("close", () => r()); });
-      lineEnded = Promise.race([closed, host.exited]);
-      stop = () => ws.close();
-      release = async () => { ws.close(); await Promise.race([closed, new Promise((r) => setTimeout(r, 5_000).unref())]); };
-      host.turn = true;
-      if (host.child.pid) emit({ type: "spawned", pid: host.child.pid });
-    } else {
-      key = crypto.randomBytes(24).toString("hex");
-      const child = spawn(bin, ["app-server", "-c", skills.off], { cwd: req.cwd, env: this.codexEnv(env, home, key), stdio: ["pipe", "pipe", "pipe"], detached: true });
-      child.stderr!.on("data", (d) => { stderrTail = (stderrTail + String(d)).slice(-2000); });
-      if (child.pid) emit({ type: "spawned", pid: child.pid });
-      rpc = new CodexRpc(child);
-      const kill = (sig: NodeJS.Signals = "SIGTERM") => { try { if (child.pid) process.kill(-child.pid, sig); } catch { /* gone */ } };
-      // Codex holds the thread until its process is gone: the next turn's resume is refused ("already has an active
-      // writer") while it lives. So a turn ends only when its Codex has exited.
-      const exited = new Promise<void>((r) => { if (child.exitCode !== null || child.signalCode !== null) r(); else child.once("exit", () => r()); });
-      const gone = (ms: number) => Promise.race([exited.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), ms).unref())]);
-      lineEnded = exited;
-      stop = () => kill();
-      release = async () => { kill(); if (!(await gone(10_000))) { kill("SIGKILL"); await gone(5_000); } };
-    }
-    this.live.set(req.employeeId, { key, req });
-
-    let threadId: string | null = null;
-    let turnId: string | null = null;
-    const finals: string[] = [];
-    let lastText = "";
-    let limitNote = 0;
-    let resetsAt: number | null = null;
-    let finished!: () => void;
-    const done = new Promise<void>((r) => { finished = r; });
-    void lineEnded.then(() => finished());
-
-    const onAbort = () => {
-      if (threadId && turnId) rpc.request("turn/interrupt", { threadId, turnId }, 5_000).catch(() => {});
-      setTimeout(() => stop(), 5_000).unref();
-      out.error ??= "the turn was cut";
-      finished();
-    };
-    if (req.signal.aborted) onAbort();
-    req.signal.addEventListener("abort", onAbort, { once: true });
-
-    // Codex wants to go past its sandbox, or past the office's rules: the owner decides, as for Claude.
-    const ask = async (tool: string, input: Record<string, unknown>) => (await req.askPermission(tool, input, req.signal)).allow;
-    rpc.onRequest.set("item/commandExecution/requestApproval", async (p) =>
-      ({ decision: (await ask("Bash", { command: String(p?.command ?? ""), ...(p?.reason ? { reason: p.reason } : {}) })) ? "accept" : "decline" }));
-    rpc.onRequest.set("item/fileChange/requestApproval", async (p) =>
-      ({ decision: (await ask("Edit", { file_path: String(p?.grantRoot ?? req.cwd), ...(p?.reason ? { reason: p.reason } : {}) })) ? "accept" : "decline" }));
-    rpc.onRequest.set("mcpServer/elicitation/request", () => ({ action: "decline", content: null, _meta: null }));
-    rpc.onRequest.set("item/tool/requestUserInput", () => ({ answers: {} }));
-
-    rpc.onNotify = (method, p) => {
-      if (p?.threadId && threadId && p.threadId !== threadId) return;
+/**
+ * Follows a Codex turn's notifications into the office's events and its outcome: tool calls and their results,
+ * the model's words, tokens, the plan's limits, errors. `ended` is called when the turn is over. `typed` is told
+ * the words of a user message, for a turn someone typed in the terminal app.
+ */
+function followTurn(out: TurnOutcome, emit: (e: RuntimeEvent) => void, ended: () => void, typed?: (text: string) => void): Follow & { result(): string } {
+  const finals: string[] = [];
+  let lastText = "";
+  let limitNote = 0;
+  let resetsAt: number | null = null;
+  return {
+    result: () => finals.join("\n\n") || lastText,
+    notify: (method, p) => {
       switch (method) {
         case "item/started": {
           const it = p.item ?? {};
-          if (it.type === "commandExecution") emit({ type: "tool_use", id: it.id, name: "Bash", input: { command: it.command } });
+          if (it.type === "userMessage") typed?.(userText(it));
+          else if (it.type === "commandExecution") emit({ type: "tool_use", id: it.id, name: "Bash", input: { command: it.command } });
           else if (it.type === "fileChange") emit({ type: "tool_use", id: it.id, name: "apply_patch", input: { files: (it.changes ?? []).map((c: any) => `${c.kind?.type ?? c.kind ?? "update"} ${c.path}`) } });
           else if (it.type === "mcpToolCall") emit({ type: "tool_use", id: it.id, name: `mcp__${it.server}__${it.tool}`, input: it.arguments ?? {} });
           else if (it.type === "webSearch") emit({ type: "tool_use", id: it.id, name: "WebSearch", input: { query: it.query ?? "" } });
@@ -435,71 +219,417 @@ export class CodexRuntime implements Runtime {
         }
         case "turn/completed": {
           const t = p.turn ?? {};
-          if (turnId && t.id && t.id !== turnId) break;
           if (t.status === "completed") { out.ok = true; out.error = null; delete out.limited; }
           else out.error ??= t.error?.message ? `codex: ${t.error.message}` : `the turn ended ${t.status ?? "without a result"}`;
-          finished();
+          ended();
           break;
         }
         default:
           break;
       }
+    },
+  };
+}
+
+const blankOutcome = (sessionId: string | null): TurnOutcome => ({
+  ok: false, sessionId, result: "", error: null, costUsd: 0,
+  usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null,
+});
+
+/** How long a cut office turn on a host may go on after it was asked to stop, before the host is stopped. */
+const CUT_GRACE_MS = 5_000;
+
+/** The folders a turn may write in: the working copy, the extra ones, and what a git commit there needs. */
+const writableOf = (spec: SessionSpec) => [spec.cwd, ...spec.extraDirs, ...gitWritable(spec.cwd)];
+
+/** How the office opens a thread for this employee: thread/start's and thread/resume's settings. */
+function threadOpts(spec: SessionSpec): Record<string, unknown> {
+  const model = codexModel(spec.model);
+  const servers = codexServers(spec.servers);
+  return {
+    cwd: spec.cwd,
+    // Always on-request: a step outside the sandbox is the office's question, answered by the employee's level
+    // ("all" says yes without asking). "never" would refuse such steps, not allow them.
+    approvalPolicy: "on-request",
+    sandbox: "workspace-write",
+    developerInstructions: spec.standing,
+    ...(model ? { model } : {}),
+    config: {
+      // Network and reading are as open as a Claude employee's at every level; the office's hook keeps the
+      // login, keys and colleagues' folders out of reach the same way for both engines.
+      sandbox_workspace_write: { writable_roots: writableOf(spec), network_access: true },
+      web_search: "disabled",
+      // Codex reads a project's AGENTS.md; a project written for Claude employees has a CLAUDE.md instead.
+      project_doc_fallback_filenames: ["CLAUDE.md"],
+      ...(Object.keys(servers).length ? { mcp_servers: servers } : {}),
+    },
+  };
+}
+
+/** Codex's questions on a connection: going past its sandbox goes to the owner, as for Claude; the rest is declined. */
+function answerQuestions(rpc: CodexRpc, req: () => TurnRequest | null): void {
+  const ask = async (tool: string, input: Record<string, unknown>) => {
+    const r = req();
+    return r ? (await r.askPermission(tool, input, r.signal)).allow : false;
+  };
+  rpc.onRequest.set("item/commandExecution/requestApproval", async (p) =>
+    ({ decision: (await ask("Bash", { command: String(p?.command ?? ""), ...(p?.reason ? { reason: p.reason } : {}) })) ? "accept" : "decline" }));
+  rpc.onRequest.set("item/fileChange/requestApproval", async (p) =>
+    ({ decision: (await ask("Edit", { file_path: String(p?.grantRoot ?? req()?.cwd ?? ""), ...(p?.reason ? { reason: p.reason } : {}) })) ? "accept" : "decline" }));
+  rpc.onRequest.set("mcpServer/elicitation/request", () => ({ action: "decline", content: null, _meta: null }));
+  rpc.onRequest.set("item/tool/requestUserInput", () => ({ answers: {} }));
+}
+
+/** The sandbox of one turn the office starts. */
+const sandboxOf = (spec: SessionSpec) => ({ type: "workspaceWrite", writableRoots: writableOf(spec), networkAccess: true, excludeTmpdirEnvVar: false, excludeSlashTmp: false });
+
+/** What a host is started with: when this changes, the host is started again (as a Claude terminal is). */
+const hostKey = (s: SessionSpec) =>
+  JSON.stringify([s.cwd, s.model, s.standing, s.extraDirs, s.permissions, [...s.skillsOff].sort(), Object.keys(s.servers).sort(), s.tools.map((t) => t.name)]);
+
+/** How long a host may take to make its socket. */
+const HOST_START_MS = 30_000;
+
+export class CodexRuntime implements Runtime {
+  private bridge: http.Server | null = null;
+  private bridgeUrl = "";
+  /** Employees in a turn now, with the key their hooks and tool server must show. */
+  private readonly live = new Map<string, Live>();
+  /** codex-home made ready in this server run (settings written, hooks trusted). */
+  private prepared: Promise<void> | null = null;
+  /** Each terminal employee's own app-server, by employee. */
+  private readonly hosts = new Map<string, Host>();
+  private closed = false;
+  onLoose?: ((employeeId: string, e: LooseEvent) => void) | undefined;
+
+  private readonly bin: () => string | null;
+  private readonly sandbox: () => string | null;
+  private readonly procs: Procs;
+
+  constructor(bin: () => string | null = codexBin, sandbox: () => string | null = () => sandboxProblem(), procs: Procs = realProcs) {
+    this.bin = bin;
+    this.sandbox = sandbox;
+    this.procs = procs;
+  }
+
+  /** The program, or why Codex cannot run now. */
+  private canRun(home: string): { bin: string } | { error: string } {
+    const bin = this.bin();
+    if (!bin) return { error: "Codex is not installed for the office's server (no `codex` program found; OFFICE_CODEX can name it)." };
+    if (!isLoggedIn(home)) return { error: `Codex is not logged in for the office. The owner runs once: CODEX_HOME=${home} ${bin} login --device-auth` };
+    const noSandbox = this.sandbox();
+    if (noSandbox) return { error: noSandbox };
+    return { bin };
+  }
+
+  /** The bridge is up, and codex-home holds the office's settings with its hooks trusted. */
+  private async prepare(home: string, bin: string, env: Record<string, string>): Promise<void> {
+    await this.ready();
+    this.prepared ??= prepareCodexHome(home, bin, process.execPath, CLIENT, env).catch((e) => { this.prepared = null; throw e; });
+    await this.prepared;
+  }
+
+  /** The environment an app-server of the office runs with: Codex's folder, and the way back to the office. */
+  private codexEnv(env: Record<string, string>, home: string, key: string): Record<string, string> {
+    return Object.assign(env, { CODEX_HOME: home, OFFICE_BRIDGE_URL: this.bridgeUrl, OFFICE_BRIDGE_KEY: key });
+  }
+
+  // ---- hosts: one long-lived app-server for each employee that runs as a terminal ----
+
+  /** Exactly these employees (Codex, as a terminal) have their app-server running; the others' are stopped. */
+  keep(specs: SessionSpec[]): void {
+    if (this.closed) return;
+    const want = new Map(specs.map((s) => [s.employeeId, s]));
+    const idle = (h: Host) => !h.turn && h.others.size === 0;
+    for (const h of [...this.hosts.values()]) if (!want.has(h.employeeId) && idle(h)) void this.stopHost(h.employeeId);
+    for (const s of want.values()) {
+      const h = this.hosts.get(s.employeeId);
+      // Started with other settings (standing text, model, level, tools): started again once it is idle.
+      if (h && !h.stopping && h.launchKey !== hostKey(s) && idle(h)) {
+        void this.stopHost(s.employeeId).then(() => { if (!this.closed && !this.hosts.has(s.employeeId)) this.keep([...want.values()]); });
+        continue;
+      }
+      if (h) continue;
+      this.startHost(s).catch((e) => this.onLoose?.(s.employeeId, { type: "problem", text: String((e as Error)?.message ?? e) }));
+    }
+  }
+
+  /** The employee's host, started if it is not running. Throws when it cannot start or its socket fails the checks. */
+  private async startHost(spec: SessionSpec): Promise<Host> {
+    const had = this.hosts.get(spec.employeeId);
+    if (had && !had.stopping) { await had.started; return had; }
+    if (had?.stopping) await had.stopping;
+    if (this.closed) throw new Error("the office is stopping");
+    const home = codexHomeOf(spec.configDir);
+    const can = this.canRun(home);
+    if ("error" in can) throw new Error(can.error);
+    const env = sessionEnv(spec.employeeId, spec.configDir);
+    await this.prepare(home, can.bin, env);
+    if (this.hosts.has(spec.employeeId)) return this.startHost(spec); // started meanwhile
+    makeRunDir(home);
+    const link = linkOf(home, spec.employeeId);
+    const pidFile = pidFileOf(home, spec.employeeId);
+    await this.endLeftover(pidFile);
+    cleanSocket(link);
+
+    const key = crypto.randomBytes(24).toString("hex");
+    const abort = new AbortController();
+    const req: TurnRequest = { ...spec, prompt: "", signal: abort.signal };
+    const skills = codexSkills(spec.skillsOff, home, path.join(path.dirname(spec.configDir), "skills"));
+    const child = spawn(can.bin, ["app-server", "--listen", `unix://${link}`, "-c", skills.off], { cwd: spec.cwd, env: this.codexEnv(env, home, key), stdio: ["ignore", "ignore", "pipe"], detached: true });
+    let tail = "";
+    child.stderr!.on("data", (d) => { tail = (tail + String(d)).slice(-1000); });
+    child.once("error", () => { /* the exit, or the start check, says so */ });
+    const exited = new Promise<void>((r) => { if (child.exitCode !== null || child.signalCode !== null) r(); else child.once("exit", () => r()); });
+    if (child.pid) fs.writeFileSync(pidFile, JSON.stringify({ pid: child.pid, started: this.procs.pidStarted(child.pid) }), { mode: 0o600 });
+
+    const host: Host = {
+      employeeId: spec.employeeId, child, link, key, req, abort, started: Promise.resolve(), up: false, exited, turn: false, stopping: null,
+      launchKey: hostKey(spec), rpc: null, rpcClosed: Promise.resolve(), thread: null, model: "", office: null, others: new Map(), quiet: [],
+    };
+    host.started = (async () => {
+      const until = Date.now() + HOST_START_MS;
+      let target = "";
+      for (;;) {
+        if (child.exitCode !== null || child.signalCode !== null || !child.pid) throw new Error(`Codex's app-server ended at once${tail ? `: ${tail.slice(-400)}` : ""}`);
+        const r = checkSocket(link);
+        if ("target" in r) { target = r.target; break; }
+        // A folder open to others does not close by waiting; a socket may still be on its way.
+        if (Date.now() > until || /socket folder/.test(r.problem)) throw new Error(`Codex's app-server made no socket the office can trust: ${r.problem}`);
+        await new Promise((ok) => setTimeout(ok, 50));
+      }
+      await this.connect(host, target, spec, skills.roots);
+      host.up = true;
+    })();
+    this.hosts.set(spec.employeeId, host);
+    this.live.set(spec.employeeId, { key, req });
+    // A host that ends by itself (a crash) leaves nothing behind that a later start would trust.
+    void exited.then(() => {
+      if (host.stopping || this.hosts.get(spec.employeeId) !== host) return;
+      this.hosts.delete(spec.employeeId);
+      if (this.live.get(spec.employeeId)?.key === key) this.live.delete(spec.employeeId);
+      abort.abort();
+      this.letGo(host);
+      cleanSocket(link);
+      fs.rmSync(pidFile, { force: true });
+      this.onLoose?.(spec.employeeId, { type: "problem", text: `Codex's app-server stopped by itself${tail ? `: ${tail.slice(-300)}` : ""}` });
+    });
+    try {
+      await host.started;
+    } catch (e) {
+      await this.stopHost(spec.employeeId);
+      throw e;
+    }
+    return host;
+  }
+
+  /** An app-server an earlier run of the office left running for this employee is ended, when it is surely that one. */
+  private async endLeftover(pidFile: string): Promise<void> {
+    let old: { pid?: number; started?: string | null } = {};
+    try { old = JSON.parse(fs.readFileSync(pidFile, "utf8")); } catch { /* none, or unreadable */ }
+    fs.rmSync(pidFile, { force: true });
+    if (!old.pid || !old.started || this.procs.pidStarted(old.pid) !== old.started) return;
+    this.procs.killGroup(old.pid);
+    for (let i = 0; i < 100 && this.procs.pidStarted(old.pid) === old.started; i++) await new Promise((r) => setTimeout(r, 50));
+  }
+
+  /**
+   * Open the office's one connection to a host, and the employee's thread on it when there is one. Everything
+   * that happens on the thread comes to it: the office's turns, and the ones typed in Codex's terminal app.
+   */
+  private async connect(host: Host, target: string, spec: SessionSpec, roots: string[]): Promise<void> {
+    const ws = new WebSocket(`ws+unix://${target}:/`);
+    try { await new Promise<void>((ok, no) => { ws.once("open", () => ok()); ws.once("error", no); }); }
+    catch (e) { throw new Error(`could not reach Codex's app-server: ${String((e as Error)?.message ?? e)}`); }
+    ws.on("error", () => { /* the close says so */ });
+    const rpc = new CodexRpc(socketLine(ws));
+    host.rpc = rpc;
+    host.rpcClosed = new Promise<void>((r) => { if (ws.readyState === ws.CLOSED) r(); else ws.once("close", () => r()); });
+    // The connection lost while the host runs: nothing the office does reaches it any more, so it is stopped (and
+    // started again when the employee is next needed).
+    void host.rpcClosed.then(async () => {
+      // A host that ended by itself closes the connection too: that is reported as its end.
+      const ended = await Promise.race([host.exited.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), 1_000).unref())]);
+      if (ended || host.stopping || this.hosts.get(host.employeeId) !== host) return;
+      this.onLoose?.(host.employeeId, { type: "problem", text: "the office lost its connection to Codex's app-server; it is started again when needed" });
+      void this.stopHost(host.employeeId);
+    });
+    // Questions go to whoever's turn it is: the office turn running now, or the employee's standing rules.
+    answerQuestions(rpc, () => this.live.get(host.employeeId)?.req ?? null);
+    rpc.onNotify = (method, p) => this.route(host, method, p);
+    await rpc.request("initialize", { clientInfo: { name: "the-office", version: "1" }, capabilities: { experimentalApi: true } }, 60_000);
+    rpc.notify("initialized");
+    if (roots.length) await rpc.request("skills/extraRoots/set", { extraRoots: roots }, 60_000);
+    if (spec.resume) {
+      // A thread with no turn yet has nothing to resume: the office's first turn starts it.
+      try { this.opened(host, await rpc.request("thread/resume", { threadId: spec.resume, ...threadOpts(spec) }, 120_000)); }
+      catch { /* opened by the next office turn */ }
+    }
+  }
+
+  private opened(host: Host, r: any): void {
+    host.thread = String(r?.thread?.id ?? "") || null;
+    host.model = String(r?.model ?? codexModel(host.req.model) ?? "codex");
+  }
+
+  /**
+   * Where a host's notification goes: to the office turn running now when it is that turn's, else to a turn the
+   * office did not start. A turn the office has asked for but whose id it does not know yet holds what comes meanwhile.
+   */
+  private route(host: Host, method: string, p: any): void {
+    if (p?.threadId && host.thread && p.threadId !== host.thread) return;
+    const id = turnOf(method, p);
+    const off = host.office;
+    if (id === undefined) { off?.follow.notify(method, p); return; } // about no turn (the plan's limits)
+    if (off && (off.all || off.turnId === id)) { off.follow.notify(method, p); return; }
+    const other = host.others.get(id);
+    if (other) { other.notify(method, p); return; }
+    if (off && off.turnId === null) { off.held.push([method, p]); return; }
+    const typed = this.looseTurn(host, id);
+    host.others.set(id, typed);
+    typed.notify(method, p);
+  }
+
+  /**
+   * A turn on a host the office did not start: what is in it goes to the record as the owner's typing. A cut office
+   * turn is followed only to know when it is over: the office already recorded it as ended.
+   */
+  private looseTurn(host: Host, turnId: string, cut = false): Follow {
+    const id = host.employeeId;
+    const out = blankOutcome(host.thread);
+    const tell = (e: LooseEvent) => { if (!cut && this.hosts.get(id) === host) this.onLoose?.(id, e); };
+    return followTurn(out, (e) => { if (e.type !== "usage" && e.type !== "limit") tell(e); }, () => {
+      if (out.contextTokens != null) tell({ type: "idle", contextTokens: out.contextTokens });
+      tell({ type: "idle" });
+      host.others.delete(turnId);
+      for (const w of host.quiet.splice(0)) w();
+    }, (text) => tell({ type: "typed", text }));
+  }
+
+  /**
+   * An office turn on a host was cut. It was asked to stop (turn/interrupt); whatever it still does is not the
+   * office's turn any more. If it has not stopped in a few seconds, the host is stopped, which always ends it.
+   */
+  private cutOnHost(host: Host, turnId: string): void {
+    if (host.office?.turnId === turnId) host.office = null;
+    if (host.others.has(turnId)) return;
+    host.others.set(turnId, this.looseTurn(host, turnId, true));
+    setTimeout(() => {
+      if (!host.others.has(turnId) || host.stopping) return;
+      this.onLoose?.(host.employeeId, { type: "problem", text: "a cut turn did not stop when Codex was asked to; its app-server was stopped" });
+      void this.stopHost(host.employeeId);
+    }, CUT_GRACE_MS).unref();
+  }
+
+  /** A host is gone: its connection closes, and nothing waits on its turns any more. */
+  private letGo(h: Host): void {
+    h.rpc?.close();
+    h.others.clear();
+    for (const w of h.quiet.splice(0)) w();
+  }
+
+  /** Stop an employee's host and wait until its process is gone; its socket, link and process id file go with it. */
+  private stopHost(employeeId: string): Promise<void> {
+    const h = this.hosts.get(employeeId);
+    if (!h) return Promise.resolve();
+    h.stopping ??= (async () => {
+      h.abort.abort();
+      const pid = h.child.pid;
+      const gone = (ms: number) => Promise.race([h.exited.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), ms).unref())]);
+      const sig = (s: NodeJS.Signals) => { try { if (pid) process.kill(-pid, s); } catch { /* gone */ } };
+      sig("SIGTERM");
+      if (!(await gone(10_000))) { sig("SIGKILL"); await gone(5_000); }
+      if (this.hosts.get(employeeId) === h) this.hosts.delete(employeeId);
+      if (this.live.get(employeeId)?.key === h.key) this.live.delete(employeeId);
+      this.letGo(h);
+      cleanSocket(h.link);
+      fs.rmSync(h.link.replace(/\.sock$/, ".pid"), { force: true });
+    })();
+    return h.stopping;
+  }
+
+  /** The employees whose host is running with its socket checked, with its process id. */
+  hostPids(): Record<string, number> {
+    return Object.fromEntries([...this.hosts.values()].filter((h) => h.up && !h.stopping && h.child.pid).map((h) => [h.employeeId, h.child.pid!]));
+  }
+
+  async runTurn(req: TurnRequest, emit: (e: RuntimeEvent) => void): Promise<TurnOutcome> {
+    const out = blankOutcome(req.resume);
+    const home = codexHomeOf(req.configDir);
+    const can = this.canRun(home);
+    if ("error" in can) { out.error = can.error; return out; }
+    const bin = can.bin;
+
+    const env = sessionEnv(req.employeeId, req.configDir);
+    try {
+      await this.prepare(home, bin, env);
+    } catch (e) {
+      out.error = `Codex could not be made ready: ${String((e as Error)?.message ?? e).slice(0, 500)}`;
+      return out;
+    }
+    // As a terminal: the turn goes to the employee's own app-server, which Codex's terminal app may be viewing.
+    // In the background: one app-server for this turn, once a host of the employee's is gone (it holds the thread).
+    if (req.runtime === "terminal") return this.turnOnHost(req, emit, out);
+    await this.stopHost(req.employeeId);
+
+    // The owner's own skills are in the data folder, beside claude-home.
+    const skills = codexSkills(req.skillsOff, home, path.join(path.dirname(req.configDir), "skills"));
+    const key = crypto.randomBytes(24).toString("hex");
+    const child = spawn(bin, ["app-server", "-c", skills.off], { cwd: req.cwd, env: this.codexEnv(env, home, key), stdio: ["pipe", "pipe", "pipe"], detached: true });
+    let stderrTail = "";
+    child.stderr!.on("data", (d) => { stderrTail = (stderrTail + String(d)).slice(-2000); });
+    if (child.pid) emit({ type: "spawned", pid: child.pid });
+    const rpc = new CodexRpc(child);
+    const kill = (sig: NodeJS.Signals = "SIGTERM") => { try { if (child.pid) process.kill(-child.pid, sig); } catch { /* gone */ } };
+    // Codex holds the thread until its process is gone: the next turn's resume is refused ("already has an active
+    // writer") while it lives. So a turn ends only when its Codex has exited.
+    const exited = new Promise<void>((r) => { if (child.exitCode !== null || child.signalCode !== null) r(); else child.once("exit", () => r()); });
+    const gone = (ms: number) => Promise.race([exited.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), ms).unref())]);
+    this.live.set(req.employeeId, { key, req });
+
+    let threadId: string | null = null;
+    let turnId: string | null = null;
+    let finished!: () => void;
+    const done = new Promise<void>((r) => { finished = r; });
+    void exited.then(() => finished());
+    const follow = followTurn(out, emit, () => finished());
+
+    const onAbort = () => {
+      if (threadId && turnId) rpc.request("turn/interrupt", { threadId, turnId }, 5_000).catch(() => {});
+      setTimeout(() => kill(), 5_000).unref();
+      out.error ??= "the turn was cut";
+      finished();
+    };
+    if (req.signal.aborted) onAbort();
+    req.signal.addEventListener("abort", onAbort, { once: true });
+    answerQuestions(rpc, () => req);
+    rpc.onNotify = (method, p) => {
+      if (p?.threadId && threadId && p.threadId !== threadId) return;
+      const id = turnOf(method, p);
+      if (method === "turn/completed" && turnId && id && id !== turnId) return;
+      follow.notify(method, p);
     };
 
     try {
       await rpc.request("initialize", { clientInfo: { name: "the-office", version: "1" }, capabilities: { experimentalApi: true } }, 60_000);
       rpc.notify("initialized");
       if (skills.roots.length) await rpc.request("skills/extraRoots/set", { extraRoots: skills.roots }, 60_000);
-      const model = codexModel(req.model);
-      const writable = [req.cwd, ...req.extraDirs, ...gitWritable(req.cwd)];
-      const servers = codexServers(req.servers);
-      const opts = {
-        cwd: req.cwd,
-        // Always on-request: a step outside the sandbox is the office's question, answered by the employee's level
-        // ("all" says yes without asking). "never" would refuse such steps, not allow them.
-        approvalPolicy: "on-request",
-        sandbox: "workspace-write",
-        developerInstructions: req.standing,
-        ...(model ? { model } : {}),
-        config: {
-          // Network and reading are as open as a Claude employee's at every level; the office's hook keeps the
-          // login, keys and colleagues' folders out of reach the same way for both engines.
-          sandbox_workspace_write: { writable_roots: writable, network_access: true },
-          web_search: "disabled",
-          // Codex reads a project's AGENTS.md; a project written for Claude employees has a CLAUDE.md instead.
-          project_doc_fallback_filenames: ["CLAUDE.md"],
-          ...(Object.keys(servers).length ? { mcp_servers: servers } : {}),
-        },
-      };
+      const opts = threadOpts(req);
       const r = req.resume
         ? await rpc.request("thread/resume", { threadId: req.resume, ...opts }, 120_000)
         : await rpc.request("thread/start", opts, 120_000);
       threadId = String(r?.thread?.id ?? "");
       if (!threadId) throw new Error("codex started no thread");
       out.sessionId = threadId;
-      emit({ type: "session", sessionId: threadId, model: String(r?.model ?? model ?? "codex"), login: "codex" });
-
+      emit({ type: "session", sessionId: threadId, model: String(r?.model ?? codexModel(req.model) ?? "codex"), login: "codex" });
       if (req.prompt.startsWith("/compact")) {
-        // The office's compaction: Codex's own, on the thread. Its end is the compaction item, or the turn it runs in.
-        await rpc.request("thread/compact/start", { threadId }, 60_000);
-        const timer = setTimeout(() => { out.error ??= "the compaction did not end in time"; finished(); }, 10 * 60_000);
-        const was = rpc.onNotify;
-        rpc.onNotify = (m, p) => {
-          was(m, p);
-          if (m === "item/completed" && p?.item?.type === "contextCompaction") { out.ok = true; out.error = null; finished(); }
-        };
-        await done;
-        clearTimeout(timer);
+        await this.compact(rpc, threadId, out, () => finished(), done, (wrap) => { const was = rpc.onNotify; rpc.onNotify = (m, p) => { was(m, p); wrap(m, p); }; });
       } else {
-        const t = await rpc.request("turn/start", {
-          threadId,
-          input: [{ type: "text", text: req.prompt }],
-          sandboxPolicy: { type: "workspaceWrite", writableRoots: writable, networkAccess: true, excludeTmpdirEnvVar: false, excludeSlashTmp: false },
-        }, 120_000);
+        const t = await rpc.request("turn/start", { threadId, input: [{ type: "text", text: req.prompt }], sandboxPolicy: sandboxOf(req) }, 120_000);
         turnId = t?.turn?.id ?? null;
         await done;
       }
-      out.result = finals.join("\n\n") || lastText;
+      out.result = follow.result();
       if (!out.ok && !out.error) out.error = `codex ended without a result${stderrTail ? `\n${stderrTail.slice(-600)}` : ""}`;
     } catch (e) {
       const msg = String((e as Error)?.message ?? e).slice(0, 600);
@@ -507,17 +637,105 @@ export class CodexRuntime implements Runtime {
       out.error = stderrTail ? `${msg}\n${stderrTail.slice(-600)}` : msg;
     } finally {
       req.signal.removeEventListener("abort", onAbort);
-      await release();
-      if (host) {
-        host.turn = false;
-        // Between the office's turns the host's hooks are judged as before the turn.
-        if (this.hosts.get(req.employeeId) === host) this.live.set(req.employeeId, { key: host.key, req: host.req });
-        else if (this.live.get(req.employeeId)?.key === key) this.live.delete(req.employeeId);
-      } else if (this.live.get(req.employeeId)?.key === key) {
-        this.live.delete(req.employeeId);
-      }
+      kill();
+      if (!(await gone(10_000))) { kill("SIGKILL"); await gone(5_000); }
+      if (this.live.get(req.employeeId)?.key === key) this.live.delete(req.employeeId);
     }
     return out;
+  }
+
+  /**
+   * The office's compaction: Codex's own, on the thread. Its end is the compaction item, or the turn it runs in.
+   * `listen` adds a listener for the connection's notifications.
+   */
+  private async compact(rpc: CodexRpc, threadId: string, out: TurnOutcome, finished: () => void, done: Promise<void>, listen: (f: (m: string, p: any) => void) => void): Promise<void> {
+    listen((m, p) => { if (m === "item/completed" && p?.item?.type === "contextCompaction") { out.ok = true; out.error = null; finished(); } });
+    await rpc.request("thread/compact/start", { threadId }, 60_000);
+    const timer = setTimeout(() => { out.error ??= "the compaction did not end in time"; finished(); }, 10 * 60_000);
+    await done;
+    clearTimeout(timer);
+  }
+
+  /**
+   * An office turn on the employee's own app-server, over the office's one connection to it. A turn someone typed
+   * in the terminal app is let finish first. A cut turn is asked to stop; one that does not is ended by stopping
+   * the host (cutOnHost).
+   */
+  private async turnOnHost(req: TurnRequest, emit: (e: RuntimeEvent) => void, out: TurnOutcome): Promise<TurnOutcome> {
+    let host: Host;
+    try { host = await this.startHost(req); }
+    catch (e) { out.error = String((e as Error)?.message ?? e).slice(0, 600); return out; }
+    host.turn = true;
+    this.live.set(req.employeeId, { key: host.key, req });
+    try {
+      if (host.child.pid) emit({ type: "spawned", pid: host.child.pid });
+      // What the owner typed in the terminal app may still be running: wait for it to end.
+      while (host.others.size && !host.stopping && !req.signal.aborted) {
+        await Promise.race([new Promise<void>((r) => host.quiet.push(r)), new Promise((r) => setTimeout(r, 2_000).unref())]);
+      }
+      if (req.signal.aborted) return { ...out, error: "interrupted" };
+      if (host.stopping || !host.rpc) return { ...out, error: "Codex's app-server stopped" };
+      const rpc = host.rpc;
+
+      let finished!: () => void;
+      const done = new Promise<void>((r) => { finished = r; });
+      void Promise.race([host.rpcClosed, host.exited]).then(() => { out.error ??= "Codex's app-server stopped during the turn"; finished(); });
+      const follow = followTurn(out, emit, () => finished());
+      const office: NonNullable<Host["office"]> = { turnId: null, all: false, follow, held: [] };
+      let turnId: string | null = null;
+      const onAbort = () => {
+        out.error ??= "the turn was cut";
+        if (turnId) {
+          if (host.thread) rpc.request("turn/interrupt", { threadId: host.thread, turnId }, 5_000).catch(() => {});
+          this.cutOnHost(host, turnId);
+        }
+        finished();
+      };
+      if (req.signal.aborted) onAbort();
+      req.signal.addEventListener("abort", onAbort, { once: true });
+      try {
+        if (!host.thread || host.thread !== req.resume) {
+          const opts = threadOpts(req);
+          this.opened(host, req.resume
+            ? await rpc.request("thread/resume", { threadId: req.resume, ...opts }, 120_000)
+            : await rpc.request("thread/start", opts, 120_000));
+          if (!host.thread) throw new Error("codex started no thread");
+        }
+        const threadId = host.thread;
+        out.sessionId = threadId;
+        emit({ type: "session", sessionId: threadId, model: host.model, login: "codex" });
+        if (req.prompt.startsWith("/compact")) {
+          office.all = true;
+          host.office = office;
+          await this.compact(rpc, threadId, out, () => finished(), done, (wrap) => { const f = follow.notify; follow.notify = (m, p) => { f(m, p); wrap(m, p); }; });
+        } else if (!req.signal.aborted) {
+          host.office = office;
+          const t = await rpc.request("turn/start", { threadId, input: [{ type: "text", text: req.prompt }], sandboxPolicy: sandboxOf(req) }, 120_000);
+          turnId = t?.turn?.id ?? null;
+          if (host.office === office) {
+            office.turnId = turnId;
+            // What came before its id was known: this turn's, or a turn typed meanwhile.
+            for (const [m, p] of office.held.splice(0)) this.route(host, m, p);
+          }
+          if (req.signal.aborted && turnId) onAbort();
+          await done;
+        }
+        out.result = follow.result();
+        if (!out.ok && !out.error) out.error = "codex ended without a result";
+      } catch (e) {
+        out.ok = false;
+        out.error = String((e as Error)?.message ?? e).slice(0, 600);
+      } finally {
+        req.signal.removeEventListener("abort", onAbort);
+        if (host.office === office) host.office = null;
+      }
+      return out;
+    } finally {
+      host.turn = false;
+      // Between the office's turns the host's hooks are judged by the employee's standing rules.
+      if (this.hosts.get(req.employeeId) === host) this.live.set(req.employeeId, { key: host.key, req: host.req });
+      else if (this.live.get(req.employeeId)?.key === host.key) this.live.delete(req.employeeId);
+    }
   }
 
   // ---- the bridge: the office's hook and tool server inside Codex reach the office here ----

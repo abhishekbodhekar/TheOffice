@@ -12,7 +12,9 @@ import { RouterRuntime } from "../src/runtime/router.ts";
 import { FakeRuntime } from "../src/runtime/fake.ts";
 import { checkSocket, linkOf, makeRunDir, pidFileOf } from "../src/runtime/codex-sock.ts";
 import { pidStarted } from "../src/engine/proc.ts";
-import type { LooseEvent, SessionSpec, TurnRequest } from "../src/runtime/types.ts";
+import WebSocket from "ws";
+import { CodexRpc, socketLine } from "../src/runtime/codex-rpc.ts";
+import type { LooseEvent, RuntimeEvent, SessionSpec, TurnRequest } from "../src/runtime/types.ts";
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), "fake-codex.mjs");
 fs.chmodSync(FAKE, 0o755);
@@ -47,8 +49,8 @@ function office() {
       askPermission: async () => ({ allow: true }),
     };
   };
-  const turn = (s: SessionSpec, prompt: string, resume: string | null = null, signal = new AbortController().signal) =>
-    codex.runTurn({ ...s, resume, prompt, signal } as TurnRequest, () => {});
+  const turn = (s: SessionSpec, prompt: string, resume: string | null = null, signal = new AbortController().signal, emit: (e: RuntimeEvent) => void = () => {}) =>
+    codex.runTurn({ ...s, resume, prompt, signal } as TurnRequest, emit);
   const spawns = () => fs.readFileSync(path.join(home, "fake-spawns.log"), "utf8").trim().split("\n").map((l) => { const [pid, mode, cwd] = l.split(" "); return { pid: Number(pid), mode, cwd }; });
   return { root, home, codex, spec, turn, spawns, loose };
 }
@@ -187,4 +189,87 @@ test("the router gives Codex employees' terminals to the Codex runtime, and Clau
     { ...base, employeeId: "codex-1", runtime: "terminal", engine: "codex" },
   ]);
   assert.deepEqual(got, { terminal: ["claude-1"], codex: ["codex-1"] });
+});
+
+/** A client of the host, as Codex's terminal app is: it opens the thread and types a turn. */
+async function terminalApp(link: string, threadId: string): Promise<{ rpc: CodexRpc; close: () => void }> {
+  const r = checkSocket(link);
+  assert.ok("target" in r);
+  const ws = new WebSocket(`ws+unix://${r.target}:/`);
+  await new Promise((ok, no) => { ws.once("open", ok); ws.once("error", no); });
+  const rpc = new CodexRpc(socketLine(ws));
+  await rpc.request("initialize", { clientInfo: { name: "tui", version: "1" } }, 5_000);
+  await rpc.request("thread/resume", { threadId }, 5_000);
+  return { rpc, close: () => ws.close() };
+}
+
+test("a turn typed in the terminal app is recorded as the owner's, not inside an office turn; the office turn waits for it to end", async () => {
+  const { home, codex, spec, turn, loose } = office();
+  const s = spec("emp-h");
+  const t1 = await turn(s, "First.");
+  assert.ok(t1.ok, t1.error ?? "");
+  const app = await terminalApp(linkOf(home, "emp-h"), t1.sessionId!);
+  const order: string[] = [];
+  codex.onLoose = (id, e) => { loose.push({ id, e }); order.push(`loose ${e.type}`); };
+  await app.rpc.request("turn/start", { threadId: t1.sessionId, input: [{ type: "text", text: "Typed by the owner.\nWAIT: 600\nRUN: echo typed" }] }, 5_000);
+  await until(() => loose.some((l) => l.e.type === "typed"));
+  const events: RuntimeEvent[] = [];
+  const t2 = await turn({ ...s, resume: t1.sessionId }, "From the office.\nRUN: pwd", t1.sessionId, undefined, (e) => { events.push(e); if (e.type === "tool_use") order.push("office tool_use"); });
+  assert.equal(t2.error, null);
+  assert.equal(t2.sessionId, t1.sessionId);
+  assert.match(t2.result, /ran pwd/);
+  assert.doesNotMatch(t2.result, /echo typed/);
+  assert.ok(!events.some((e) => e.type === "tool_use" && JSON.stringify(e.input).includes("echo typed")), "the typed turn's tool call is not in the office's turn");
+  const mine = loose.filter((l) => l.id === "emp-h").map((l) => l.e);
+  assert.ok(mine.some((e) => e.type === "typed" && /Typed by the owner/.test(e.text)));
+  assert.ok(mine.some((e) => e.type === "tool_use" && JSON.stringify(e.input).includes("echo typed")));
+  assert.ok(!mine.some((e) => e.type === "tool_use" && JSON.stringify(e.input).includes("pwd")), "the office's turn is not in the loose record");
+  assert.ok(order.indexOf("loose idle") >= 0 && order.indexOf("loose idle") < order.indexOf("office tool_use"), `the office turn waited: ${order.join(", ")}`);
+  app.close();
+  await codex.close();
+});
+
+test("a cut office turn on the app-server is asked to stop; when it stops, the app-server stays and the next turn runs", async () => {
+  const { codex, spec, turn } = office();
+  const s = spec("emp-i");
+  const t1 = await turn(s, "First.");
+  const pid = codex.hostPids()["emp-i"]!;
+  const cut = new AbortController();
+  setTimeout(() => cut.abort(), 300);
+  const t2 = await turn(s, "Long.\nWAIT: 20000\nRUN: late", t1.sessionId, cut.signal);
+  assert.ok(!t2.ok);
+  assert.match(t2.error ?? "", /cut/);
+  const t3 = await turn(s, "After.\nRUN: ls", t1.sessionId);
+  assert.equal(t3.error, null);
+  assert.equal(codex.hostPids()["emp-i"], pid, "the same app-server");
+  await codex.close();
+});
+
+test("a cut office turn that does not stop when asked: the app-server is stopped, which ends it", async () => {
+  const { codex, spec, turn, loose } = office();
+  const s = spec("emp-j");
+  const t1 = await turn(s, "First.");
+  const pid = codex.hostPids()["emp-j"]!;
+  const cut = new AbortController();
+  setTimeout(() => cut.abort(), 300);
+  const t2 = await turn(s, "Stubborn.\nSTUBBORN\nWAIT: 30000", t1.sessionId, cut.signal);
+  assert.match(t2.error ?? "", /cut/);
+  await until(() => !alive(pid), 12_000);
+  assert.ok(loose.some((l) => l.id === "emp-j" && l.e.type === "problem" && /did not stop/.test((l.e as { text: string }).text)));
+  const t3 = await turn(s, "Again.", t1.sessionId);
+  assert.ok(t3.ok, t3.error ?? "");
+  assert.notEqual(codex.hostPids()["emp-j"], pid);
+  await codex.close();
+});
+
+test("an app-server started with other settings (standing text) is started again once it is idle", async () => {
+  const { codex, spec } = office();
+  const s = spec("emp-k");
+  codex.keep([s]);
+  await until(() => Boolean(codex.hostPids()["emp-k"]));
+  const pid = codex.hostPids()["emp-k"]!;
+  codex.keep([{ ...s, standing: "You are emp-k, with new rules." }]);
+  await until(() => Boolean(codex.hostPids()["emp-k"]) && codex.hostPids()["emp-k"] !== pid);
+  assert.ok(!alive(pid));
+  await codex.close();
 });

@@ -9,6 +9,8 @@ export interface RpcLine {
   write(text: string): void;
   onText(cb: (text: string) => void): void;
   onEnd(cb: (e: Error) => void): void;
+  /** Close the line, when it is one the office can close (a connection). */
+  close?(): void;
 }
 
 /** A child's stdin and stdout, one message per line. */
@@ -44,6 +46,7 @@ export function socketLine(ws: WebSocket): RpcLine {
       ws.on("close", (code) => cb(new Error(`the connection to codex app-server closed (${code})`)));
       ws.on("error", (e) => cb(e));
     },
+    close: () => ws.close(),
   };
 }
 
@@ -82,6 +85,12 @@ export class CodexRpc {
 
   notify(method: string, params?: unknown): void {
     this.send(params === undefined ? { method } : { method, params });
+  }
+
+  /** Let go of the line (a connection is closed); what still waits for an answer fails. */
+  close(): void {
+    this.line.close?.();
+    this.fail(new Error("closed by the office"));
   }
 
   private send(m: unknown): void {

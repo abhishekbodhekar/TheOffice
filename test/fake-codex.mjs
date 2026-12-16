@@ -9,6 +9,7 @@
 //   FAIL                  the turn fails
 //   LIMIT                 the plan's usage limit is reached
 //   WAIT: <ms>            the turn waits that long first
+//   STUBBORN              turn/interrupt does not stop the turn (otherwise it stops at the next line, or in a WAIT)
 // `app-server --listen unix://<path>` serves WebSocket clients the way Codex does: the socket is made in
 // <FAKE_DAEMON_ROOT or the temp folder>/codex-daemon-<uid>/<sha256 of path> (folder 0700, socket 0600, a .lock),
 // and <path> becomes a link to it. Answers go to the client that asked, everything else to every client, and a
@@ -92,12 +93,23 @@ function officeTool(name, args) {
   });
 }
 
+/** Turns asked to stop (turn/interrupt), by id. */
+const interrupted = new Set();
+
 async function turn(threadId, turnId, prompt) {
   const said = [];
   let n = 0;
+  const stubborn = prompt.split("\n").includes("STUBBORN");
+  const stopped = () => !stubborn && interrupted.has(turnId);
+  notify("turn/started", { threadId, turn: { id: turnId, status: "inProgress", items: [] } });
+  notify("item/started", { threadId, turnId, item: { type: "userMessage", id: `user-${turnId}`, content: [{ type: "text", text: prompt, text_elements: [] }] } });
   for (const line of prompt.split("\n")) {
     let m;
-    if ((m = /^WAIT: (\d+)$/.exec(line))) await new Promise((r) => setTimeout(r, Number(m[1])));
+    if (stopped()) break;
+    if ((m = /^WAIT: (\d+)$/.exec(line))) {
+      const end = Date.now() + Number(m[1]);
+      while (Date.now() < end && !stopped()) await new Promise((r) => setTimeout(r, 20));
+    }
     else if ((m = /^RUN: (.*)$/.exec(line))) {
       const id = `exec-${++n}`;
       const out = runHook(threadId, "Bash", { command: m[1] });
@@ -130,6 +142,10 @@ async function turn(threadId, turnId, prompt) {
       notify("item/completed", { threadId, turnId, item: { type: "mcpToolCall", id, server: "office", tool: m[1], status: "completed", arguments: args, result: { content: r.content }, error: null } });
       said.push(`tool ${m[1]}: ${r.content?.[0]?.text ?? ""}`);
     }
+  }
+  if (stopped()) {
+    notify("turn/completed", { threadId, turn: { id: turnId, status: "interrupted", error: null } });
+    return;
   }
   notify("thread/tokenUsage/updated", { threadId, turnId, tokenUsage: { total: {}, last: { totalTokens: 107, inputTokens: 100, cachedInputTokens: 40, cacheWriteInputTokens: 0, outputTokens: 7, reasoningOutputTokens: 0 }, modelContextWindow: 400000 } });
   if (prompt.includes("LIMIT")) {
@@ -180,7 +196,7 @@ const handlers = {
     });
     return {};
   },
-  "turn/interrupt": () => ({}),
+  "turn/interrupt": (p) => { interrupted.add(p.turnId); return {}; },
   "skills/extraRoots/set": (p) => { extraRoots = p.extraRoots; return {}; },
   "account/read": () => (fs.existsSync(path.join(home, "auth.json"))
     ? { account: { type: "chatgpt", email: "someone@example.com", planType: "plus", workspaceName: null }, userId: "u1", requiresOpenaiAuth: true }
