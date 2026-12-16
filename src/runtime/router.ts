@@ -14,6 +14,7 @@ export class RouterRuntime implements Runtime {
 
   set onLoose(fn: ((employeeId: string, e: LooseEvent) => void) | undefined) {
     this.terminal.onLoose = fn;
+    if (this.codex) this.codex.onLoose = fn;
   }
 
   runTurn(req: TurnRequest, emit: (e: RuntimeEvent) => void): Promise<TurnOutcome> {
@@ -25,7 +26,9 @@ export class RouterRuntime implements Runtime {
   }
 
   keep(specs: SessionSpec[]): void {
-    this.terminal.keep?.(specs.filter((s) => s.runtime === "terminal"));
+    // A Codex employee's terminal is its own app-server, which Codex's terminal app views: the Codex runtime keeps it.
+    this.terminal.keep?.(specs.filter((s) => s.runtime === "terminal" && s.engine !== "codex"));
+    this.codex?.keep?.(specs.filter((s) => s.runtime === "terminal" && s.engine === "codex"));
   }
 
   holds(employeeId: string): string | null {

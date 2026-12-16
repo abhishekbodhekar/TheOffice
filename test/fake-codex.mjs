@@ -13,7 +13,7 @@
 // <FAKE_DAEMON_ROOT or the temp folder>/codex-daemon-<uid>/<sha256 of path> (folder 0700, socket 0600, a .lock),
 // and <path> becomes a link to it. Answers go to the client that asked, everything else to every client, and a
 // question (an approval) to every client: the first answer counts, and the others are told it is settled.
-// Each start is noted in fake-spawns.log in Codex's home folder, as "<pid> stdio|listen".
+// Each start is noted in fake-spawns.log in Codex's home folder, as "<pid> stdio|listen <working folder>".
 import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -35,7 +35,7 @@ const after = (text, head, key) => {
   return m ? JSON.parse(m[1]) : null;
 };
 const hookCmd = () => after(config(), "[[hooks.PreToolUse.hooks]]", "command");
-fs.appendFileSync(path.join(home, "fake-spawns.log"), `${process.pid} ${listenAt ? "listen" : "stdio"}\n`);
+fs.appendFileSync(path.join(home, "fake-spawns.log"), `${process.pid} ${listenAt ? "listen" : "stdio"} ${process.cwd()}\n`);
 const hashOf = (cmd) => `sha256:${crypto.createHash("sha256").update(cmd).digest("hex")}`;
 
 let next = 1000;
