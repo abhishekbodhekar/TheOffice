@@ -1,0 +1,143 @@
+// A program running in a pseudo-terminal, as the browser sees it: the server's copy of its screen, the people
+// watching it, and which of them sets its size. Shared by the terminal runtimes; it knows nothing of Claude or Codex.
+import { createRequire } from "node:module";
+
+/** The part of node-pty the terminal runtimes use. */
+export interface Pty {
+  pid: number;
+  write(data: string): void;
+  resize(cols: number, rows: number): void;
+  kill(signal?: string): void;
+  onData(cb: (d: string) => void): void;
+  onExit(cb: (e: { exitCode: number; signal?: number }) => void): void;
+}
+
+export const LAST_OUT_CHARS = 4000;
+
+/** Someone watching a terminal in the browser. */
+export interface Viewer {
+  /** The screen as it is now, then everything printed after it. */
+  open(snapshot: string, cols: number, rows: number, yours: boolean): void;
+  data(data: string): void;
+  /** The terminal's size changed, or which view sets it. */
+  size(cols: number, rows: number, yours: boolean): void;
+}
+
+/** The part of @xterm/headless and its serialize add-on used here. */
+export interface Screen {
+  write(data: string, done?: () => void): void;
+  resize(cols: number, rows: number): void;
+  dispose(): void;
+  /** Everything on the screen and in the lines above it, as text a terminal can be given to show the same. */
+  serialize(): string;
+}
+
+/**
+ * A screen kept by the server, so a view opened later gets the screen as it is, not a replay of old output
+ * drawn at other sizes. Symbol widths are Unicode 11's, as Claude Code counts them and the browser is set to.
+ */
+export function newScreen(cols: number, rows: number): Screen {
+  const require = createRequire(import.meta.url);
+  const { Terminal } = require("@xterm/headless") as { Terminal: new (o: object) => HeadlessTerm };
+  const { SerializeAddon } = require("@xterm/addon-serialize") as { SerializeAddon: new () => { serialize(o?: object): string } };
+  const { Unicode11Addon } = require("@xterm/addon-unicode11") as { Unicode11Addon: new () => object };
+  const term = new Terminal({ cols, rows, scrollback: SCREEN_SCROLLBACK, allowProposedApi: true });
+  const ser = new SerializeAddon();
+  term.loadAddon(ser);
+  term.loadAddon(new Unicode11Addon());
+  term.unicode.activeVersion = "11";
+  return {
+    write: (d, done) => term.write(d, done),
+    resize: (c, r) => term.resize(c, r),
+    dispose: () => term.dispose(),
+    serialize: () => ser.serialize(),
+  };
+}
+interface HeadlessTerm {
+  write(d: string, cb?: () => void): void;
+  resize(c: number, r: number): void;
+  dispose(): void;
+  loadAddon(a: object): void;
+  unicode: { activeVersion: string };
+}
+/** Lines kept above the screen for a view opened later; the browser keeps 5000 of its own once open. */
+const SCREEN_SCROLLBACK = 2000;
+
+/** The part of a running terminal the browser's views use. */
+export interface Shown {
+  pty: Pty;
+  exited: boolean;
+  /** A copy of the terminal's screen, kept at its real size: what someone who opens the view later is shown. */
+  screen: Screen;
+  /** The last few thousand characters the terminal printed, to explain a failure. */
+  lastOut: string;
+  viewers: Set<Viewer>;
+  /** The view whose size the terminal has. The other views draw at that size. */
+  owner: Viewer | null;
+  cols: number;
+  rows: number;
+}
+
+/** The last readable lines of the terminal, to explain a failure. */
+export function screenTail(lastOut: string): string {
+  const plain = lastOut.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\x1b\][^\x07]*\x07/g, "").replace(/\r/g, "\n");
+  const lines = plain.split("\n").map((l) => l.trim()).filter((l) => l.length > 2).slice(-6);
+  return lines.length ? `. Last on its screen: ${lines.join(" / ").slice(0, 500)}` : "";
+}
+
+/**
+ * Watch a terminal. The viewer is first given the screen as it is, then what is printed after it, in order.
+ * The first view sets the terminal's size; a later one draws at that size until it claims the size for itself
+ * (the owner typed or clicked there), or the view that set it closes. `current` gives the terminal now running
+ * in its place, when it was started again.
+ */
+export function attachViewer(t: Shown, current: () => Shown, viewer: Viewer): { resize: (cols: number, rows: number, claim: boolean) => void; detach: () => void } {
+  // Until the screen copy has taken in everything printed so far, what comes is held back for this viewer.
+  let held: (() => void)[] | null = [];
+  const v: Viewer = {
+    open: () => {},
+    data: (d) => { if (held) held.push(() => viewer.data(d)); else viewer.data(d); },
+    size: (c, r, yours) => { if (held) held.push(() => viewer.size(c, r, yours)); else viewer.size(c, r, yours); },
+  };
+  t.viewers.add(v);
+  if (!t.owner || !t.viewers.has(t.owner)) t.owner = v;
+  t.screen.write("", () => {
+    const cur = current();
+    let snapshot = "";
+    try { snapshot = cur.screen.serialize(); } catch { /* closed meanwhile: the view starts empty */ }
+    viewer.open(snapshot, cur.cols, cur.rows, cur.owner === v);
+    for (const f of held ?? []) f();
+    held = null;
+  });
+  return {
+    resize: (cols, rows, claim) => resizeShown(current(), v, cols, rows, claim),
+    detach: () => {
+      for (const x of new Set([t, current()])) {
+        x.viewers.delete(v);
+        if (x.owner === v) {
+          // The view that set the size has closed: the newest one left sets it now.
+          x.owner = [...x.viewers].at(-1) ?? null;
+          if (x.owner) x.owner.size(x.cols, x.rows, true);
+        }
+      }
+    },
+  };
+}
+
+/** A view asks for a size: it is taken from the view that owns the size, or one that claims it. */
+function resizeShown(t: Shown, v: Viewer, cols: number, rows: number, claim: boolean): void {
+  if (!t.viewers.has(v)) return;
+  if (t.owner && t.owner !== v && t.viewers.has(t.owner) && !claim) { v.size(t.cols, t.rows, false); return; }
+  t.owner = v;
+  const c = Math.max(40, Math.min(300, Math.floor(cols)));
+  const r = Math.max(10, Math.min(120, Math.floor(rows)));
+  if ((c !== t.cols || r !== t.rows) && !t.exited) {
+    try {
+      t.pty.resize(c, r);
+      t.screen.resize(c, r);
+      t.cols = c;
+      t.rows = r;
+    } catch { /* it ended meanwhile */ }
+  }
+  for (const w of t.viewers) w.size(t.cols, t.rows, w === t.owner);
+}
