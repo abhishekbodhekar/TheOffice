@@ -9,6 +9,7 @@ import { Engine } from "./engine/engine.ts";
 import { ClaudeRuntime } from "./runtime/claude.ts";
 import { CodexRuntime } from "./runtime/codex.ts";
 import { TerminalRuntime } from "./runtime/terminal.ts";
+import { joinViews } from "./runtime/pty-view.ts";
 import { RouterRuntime } from "./runtime/router.ts";
 import { newId, readJson, readLines, writeJson } from "./store/files.ts";
 import { pidStarted } from "./engine/proc.ts";
@@ -417,7 +418,8 @@ async function main() {
       writeJson(lockFile, { pid: process.pid, started: pidStarted(process.pid) });
       let web: WebServer | null = null;
       const terminals = new TerminalRuntime();
-      const engine = new Engine(store, new RouterRuntime(new ClaudeRuntime(), terminals, new CodexRuntime()), {
+      const codex = new CodexRuntime();
+      const engine = new Engine(store, new RouterRuntime(new ClaudeRuntime(), terminals, codex), {
         onEvent: (id, ev) => {
           web?.onRecord(id, ev);
           if (ev.type !== "text" && ev.type !== "tool_result") console.log(`${id} ${showEvent(ev).trim().split("\n")[0]}`);
@@ -433,7 +435,8 @@ async function main() {
       const port = Number(process.env.OFFICE_PORT ?? 4700);
       if (port > 0) {
         web = new WebServer(store, engine, {
-          terminals,
+          // Claude Code's terminals, and Codex's terminal app viewing a Codex employee's own app-server.
+          terminals: joinViews(terminals, codex),
           host: process.env.OFFICE_HOST ?? "127.0.0.1", port,
           staticDir: path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "web", "dist"),
         });

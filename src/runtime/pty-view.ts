@@ -141,3 +141,22 @@ function resizeShown(t: Shown, v: Viewer, cols: number, rows: number, claim: boo
   }
   for (const w of t.viewers) w.size(t.cols, t.rows, w === t.owner);
 }
+
+/** What the browser's terminal view needs of a runtime that runs terminals. */
+export interface TerminalViews {
+  /** Watch an employee's terminal; null when it has none running. */
+  attach(employeeId: string, viewer: Viewer): { resize: (cols: number, rows: number, claim: boolean) => void; detach: () => void } | null;
+  /** What the owner typed in the view. */
+  input(employeeId: string, data: string): void;
+  has(employeeId: string): boolean;
+}
+
+/** Several runtimes' terminals as one: an employee's terminal is in the runtime that has it running. */
+export function joinViews(...all: TerminalViews[]): TerminalViews {
+  const of = (id: string) => all.find((v) => v.has(id)) ?? null;
+  return {
+    attach: (id, viewer) => of(id)?.attach(id, viewer) ?? null,
+    input: (id, data) => of(id)?.input(id, data),
+    has: (id) => Boolean(of(id)),
+  };
+}

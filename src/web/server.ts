@@ -23,7 +23,7 @@ import { addProject, isGit, projects, repoDir, retireWorkspace, treeDir } from "
 import { pidStarted } from "../engine/proc.ts";
 import { backup, readSummary, summaryFile } from "../backup.ts";
 import { askedBackup } from "../backup-asked.ts";
-import type { TerminalRuntime } from "../runtime/terminal.ts";
+import type { TerminalViews } from "../runtime/pty-view.ts";
 import { CodexLogin, codexLogout, codexModels, codexStatus } from "../runtime/codex-info.ts";
 import { codexBin, sandboxProblem } from "../runtime/codex-home.ts";
 import type { Attachment, Employee, OfficeSettings, RecordEvent, Schedule } from "../types.ts";
@@ -79,7 +79,7 @@ export interface WebOptions {
   /** Folder of the built browser pages. */
   staticDir?: string;
   /** The live terminals, when the server runs them. The browser's terminal view talks to this. */
-  terminals?: TerminalRuntime;
+  terminals?: TerminalViews;
   /** How often to look for changes made by another program (the `office` command). Default: every second. */
   outsideCheckMs?: number;
   /** Where the Codex program is, and why its sandbox cannot run (tests give their own). */
@@ -143,7 +143,7 @@ export class WebServer {
   private serveTerminal(ws: WebSocket, employeeId: string): void {
     const terms = this.opts.terminals;
     const send = (m: Record<string, unknown>) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m)); };
-    let view: ReturnType<TerminalRuntime["attach"]> = null;
+    let view: ReturnType<TerminalViews["attach"]> = null;
     let timer: NodeJS.Timeout | null = null;
     const connect = () => {
       if (view || !terms) return;

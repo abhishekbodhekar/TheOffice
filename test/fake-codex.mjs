@@ -21,6 +21,44 @@ import fs from "node:fs";
 import path from "node:path";
 
 if (process.argv[2] === "--version") { console.log("codex-cli 0.0.1-fake"); process.exit(0); }
+// `--remote unix://<socket> ... resume <thread>`: the terminal app, viewing an app-server. It opens the thread,
+// prints what happens on it, and a line typed into it becomes a turn. Each start is noted in fake-views.log.
+if (process.argv[2] === "--remote") {
+  const args = process.argv.slice(2);
+  const target = args[1].replace(/^unix:\/\//, "");
+  const thread = args[args.indexOf("resume") + 1];
+  fs.appendFileSync(path.join(process.env.CODEX_HOME, "fake-views.log"), `${process.pid} ${JSON.stringify(args)}\n`);
+  const { default: WebSocket } = await import("ws");
+  const ws = new WebSocket(`ws+unix://${target}:/`);
+  let n = 1;
+  const send = (method, params) => ws.send(JSON.stringify({ id: n++, method, params }));
+  ws.on("open", () => {
+    send("initialize", { clientInfo: { name: "fake-tui", version: "1" } });
+    send("thread/resume", { threadId: thread });
+    process.stdout.write(`fake codex viewing ${thread}\r\n`);
+  });
+  ws.on("message", (d) => {
+    const m = JSON.parse(String(d));
+    if (m.method === "item/completed" && m.params?.item?.type === "agentMessage") process.stdout.write(`codex: ${m.params.item.text}\r\n`);
+    if (m.method === "turn/completed") process.stdout.write(`(turn ${m.params?.turn?.status})\r\n`);
+  });
+  ws.on("close", () => process.exit(1));
+  ws.on("error", () => process.exit(1));
+  let buf = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (d) => {
+    buf += d;
+    for (;;) {
+      const nl = buf.search(/[\r\n]/);
+      if (nl < 0) break;
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (line) send("turn/start", { threadId: thread, input: [{ type: "text", text: line.replace(/\\n/g, "\n") }] });
+    }
+  });
+  process.on("SIGTERM", () => process.exit(0));
+  await new Promise(() => {});
+}
 if (process.argv[2] !== "app-server") process.exit(2);
 const listenAt = process.argv[3] === "--listen" ? process.argv[4].replace(/^unix:\/\//, "") : null;
 /** What the office gave on the command line (-c key=value), and the skill folders it named. */

@@ -88,6 +88,12 @@ Codex's terminal app will view it. The office never starts a second Codex for th
 lets only one process write a conversation. A background turn first stops the employee's app-server and
 waits for it to exit.
 
+**The Terminal tab.** It runs Codex's terminal app as a viewer of that app-server:
+`codex --remote unix://<checked socket> -C <working copy> -s workspace-write -a on-request resume <conversation>`.
+The terminal app runs no tools itself. What the owner types there becomes a turn on the app-server, under the
+office's hook and sandbox. It opens once the conversation has had a turn, because Codex cannot resume a conversation
+that has none. A terminal app that ends is started again; one that ends at once waits a little longer each time.
+
 **One connection.** The office keeps one connection open to the app-server, with the employee's conversation
 on it. Every office turn runs on that connection, and the office sees the turns typed in the terminal app too:
 - A turn typed in the terminal app goes into the employee's record as typed by the owner, not inside an office

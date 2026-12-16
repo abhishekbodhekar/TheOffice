@@ -32,7 +32,7 @@ export class RouterRuntime implements Runtime {
   }
 
   holds(employeeId: string): string | null {
-    return this.terminal.holds?.(employeeId) ?? null;
+    return this.terminal.holds?.(employeeId) ?? this.codex?.holds?.(employeeId) ?? null;
   }
 
   async close(): Promise<void> {

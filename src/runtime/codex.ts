@@ -24,6 +24,7 @@ import { CodexRpc, socketLine } from "./codex-rpc.ts";
 import { codexBin, isLoggedIn, prepareCodexHome, sandboxProblem } from "./codex-home.ts";
 import { checkSocket, cleanSocket, linkOf, makeRunDir, pidFileOf } from "./codex-sock.ts";
 import { realProcs, type Procs } from "../engine/proc.ts";
+import { attachViewer, LAST_OUT_CHARS, newScreen, type Pty, type Shown, type TerminalViews, type Viewer } from "./pty-view.ts";
 import { STARTER_DIR } from "../skills.ts";
 import type { LooseEvent, Runtime, RuntimeEvent, SessionSpec, TurnOutcome, TurnRequest } from "./types.ts";
 
@@ -126,6 +127,15 @@ interface Host {
   others: Map<string, Follow>;
   /** Called when a turn in `others` ends. */
   quiet: (() => void)[];
+  /** Its thread has a turn written, so Codex's terminal app can open it (a thread with no turn cannot be resumed). */
+  shown: boolean;
+}
+
+/** Codex's terminal app, viewing an employee's host: what the Terminal tab shows. */
+interface View extends Shown {
+  host: Host;
+  thread: string;
+  spawnedAt: number;
 }
 
 /** Follows one Codex turn's notifications. */
@@ -299,6 +309,11 @@ export class CodexRuntime implements Runtime {
   private prepared: Promise<void> | null = null;
   /** Each terminal employee's own app-server, by employee. */
   private readonly hosts = new Map<string, Host>();
+  /** Codex's terminal app viewing each host, by employee. */
+  private readonly views = new Map<string, View>();
+  /** Views that ended at once, so they are not started again in a tight circle. */
+  private readonly quickExits = new Map<string, { n: number; until: number }>();
+  private spawnPty: ((file: string, args: string[], o: Record<string, unknown>) => Pty) | null = null;
   private closed = false;
   onLoose?: ((employeeId: string, e: LooseEvent) => void) | undefined;
 
@@ -349,8 +364,8 @@ export class CodexRuntime implements Runtime {
         void this.stopHost(s.employeeId).then(() => { if (!this.closed && !this.hosts.has(s.employeeId)) this.keep([...want.values()]); });
         continue;
       }
-      if (h) continue;
-      this.startHost(s).catch((e) => this.onLoose?.(s.employeeId, { type: "problem", text: String((e as Error)?.message ?? e) }));
+      if (h) { if (h.up && !h.stopping) this.showHost(h); continue; }
+      this.startHost(s).then((nh) => this.showHost(nh)).catch((e) => this.onLoose?.(s.employeeId, { type: "problem", text: String((e as Error)?.message ?? e) }));
     }
   }
 
@@ -385,7 +400,7 @@ export class CodexRuntime implements Runtime {
 
     const host: Host = {
       employeeId: spec.employeeId, child, link, key, req, abort, started: Promise.resolve(), up: false, exited, turn: false, stopping: null,
-      launchKey: hostKey(spec), rpc: null, rpcClosed: Promise.resolve(), thread: null, model: "", office: null, others: new Map(), quiet: [],
+      launchKey: hostKey(spec), rpc: null, rpcClosed: Promise.resolve(), thread: null, model: "", office: null, others: new Map(), quiet: [], shown: false,
     };
     host.started = (async () => {
       const until = Date.now() + HOST_START_MS;
@@ -410,6 +425,7 @@ export class CodexRuntime implements Runtime {
       if (this.live.get(spec.employeeId)?.key === key) this.live.delete(spec.employeeId);
       abort.abort();
       this.letGo(host);
+      void this.stopView(spec.employeeId);
       cleanSocket(link);
       fs.rmSync(pidFile, { force: true });
       this.onLoose?.(spec.employeeId, { type: "problem", text: `Codex's app-server stopped by itself${tail ? `: ${tail.slice(-300)}` : ""}` });
@@ -462,7 +478,7 @@ export class CodexRuntime implements Runtime {
     if (roots.length) await rpc.request("skills/extraRoots/set", { extraRoots: roots }, 60_000);
     if (spec.resume) {
       // A thread with no turn yet has nothing to resume: the office's first turn starts it.
-      try { this.opened(host, await rpc.request("thread/resume", { threadId: spec.resume, ...threadOpts(spec) }, 120_000)); }
+      try { this.opened(host, await rpc.request("thread/resume", { threadId: spec.resume, ...threadOpts(spec) }, 120_000)); host.shown = Boolean(host.thread); }
       catch { /* opened by the next office turn */ }
     }
   }
@@ -521,6 +537,109 @@ export class CodexRuntime implements Runtime {
     }, CUT_GRACE_MS).unref();
   }
 
+  // ---- the view: Codex's terminal app, showing the host in the Terminal tab ----
+
+  /** Open the host's view if it has none fitting it; a failure is reported, not thrown. */
+  private showHost(host: Host): void {
+    this.openView(host).catch((e) => this.onLoose?.(host.employeeId, { type: "problem", text: `Codex's terminal app did not start: ${String((e as Error)?.message ?? e).slice(0, 300)}` }));
+  }
+
+  /**
+   * Codex's terminal app, run in a pseudo-terminal as a viewer of the employee's host (`--remote`) on its thread.
+   * It runs no tools itself: what the owner types there becomes a turn on the host, under the office's hook and
+   * sandbox. It is given the office's sandbox settings too, as the settings of the turns typed there.
+   */
+  private async openView(host: Host): Promise<void> {
+    const id = host.employeeId;
+    const fits = () => !this.closed && !host.stopping && host.up && host.shown && host.thread && this.hosts.get(id) === host;
+    if (!fits()) return;
+    const cur = this.views.get(id);
+    if (cur && !cur.exited && cur.host === host && cur.thread === host.thread) return;
+    const q = this.quickExits.get(id);
+    if (q && q.until > Date.now()) return;
+    const bin = this.bin();
+    if (!bin) return;
+    if (!this.spawnPty) {
+      const pty = await import("@lydell/node-pty");
+      this.spawnPty = (file, args, o) => pty.spawn(file, args, o as never) as unknown as Pty;
+    }
+    if (cur && !cur.exited) await this.stopView(id);
+    if (!fits() || (this.views.get(id) && !this.views.get(id)!.exited)) return;
+    const checked = checkSocket(host.link);
+    if ("problem" in checked) throw new Error(checked.problem);
+    const spec = host.req;
+    // Codex's folder, so it reads the office's settings (no update offer); no key: it never speaks to the bridge.
+    const env = this.codexEnv(sessionEnv(id, spec.configDir), codexHomeOf(spec.configDir), "");
+    Object.assign(env, { TERM: "xterm-256color", COLORTERM: "truecolor" });
+    const args = [
+      "--remote", `unix://${checked.target}`, "-C", spec.cwd,
+      "-s", "workspace-write", "-a", "on-request",
+      "-c", `sandbox_workspace_write.writable_roots=${JSON.stringify(writableOf(spec))}`, "-c", "sandbox_workspace_write.network_access=true",
+      "resume", host.thread!,
+    ];
+    const old = this.views.get(id);
+    const cols = old?.cols ?? 120;
+    const rows = old?.rows ?? 36;
+    const pty = this.spawnPty(bin, args, { name: "xterm-256color", cols, rows, cwd: spec.cwd, env });
+    const v: View = {
+      host, thread: host.thread!, spawnedAt: Date.now(), pty, exited: false, screen: newScreen(cols, rows), lastOut: "",
+      viewers: old?.viewers ?? new Set(), owner: old?.owner ?? null, cols, rows,
+    };
+    if (old) old.screen.dispose();
+    this.views.set(id, v);
+    pty.onData((d) => this.printView(v, d));
+    pty.onExit((e) => {
+      v.exited = true;
+      const quick = Date.now() - v.spawnedAt < 15_000;
+      const qq = this.quickExits.get(id) ?? { n: 0, until: 0 };
+      // A view that keeps ending at once is not started again in a tight circle.
+      this.quickExits.set(id, quick ? { n: qq.n + 1, until: Date.now() + Math.min(120_000, 5_000 * 2 ** qq.n) } : { n: 0, until: 0 });
+      this.printView(v, `\r\n\x1b[2m[The Office] Codex's terminal app ended (exit code ${e.exitCode}). It is started again while the employee runs as a terminal.\x1b[0m\r\n`);
+    });
+  }
+
+  private printView(v: View, d: string): void {
+    v.lastOut = (v.lastOut + d).slice(-LAST_OUT_CHARS);
+    if (this.views.get(v.host.employeeId) === v) v.screen.write(d);
+    for (const w of v.viewers) w.data(d);
+  }
+
+  /** End an employee's view and wait for it to be gone (a few seconds at most). */
+  private async stopView(employeeId: string): Promise<void> {
+    const v = this.views.get(employeeId);
+    if (!v || v.exited) return;
+    const gone = (ms: number) => new Promise<void>((r) => {
+      const end = Date.now() + ms;
+      const t = setInterval(() => { if (v.exited || Date.now() > end) { clearInterval(t); r(); } }, 20);
+    });
+    try { v.pty.kill("SIGTERM"); } catch { /* gone */ }
+    await gone(3_000);
+    if (!v.exited) { try { process.kill(v.pty.pid, "SIGKILL"); } catch { /* gone */ } await gone(2_000); }
+  }
+
+  /** Watch an employee's Codex terminal. Null when it has none running. */
+  attach(employeeId: string, viewer: Viewer): ReturnType<TerminalViews["attach"]> {
+    const v = this.views.get(employeeId);
+    if (!v) return null;
+    return attachViewer(v, () => this.views.get(employeeId) ?? v, viewer);
+  }
+
+  input(employeeId: string, data: string): void {
+    const v = this.views.get(employeeId);
+    if (v && !v.exited) v.pty.write(data);
+  }
+
+  has(employeeId: string): boolean {
+    const v = this.views.get(employeeId);
+    return Boolean(v && !v.exited);
+  }
+
+  /** The thread an employee's host has open, as the engine asks of a terminal. */
+  holds(employeeId: string): string | null {
+    const h = this.hosts.get(employeeId);
+    return h && !h.stopping ? h.thread : null;
+  }
+
   /** A host is gone: its connection closes, and nothing waits on its turns any more. */
   private letGo(h: Host): void {
     h.rpc?.close();
@@ -534,6 +653,7 @@ export class CodexRuntime implements Runtime {
     if (!h) return Promise.resolve();
     h.stopping ??= (async () => {
       h.abort.abort();
+      await this.stopView(employeeId);
       const pid = h.child.pid;
       const gone = (ms: number) => Promise.race([h.exited.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), ms).unref())]);
       const sig = (s: NodeJS.Signals) => { try { if (pid) process.kill(-pid, s); } catch { /* gone */ } };
@@ -732,6 +852,7 @@ export class CodexRuntime implements Runtime {
       return out;
     } finally {
       host.turn = false;
+      if (host.thread && out.sessionId === host.thread && !host.stopping) { host.shown = true; this.showHost(host); }
       // Between the office's turns the host's hooks are judged by the employee's standing rules.
       if (this.hosts.get(req.employeeId) === host) this.live.set(req.employeeId, { key: host.key, req: host.req });
       else if (this.live.get(req.employeeId)?.key === host.key) this.live.delete(req.employeeId);

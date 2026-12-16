@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { CodexRuntime, codexHomeOf } from "../src/runtime/codex.ts";
 import { RouterRuntime } from "../src/runtime/router.ts";
 import { FakeRuntime } from "../src/runtime/fake.ts";
+import { joinViews } from "../src/runtime/pty-view.ts";
 import { checkSocket, linkOf, makeRunDir, pidFileOf } from "../src/runtime/codex-sock.ts";
 import { pidStarted } from "../src/engine/proc.ts";
 import WebSocket from "ws";
@@ -272,4 +273,72 @@ test("an app-server started with other settings (standing text) is started again
   await until(() => Boolean(codex.hostPids()["emp-k"]) && codex.hostPids()["emp-k"] !== pid);
   assert.ok(!alive(pid));
   await codex.close();
+});
+
+/** What a browser view of an employee's Codex terminal is shown. */
+function watchView(codex: CodexRuntime, id: string): { text: () => string; detach: () => void } | null {
+  let text = "";
+  const v = codex.attach(id, { open: (snap) => { text += snap; }, data: (d) => { text += d; }, size: () => {} });
+  return v ? { text: () => text, detach: v.detach } : null;
+}
+
+test("the Terminal tab shows Codex's terminal app viewing the employee's app-server on its thread; a line typed there is a turn recorded as the owner's", async () => {
+  const { home, codex, spec, turn, loose } = office();
+  const s = spec("emp-l");
+  const t1 = await turn(s, "First.");
+  assert.ok(t1.ok, t1.error ?? "");
+  codex.keep([{ ...s, resume: t1.sessionId }]);
+  await until(() => codex.has("emp-l"));
+  assert.equal(codex.holds("emp-l"), t1.sessionId);
+  const view = watchView(codex, "emp-l")!;
+  await until(() => view.text().includes(`viewing ${t1.sessionId}`));
+
+  const [line] = fs.readFileSync(path.join(home, "fake-views.log"), "utf8").trim().split("\n");
+  const args = JSON.parse(line!.slice(line!.indexOf(" ") + 1)) as string[];
+  const r = checkSocket(linkOf(home, "emp-l"));
+  assert.ok("target" in r);
+  assert.deepEqual(args.slice(0, 2), ["--remote", `unix://${r.target}`], "it views the checked socket");
+  assert.equal(args[args.indexOf("-C") + 1], s.cwd);
+  assert.equal(args[args.indexOf("-s") + 1], "workspace-write");
+  assert.deepEqual(args.slice(-2), ["resume", t1.sessionId]);
+
+  codex.input("emp-l", "Hello from the app\\nRUN: echo app\r");
+  await until(() => view.text().includes("ran echo app"));
+  const mine = loose.filter((l) => l.id === "emp-l").map((l) => l.e);
+  assert.ok(mine.some((e) => e.type === "typed" && e.text === "Hello from the app\nRUN: echo app"), JSON.stringify(mine));
+  assert.ok(mine.some((e) => e.type === "tool_use" && JSON.stringify(e.input).includes("echo app")));
+  await until(() => loose.some((l) => l.id === "emp-l" && l.e.type === "idle"));
+  view.detach();
+  await codex.close();
+});
+
+test("the view ends with its app-server (back to the background, archived, office stop), and is started again when it ends by itself", async () => {
+  const { codex, spec, turn } = office();
+  const s = spec("emp-m");
+  const t1 = await turn(s, "First.");
+  await until(() => codex.has("emp-m"));
+  const firstPid = (codex as unknown as { views: Map<string, { pty: { pid: number } }> }).views.get("emp-m")!.pty.pid;
+  process.kill(firstPid, "SIGKILL");
+  await until(() => !codex.has("emp-m"));
+  // Ended at once: held back a few seconds, then started again by keep.
+  const spec2 = { ...s, resume: t1.sessionId };
+  const end = Date.now() + 15_000;
+  while (!codex.has("emp-m") && Date.now() < end) { codex.keep([spec2]); await wait(250); }
+  assert.ok(codex.has("emp-m"), "started again");
+  const pid = (codex as unknown as { views: Map<string, { pty: { pid: number } }> }).views.get("emp-m")!.pty.pid;
+  assert.notEqual(pid, firstPid);
+
+  codex.keep([]);
+  await until(() => !codex.has("emp-m") && !alive(pid));
+  assert.deepEqual(codex.hostPids(), {});
+  assert.equal(codex.attach("emp-m", { open: () => {}, data: () => {}, size: () => {} }) === null, false, "the ended view still shows its last screen");
+  await codex.close();
+});
+
+test("one terminal view for the browser over both runtimes: an employee's terminal is in the one that has it", () => {
+  const mk = (ids: string[]) => ({ attach: (id: string) => (ids.includes(id) ? { resize: () => {}, detach: () => {} } : null), input: () => {}, has: (id: string) => ids.includes(id) });
+  const both = joinViews(mk(["claude-1"]), mk(["codex-1"]));
+  assert.ok(both.has("claude-1") && both.has("codex-1") && !both.has("x"));
+  assert.ok(both.attach("codex-1", { open: () => {}, data: () => {}, size: () => {} }));
+  assert.equal(both.attach("x", { open: () => {}, data: () => {}, size: () => {} }), null);
 });
