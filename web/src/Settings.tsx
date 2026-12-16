@@ -803,7 +803,7 @@ function TokenBox({ floor, refresh }: { floor: Floor; refresh: () => Promise<voi
   );
 }
 
-/** The office's Codex: what is missing before an employee can run on it. Read-only: the owner fixes it on the server. */
+/** The office's Codex: what is missing before an employee can run on it, and the owner's sign-in and log-out by a one-time code. Installing it and its sandbox are fixed on the server. */
 function CodexBox() {
   const [st, setSt] = useState<CodexStatus | null>(null);
   const [login, setLogin] = useState<CodexLoginView | null>(null);
