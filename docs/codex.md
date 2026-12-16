@@ -80,6 +80,52 @@ network and read the disk; the boundary keeps the login, the keys and colleagues
 Codex's sandbox could narrow reading further. The office does not use that yet, so that the two engines
 behave alike.
 
+## As a terminal: the employee's own app-server
+
+The office side of this is built; the Terminal tab for Codex is not yet. A Codex employee set to run as a
+terminal has one `codex app-server` of its own, started by the office. The office's turns go to it, and
+Codex's terminal app will view it. The office never starts a second Codex for that employee, because Codex
+lets only one process write a conversation. A background turn first stops the employee's app-server and
+waits for it to exit.
+
+**Where it listens.** The office asks for a socket at `codex-home/run/<employee>.sock`. Codex always makes
+that path a link to `/tmp/codex-daemon-<uid>/<sha256 of the path>`, whatever the path's length, so the real
+socket is always under `/tmp`. That folder is Codex's own, the one its daemon uses too. Codex makes the
+folder `0700` and the socket `0600`.
+
+**Checks.** Before connecting, the office checks the real place with `lstat`. The folder and the socket must
+be this user's, the folder `0700`, the socket `0600` and a socket. If not, the app-server is stopped and the
+turn fails with the reason.
+
+**Stopping.** The app-server is stopped, and waited for, at these times:
+- when the employee goes back to the background;
+- when the employee is archived or deleted;
+- when the office stops.
+
+After a crash, the office removes the link and the socket and lock it pointed to. It removes them only if
+they sit in a `codex-daemon-<uid>` folder that passes the checks. It removes nothing else under `/tmp`. An
+app-server that an earlier run of the office left running is ended if its process id and start time match
+the ones the office wrote down. Otherwise it is left alone and not trusted.
+
+**Known limit: an employee can reach the socket.** Every employee runs as the same user as the office. The
+boundary refuses the link inside `codex-home`, but not `/tmp/codex-daemon-<uid>` itself. It passes
+`ls /tmp/codex-daemon-<uid>`, and it passes a command that connects to a socket there. So any employee could
+find a Codex employee's app-server and speak to it. The same holds for the owner's own Codex daemon, whose
+sockets share that folder.
+- At "ask", such a command is off the everyday list, so it is put to the owner.
+- At "auto" and "all" it runs.
+- Codex's own sandbox gives no protection here: it lets commands write in `/tmp` and reach the network. This
+  was reasoned, not tested against a live sandbox.
+
+The checks above stop the office from using a socket someone else made. They do not stop a colleague
+connecting to one. (Checked with the boundary function, 16 Dec. No fix is built.)
+
+**Esc and a decline are not the same.** A question about stepping outside the sandbox goes both to the office
+(the Asks page) and to the terminal app. The first answer counts, and the other prompt clears. A late
+answer is ignored. But pressing Esc in the terminal app declines the step *and interrupts the turn*, while a
+decline from the office lets the turn carry on: Codex is told the step was refused and keeps going. (Seen with
+real Codex 0.177.4, 16 Dec.)
+
 ## Backups
 
 A backup keeps `codex-home/sessions`, the Codex conversations. It never keeps the login (`auth.json`) or
@@ -93,3 +139,11 @@ Codex's settings.
 - Skills, the model list, the login status and `CLAUDE.md` were checked against real Codex 0.177 without a
   login (`skills/list`, `model/list`, `account/read`, and `thread/start`'s list of loaded instructions). A
   logged-in turn that opens a skill comes with the live check.
+- The app-server host was tested with the stand-in. Against real Codex 0.177.4 without a login (a fake model)
+  these were seen:
+  - the socket's place and modes;
+  - the terminal app joining a conversation the office started;
+  - one answer winning;
+  - the update prompt staying off.
+
+  The host code itself has not run against real Codex yet.
