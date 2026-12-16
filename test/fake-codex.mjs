@@ -36,6 +36,17 @@ const send = (m) => process.stdout.write(`${JSON.stringify(m)}\n`);
 const notify = (method, params) => send({ method, params });
 const ask = (method, params) => new Promise((resolve) => { const id = next++; waiting.set(id, resolve); send({ id, method, params }); });
 
+/** One process at a time writes a thread, as in Codex: a second one is refused while the first is alive. */
+const held = [];
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+function write(id) {
+  const f = `${rollout(id)}.writer`;
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  const pid = fs.existsSync(f) ? Number(fs.readFileSync(f, "utf8")) : 0;
+  if (pid && pid !== process.pid && alive(pid)) throw new Error(`thread ${id} already has an active writer`);
+  fs.writeFileSync(f, String(process.pid));
+  held.push(f);
+}
 const rollout = (id) => path.join(home, "sessions", "2026", "12", "15", `rollout-2026-12-15T00-00-00-${id}.jsonl`);
 const note = (id, o) => { fs.mkdirSync(path.dirname(rollout(id)), { recursive: true }); fs.appendFileSync(rollout(id), `${JSON.stringify(o)}\n`); };
 
@@ -130,11 +141,13 @@ const handlers = {
   },
   "thread/start": (p) => {
     const id = `fake-thread-${crypto.randomBytes(4).toString("hex")}`;
+    write(id);
     note(id, { start: p, argv: overrides, extraRoots });
     return { thread: { id }, model: p.model ?? "gpt-fake" };
   },
   "thread/resume": (p) => {
     if (!fs.existsSync(rollout(p.threadId))) throw new Error(`no rollout found for thread id ${p.threadId}`);
+    write(p.threadId);
     note(p.threadId, { resume: p, argv: overrides, extraRoots });
     return { thread: { id: p.threadId }, model: p.model ?? "gpt-fake" };
   },
@@ -209,3 +222,6 @@ process.stdin.on("data", (d) => {
   }
 });
 process.stdin.on("end", () => process.exit(0));
+// Like Codex, a process shuts down a moment after SIGTERM, and holds its threads until it is gone.
+process.on("SIGTERM", () => setTimeout(() => process.exit(0), 400));
+process.on("exit", () => { for (const f of held) fs.rmSync(f, { force: true }); });

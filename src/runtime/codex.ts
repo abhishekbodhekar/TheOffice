@@ -135,7 +135,11 @@ export class CodexRuntime implements Runtime {
     child.stderr!.on("data", (d) => { stderrTail = (stderrTail + String(d)).slice(-2000); });
     if (child.pid) emit({ type: "spawned", pid: child.pid });
     const rpc = new CodexRpc(child);
-    const stop = () => { try { if (child.pid) process.kill(-child.pid, "SIGTERM"); } catch { /* gone */ } };
+    const stop = (sig: NodeJS.Signals = "SIGTERM") => { try { if (child.pid) process.kill(-child.pid, sig); } catch { /* gone */ } };
+    // Codex holds the thread until its process is gone: the next turn's resume is refused ("already has an active
+    // writer") while it lives. So a turn ends only when its Codex has exited.
+    const exited = new Promise<void>((r) => { if (child.exitCode !== null || child.signalCode !== null) r(); else child.once("exit", () => r()); });
+    const gone = (ms: number) => Promise.race([exited.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), ms).unref())]);
 
     let threadId: string | null = null;
     let turnId: string | null = null;
@@ -149,7 +153,7 @@ export class CodexRuntime implements Runtime {
 
     const onAbort = () => {
       if (threadId && turnId) rpc.request("turn/interrupt", { threadId, turnId }, 5_000).catch(() => {});
-      setTimeout(stop, 5_000).unref();
+      setTimeout(() => stop(), 5_000).unref();
       out.error ??= "the turn was cut";
       finished();
     };
@@ -307,6 +311,7 @@ export class CodexRuntime implements Runtime {
       req.signal.removeEventListener("abort", onAbort);
       this.live.delete(req.employeeId);
       stop();
+      if (!(await gone(10_000))) { stop("SIGKILL"); await gone(5_000); }
     }
     return out;
   }
