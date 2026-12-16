@@ -156,7 +156,7 @@ export class WebServer {
     };
     connect();
     if (!view) {
-      send({ type: "closed", reason: terms ? "This employee has no terminal running. It needs to be active and set to run as a terminal." : "This server does not run terminals." });
+      send({ type: "closed", reason: terms ? "This employee has no terminal running. It needs to be active and set to run as a terminal. A Codex employee's terminal opens after its first turn." : "This server does not run terminals." });
       timer = setInterval(connect, 1500); // it may be starting
     }
     ws.on("message", (raw) => {
@@ -324,7 +324,6 @@ export class WebServer {
     const window = /\[1m\]/i.test(e.model) ? 1_000_000 : 200_000;
     return {
       ...e,
-      // How it really runs: a Codex employee hired as a terminal still runs in the background, so it has no Terminal tab.
       runtime: runsAs(e),
       terminalOpen: Boolean(this.opts.terminals?.has(e.id)),
       live: e.status !== "active" ? e.status : st.lock ? (st.waitingOn ? "waiting on the owner" : "running") : st.waitingOn ? "waiting on the owner" : st.overBudget ? "over budget" : "idle",
@@ -455,8 +454,8 @@ export class WebServer {
         name: String(body.name).trim(), role: String(body.role).trim(), instructions: String(body.instructions ?? ""),
         // No model on Codex: Codex's own default, not the office's Claude one.
         model: body.model || (codex ? "" : undefined), reportsTo: body.reportsTo || "owner", project: body.project || null,
-        // A Codex employee runs in the background for now; its terminal comes later.
-        runtime: codex || body.runtime === "sdk" ? "sdk" : "terminal",
+        // A Codex employee runs in the background unless a terminal is asked for; a Claude one in a terminal unless SDK is.
+        runtime: codex ? (body.runtime === "terminal" ? "terminal" : "sdk") : body.runtime === "sdk" ? "sdk" : "terminal",
         permissions: ["ask", "auto", "all"].includes(body.permissions) ? body.permissions : undefined,
         ...(codex ? { engine: "codex" as const } : {}),
       });
@@ -474,12 +473,10 @@ export class WebServer {
       if ("project" in body) change.project = body.project || null;
       // The engine is set at hire: naming another one is refused by the store.
       if ("engine" in body) change.engine = body.engine === "codex" ? "codex" : body.engine === "claude" ? undefined : bad("engine is claude or codex");
-      if ("runtime" in body && e.engine === "codex") {
-        if (body.runtime !== "sdk") bad("a Codex employee runs in the background for now");
-        change.runtime = "sdk"; // also mends an older Codex hire saved as a terminal
-      } else if ("runtime" in body) {
+      if ("runtime" in body) {
         if (body.runtime !== "sdk" && body.runtime !== "terminal") bad("runtime is sdk or terminal");
-        if (body.runtime === "sdk" && !hasToken()) bad(NEEDS_TOKEN);
+        // Codex in the background needs no Claude token.
+        if (body.runtime === "sdk" && e.engine !== "codex" && !hasToken()) bad(NEEDS_TOKEN);
         change.runtime = body.runtime;
       }
       if ("permissions" in body) {

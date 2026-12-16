@@ -359,31 +359,30 @@ test("Codex from the browser: hire on Codex, its engine fixed after, the models 
   const models = (await o.api("GET", "/api/codex/models")).body;
   assert.deepEqual(models.models.map((m: any) => [m.model, m.isDefault]), [["gpt-fake-big", true], ["gpt-fake-small", false]]);
 
-  // Hire on Codex: in the background, no Claude token needed.
+  // Hire on Codex: as a terminal when asked, else in the background; no Claude token needed either way.
   const r = await o.api("POST", "/api/employees", { name: "Oscar", role: "Accountant", engine: "codex", model: "gpt-fake-small", runtime: "terminal" });
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.deepEqual([r.body.engine, r.body.runtime, r.body.model], ["codex", "sdk", "gpt-fake-small"]);
+  assert.deepEqual([r.body.engine, r.body.runtime, r.body.model], ["codex", "terminal", "gpt-fake-small"]);
+  assert.equal((await o.api("POST", "/api/employees", { name: "Bob", role: "r", engine: "codex" })).body.runtime, "sdk");
   assert.equal((await o.api("POST", "/api/employees", { name: "X", role: "r", engine: "gpt" })).status, 400);
   assert.equal((await o.api("POST", "/api/employees", { name: "Nora", role: "r", engine: "codex" })).body.model, "", "no model: Codex's own default");
 
-  // The engine is fixed after hire, both ways; naming the same one is fine; a Codex employee has no terminal yet.
+  // The engine is fixed after hire, both ways; naming the same one is fine; a Codex employee switches between terminal and background.
   const id = r.body.id;
   const toClaude = await o.api("PATCH", `/api/employees/${id}`, { engine: "claude" });
   assert.equal(toClaude.status, 400);
   assert.match(toClaude.body.error, /set at hire/);
   assert.equal((await o.api("PATCH", `/api/employees/${id}`, { engine: "codex", model: "gpt-fake-big" })).status, 200);
-  assert.equal((await o.api("PATCH", `/api/employees/${id}`, { runtime: "terminal" })).status, 400);
+  assert.equal((await o.api("PATCH", `/api/employees/${id}`, { runtime: "sdk" })).body.runtime, "sdk", "no Claude token needed");
+  assert.equal((await o.api("PATCH", `/api/employees/${id}`, { runtime: "terminal" })).body.runtime, "terminal");
+  assert.equal((await o.api("PATCH", `/api/employees/${id}`, { runtime: "pty" })).status, 400);
   const pam = (await o.api("POST", "/api/employees", { name: "Pam", role: "r" })).body;
   assert.equal(pam.engine, undefined);
   assert.match((await o.api("PATCH", `/api/employees/${pam.id}`, { engine: "codex" })).body.error, /set at hire/);
 
-  // Hired outside the page (the command line asks for a terminal by default): stored and shown as background, so no Terminal tab.
+  // Hired outside the page with no runtime named: in the background.
   assert.equal(o.store.addEmployee({ name: "Cli", role: "r", engine: "codex" }).runtime, "sdk");
-  const old = o.store.addEmployee({ name: "Old", role: "r", engine: "codex" });
-  o.store.updateEmployee(old.id, { runtime: "terminal" });
-  const shown = (await o.api("GET", "/api/floor")).body.employees.find((e: { id: string }) => e.id === old.id);
-  assert.equal(shown.runtime, "sdk", "an older Codex hire saved as a terminal shows as background");
-  assert.equal((await o.api("PATCH", `/api/employees/${old.id}`, { runtime: "sdk" })).status, 200);
+  assert.equal(o.store.addEmployee({ name: "Cli2", role: "r", engine: "codex", runtime: "terminal" }).runtime, "terminal");
   await o.stop();
 });
 

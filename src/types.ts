@@ -14,7 +14,7 @@ export interface Employee {
   isFloorManager: boolean;
   /** How it runs: through the Agent SDK (the default), or as a live Claude Code terminal the owner can watch and type into. */
   runtime?: "sdk" | "terminal";
-  /** Which agent does the work: Claude Code (the default) or OpenAI's Codex. A Codex employee runs in the background for now. */
+  /** Which agent does the work: Claude Code (the default) or OpenAI's Codex. A Codex employee runs in the background or as a terminal, as a Claude one does. */
   engine?: Engine;
   /** How this employee's tool calls are checked. Unset: the office setting. The owner may change it at any time, during a turn too. */
   permissions?: PermissionLevel;

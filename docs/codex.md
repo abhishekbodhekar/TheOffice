@@ -26,7 +26,9 @@ employee.
 The engine is chosen at hire and cannot be changed later. A Claude conversation cannot carry on in Codex,
 nor the other way round.
 
-Codex employees run in the background for now. The browser terminal comes later.
+A Codex employee runs in the background, or as a terminal (Runs as, on its form; `office set --runtime terminal`
+from the command line). As a terminal its Terminal tab shows Codex's own terminal app, where you can watch and
+type. Switching between the two keeps its conversation.
 
 ## What they get
 
@@ -82,8 +84,7 @@ behave alike.
 
 ## As a terminal: the employee's own app-server
 
-The office side of this is built; the Terminal tab for Codex is not yet. A Codex employee set to run as a
-terminal has one `codex app-server` of its own, started by the office. The office's turns go to it, and
+A Codex employee set to run as a terminal has one `codex app-server` of its own, started by the office. The office's turns go to it, and
 Codex's terminal app will view it. The office never starts a second Codex for that employee, because Codex
 lets only one process write a conversation. A background turn first stops the employee's app-server and
 waits for it to exit.
@@ -162,4 +163,7 @@ Codex's settings.
   - one answer winning;
   - the update prompt staying off.
 
-  The host code itself has not run against real Codex yet.
+  The host code itself has not run against real Codex yet. Not yet seen with real Codex: the terminal app taking
+  `-C`, `-s`, `-a` and `-c` together with `--remote` and `resume`, and using those sandbox settings for the turns
+  typed there; a typed turn's events reaching the office's connection with their turn id; the shape of the user
+  message item.

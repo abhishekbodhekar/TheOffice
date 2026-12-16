@@ -288,6 +288,8 @@ if (listenAt) {
   const { WebSocketServer } = await import("ws");
   const http = await import("node:http");
   const os = await import("node:os");
+  // Never in the machine's own /tmp: real Codex keeps its sockets in /tmp/codex-daemon-<uid>. A test sets TMPDIR.
+  if (!process.env.FAKE_DAEMON_ROOT && path.resolve(os.tmpdir()) === "/tmp") { console.error("fake codex: set TMPDIR or FAKE_DAEMON_ROOT"); process.exit(3); }
   const dir = path.join(process.env.FAKE_DAEMON_ROOT || os.tmpdir(), `codex-daemon-${process.getuid()}`);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   socketFile = path.join(dir, crypto.createHash("sha256").update(listenAt).digest("hex"));

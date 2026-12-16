@@ -309,6 +309,8 @@ export class CodexRuntime implements Runtime {
   private prepared: Promise<void> | null = null;
   /** Each terminal employee's own app-server, by employee. */
   private readonly hosts = new Map<string, Host>();
+  /** Hosts being started, by employee. */
+  private readonly starting = new Map<string, Promise<Host>>();
   /** Codex's terminal app viewing each host, by employee. */
   private readonly views = new Map<string, View>();
   /** Views that ended at once, so they are not started again in a tight circle. */
@@ -369,8 +371,20 @@ export class CodexRuntime implements Runtime {
     }
   }
 
-  /** The employee's host, started if it is not running. Throws when it cannot start or its socket fails the checks. */
-  private async startHost(spec: SessionSpec): Promise<Host> {
+  /**
+   * The employee's host, started if it is not running. Throws when it cannot start or its socket fails the checks.
+   * One start at a time for each employee: keep and a turn asking at once get the same host, never two.
+   */
+  private startHost(spec: SessionSpec): Promise<Host> {
+    const id = spec.employeeId;
+    const busy = this.starting.get(id);
+    if (busy) return busy;
+    const p = this.startHostNow(spec).finally(() => { if (this.starting.get(id) === p) this.starting.delete(id); });
+    this.starting.set(id, p);
+    return p;
+  }
+
+  private async startHostNow(spec: SessionSpec): Promise<Host> {
     const had = this.hosts.get(spec.employeeId);
     if (had && !had.stopping) { await had.started; return had; }
     if (had?.stopping) await had.stopping;
@@ -380,7 +394,7 @@ export class CodexRuntime implements Runtime {
     if ("error" in can) throw new Error(can.error);
     const env = sessionEnv(spec.employeeId, spec.configDir);
     await this.prepare(home, can.bin, env);
-    if (this.hosts.has(spec.employeeId)) return this.startHost(spec); // started meanwhile
+    if (this.hosts.has(spec.employeeId)) return this.startHostNow(spec); // started meanwhile
     makeRunDir(home);
     const link = linkOf(home, spec.employeeId);
     const pidFile = pidFileOf(home, spec.employeeId);

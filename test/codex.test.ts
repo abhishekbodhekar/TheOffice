@@ -38,7 +38,7 @@ const rolloutLines = (store: Store, id: string) => readLines<Record<string, any>
 
 test("a Codex employee's turn runs through Codex: the office's hook trusted, its standing text, its sandbox, its tools, its tokens", async () => {
   const { store, engine, claude } = office();
-  const emp = store.addEmployee({ name: "Oscar", role: "Accountant", engine: "codex", runtime: "terminal" });
+  const emp = store.addEmployee({ name: "Oscar", role: "Accountant", engine: "codex" });
   store.enqueue(emp.id, { source: "owner", from: "owner", text: "Do this.\nRUN: ls\nTOOL: send_message {\"to\":\"owner\",\"type\":\"inform\",\"subject\":\"Books\",\"body\":\"The books are done.\"}" });
   await engine.settle(20_000);
 
@@ -300,4 +300,49 @@ test("a sign-in code nobody enters runs out, and stops its Codex", async () => {
   assert.deepEqual([v.state, v.code, v.url], ["failed", null, null]);
   assert.match(v.error ?? "", /ran out/);
   assert.ok(!fs.existsSync(path.join(home, "auth.json")));
+});
+
+test("through the engine: a Codex employee set to run as a terminal works on its own app-server with Codex's terminal app on it; switched to the background its thread carries on; archived, both stop", async () => {
+  const was = process.env.TMPDIR;
+  // The stand-in's sockets, not /tmp's. Short: a socket's path may not pass 107 characters.
+  process.env.TMPDIR = fs.mkdtempSync(path.join(os.tmpdir(), "oc-"));
+  const { store, engine, codex } = office();
+  try {
+    const emp = store.addEmployee({ name: "Kevin", role: "Accountant", engine: "codex", runtime: "terminal" });
+    const until = async (ok: () => boolean, ms = 15_000) => {
+      const end = Date.now() + ms;
+      while (!ok()) { if (Date.now() > end) throw new Error("timed out"); engine.tick(); await new Promise((r) => setTimeout(r, 100)); }
+    };
+    // The employee's own Codex processes (not the ones that make Codex's folder ready, which run in it).
+    const spawns = () => fs.readFileSync(path.join(store.codexHome(), "fake-spawns.log"), "utf8").trim().split("\n").map((l) => l.split(" ")).filter((x) => x[2] !== store.codexHome()).map((x) => x[1]);
+
+    store.enqueue(emp.id, { source: "owner", from: "owner", text: "Hello.\nRUN: ls" });
+    await engine.settle(20_000);
+    const st = store.state(emp.id);
+    assert.equal(st.lastError, null);
+    const thread = st.sessionId!;
+    assert.match(thread, /^fake-thread-/);
+    const host = codex.hostPids()[emp.id];
+    assert.ok(host, "its own app-server runs");
+    await until(() => codex.has(emp.id));
+    assert.deepEqual(spawns(), ["listen"]);
+
+    store.updateEmployee(emp.id, { runtime: "sdk" });
+    store.enqueue(emp.id, { source: "owner", from: "owner", text: "Now in the background.\nRUN: pwd" });
+    await engine.settle(20_000);
+    assert.equal(store.state(emp.id).lastError, null);
+    assert.equal(store.state(emp.id).sessionId, thread, "the same thread");
+    assert.deepEqual(codex.hostPids(), {});
+    assert.ok(!codex.has(emp.id));
+    assert.deepEqual(spawns(), ["listen", "stdio"]);
+
+    store.updateEmployee(emp.id, { runtime: "terminal" });
+    await until(() => codex.has(emp.id)); // the thread has turns: the terminal app opens on it at once
+    assert.equal(codex.holds(emp.id), thread);
+    store.updateEmployee(emp.id, { status: "archived" });
+    await until(() => !codex.hostPids()[emp.id] && !codex.has(emp.id));
+  } finally {
+    await engine.stop();
+    if (was === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = was;
+  }
 });

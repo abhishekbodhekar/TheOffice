@@ -143,12 +143,12 @@ export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, 
         <label>
           Engine
           {mode === "create" ? (
-            <select value={v.engine} onChange={(e) => setV((old) => ({ ...old, engine: e.target.value === "codex" ? "codex" : "claude", model: "" }))}>
+            <select value={v.engine} onChange={(e) => setV((old) => ({ ...old, engine: e.target.value === "codex" ? "codex" : "claude", model: "", runtime: e.target.value === "codex" ? "sdk" : "terminal" }))}>
               <option value="claude">Claude</option>
               <option value="codex">Codex (OpenAI)</option>
             </select>
           ) : <input value={codex ? "Codex" : "Claude"} readOnly disabled />}
-          <span className="help">{mode === "create" ? "Chosen now for good: a conversation cannot move between Claude and Codex." : "Set at hire; it cannot be changed."}{codex ? " Codex runs on the office's ChatGPT login, in the background for now." : ""}</span>
+          <span className="help">{mode === "create" ? "Chosen now for good: a conversation cannot move between Claude and Codex." : "Set at hire; it cannot be changed."}{codex ? " Codex runs on the office's ChatGPT login." : ""}</span>
           {codex && codexNotReady && <span className="error">{codexNotReady} See <a href="#/settings">Settings</a>, Codex.</span>}
         </label>
         <label>
@@ -166,7 +166,12 @@ export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, 
         </label>
         <label>
           Runs as
-          {codex ? <input value="In the background" readOnly disabled /> : (
+          {codex ? (
+            <select value={v.runtime} onChange={(e) => set("runtime", e.target.value === "terminal" ? "terminal" : "sdk")}>
+              <option value="sdk">In the background</option>
+              <option value="terminal">Terminal (Codex's terminal app, which you can watch and type into)</option>
+            </select>
+          ) : (
             <select value={v.runtime} onChange={(e) => set("runtime", e.target.value === "terminal" ? "terminal" : "sdk")}>
               <option value="terminal">Terminal (a live Claude Code terminal you can watch and type into)</option>
               <option value="sdk">SDK (in the background; needs the Claude token)</option>
@@ -355,7 +360,7 @@ export function EmployeesPage({ floor, editing, refresh }: {
                     <a href={chatHash(e.id)}>{e.name}</a>
                     {e.isFloorManager && <span className="tag">manager</span>}
                     {e.kind === "temp" && <span className="tag">temp</span>}
-                    {e.engine === "codex" ? <span className="tag">codex</span> : e.runtime === "terminal" && <span className="tag">terminal</span>}
+                    {e.engine === "codex" && <span className="tag">codex</span>}{e.runtime === "terminal" && <span className="tag">terminal</span>}
                     {e.permissions && <span className="tag">{e.permissions}</span>}
                   </td>
                   <td>{e.role}</td>

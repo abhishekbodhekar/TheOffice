@@ -213,8 +213,8 @@ export class Store {
       createdAt: nowIso(),
       // A live terminal unless SDK is asked for. A temp is short-lived and nobody watches it, so it runs as SDK when there is a token for that.
       // (OFFICE_DEFAULT_RUNTIME=sdk is for the live test scripts.)
-      // A Codex employee runs in the background whatever is asked: there is no Codex terminal yet.
-      runtime: input.engine === "codex" ? "sdk" : input.runtime ?? ((input.kind === "temp" && process.env.CLAUDE_CODE_OAUTH_TOKEN) || process.env.OFFICE_DEFAULT_RUNTIME === "sdk" ? "sdk" : "terminal"),
+      // A Codex employee runs in the background unless a terminal is asked for.
+      runtime: input.engine === "codex" ? input.runtime ?? "sdk" : input.runtime ?? ((input.kind === "temp" && process.env.CLAUDE_CODE_OAUTH_TOKEN) || process.env.OFFICE_DEFAULT_RUNTIME === "sdk" ? "sdk" : "terminal"),
       ...(input.permissions ? { permissions: input.permissions } : {}),
       ...(input.engine === "codex" ? { engine: "codex" as const } : {}),
       ...(input.startedBy ? { startedBy: input.startedBy } : {}),

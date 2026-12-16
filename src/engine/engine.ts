@@ -49,8 +49,11 @@ interface Running {
   runtime: "sdk" | "terminal";
 }
 
-/** How an employee's turns run. A Codex employee runs in the background whatever its runtime says (no Codex terminal yet). */
-export const runsAs = (emp: Employee): "sdk" | "terminal" => (emp.engine === "codex" ? "sdk" : emp.runtime ?? "sdk");
+/**
+ * How an employee's turns run: in the background, or in a live terminal. For a Codex employee "sdk" means its turns
+ * run in the background (no Claude token involved), and "terminal" its own app-server with Codex's terminal app.
+ */
+export const runsAs = (emp: Employee): "sdk" | "terminal" => emp.runtime ?? "sdk";
 
 export class Engine {
   readonly serverRunId = newId("run");

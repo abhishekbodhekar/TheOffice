@@ -342,3 +342,15 @@ test("one terminal view for the browser over both runtimes: an employee's termin
   assert.ok(both.attach("codex-1", { open: () => {}, data: () => {}, size: () => {} }));
   assert.equal(both.attach("x", { open: () => {}, data: () => {}, size: () => {} }), null);
 });
+
+test("keep (again, before the first start is done) and a turn asking for the app-server at the same moment get the same one, never two", { timeout: 30_000 }, async () => {
+  const { codex, spec, turn, spawns } = office();
+  const s = spec("emp-n");
+  codex.keep([s]);
+  codex.keep([s]);
+  const t = await turn(s, "At once.");
+  assert.ok(t.ok, t.error ?? "");
+  await wait(300);
+  assert.deepEqual(spawns().filter((x) => x.cwd === s.cwd).map((x) => x.mode), ["listen"]);
+  await codex.close();
+});
