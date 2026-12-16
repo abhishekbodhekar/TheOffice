@@ -211,6 +211,8 @@ async function turn(threadId, turnId, prompt) {
   const text = `finished: ${said.join("; ") || "nothing to do"}`;
   notify("item/completed", { threadId, turnId, item: { type: "agentMessage", id: `msg-${turnId}`, text, phase: "final_answer" } });
   notify("turn/completed", { threadId, turn: { id: turnId, status: "completed", error: null } });
+  // LATE: an event naming the turn after it completed, as a late token count or a straggling item may.
+  if (prompt.includes("LATE")) notify("thread/tokenUsage/updated", { threadId, turnId, tokenUsage: { total: {}, last: { totalTokens: 1, inputTokens: 1, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 }, modelContextWindow: 400000 } });
 }
 
 const logins = new Map();

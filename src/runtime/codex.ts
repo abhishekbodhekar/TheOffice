@@ -518,6 +518,9 @@ export class CodexRuntime implements Runtime {
     const other = host.others.get(id);
     if (other) { other.notify(method, p); return; }
     if (off && off.turnId === null) { off.held.push([method, p]); return; }
+    // Only a turn's start opens a typed turn. An event naming a turn that already ended (a late token count) would
+    // otherwise open one that never ends, and the office's next turn would wait for it (seen live 16 Dec, 15 minutes).
+    if (method !== "turn/started") return;
     const typed = this.looseTurn(host, id);
     host.others.set(id, typed);
     typed.notify(method, p);

@@ -230,6 +230,24 @@ test("a turn typed in the terminal app is recorded as the owner's, not inside an
   await codex.close();
 });
 
+test("an event that names a typed turn after it ended does not hold the office's next turn (seen live 16 Dec: a 15-minute stall)", async () => {
+  const { home, codex, spec, turn, loose } = office();
+  const s = spec("emp-late");
+  const t1 = await turn(s, "First.");
+  assert.ok(t1.ok, t1.error ?? "");
+  const app = await terminalApp(linkOf(home, "emp-late"), t1.sessionId!);
+  await app.rpc.request("turn/start", { threadId: t1.sessionId, input: [{ type: "text", text: "Typed by the owner.\nLATE" }] }, 5_000);
+  await until(() => loose.some((l) => l.id === "emp-late" && l.e.type === "idle"));
+  await new Promise((r) => setTimeout(r, 200)); // the late event comes after the turn ended
+  const started = Date.now();
+  const t2 = await turn({ ...s, resume: t1.sessionId }, "From the office.", t1.sessionId);
+  assert.equal(t2.error, null);
+  assert.ok(Date.now() - started < 3000, `the office turn waited ${Date.now() - started} ms`);
+  assert.equal(loose.filter((l) => l.id === "emp-late" && l.e.type === "typed").length, 1, "the late event is no second typed turn");
+  app.close();
+  await codex.close();
+});
+
 test("a cut office turn on the app-server is asked to stop; when it stops, the app-server stays and the next turn runs", async () => {
   const { codex, spec, turn } = office();
   const s = spec("emp-i");
