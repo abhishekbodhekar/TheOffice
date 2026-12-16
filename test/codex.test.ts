@@ -281,6 +281,8 @@ test("the office's Codex settings, model names and tool servers", () => {
   const cfg = officeConfig("/usr/bin/node", "/opt/the office/bridge-client.mjs");
   assert.match(cfg, /command = "\/usr\/bin\/node '\/opt\/the office\/bridge-client.mjs' hook wait"/);
   assert.match(cfg, /env_vars = \["OFFICE_BRIDGE_URL", "OFFICE_EMPLOYEE", "OFFICE_BRIDGE_KEY"\]/);
+  // A top-level key: before the first [table], or TOML puts it inside that table.
+  assert.match(cfg.slice(0, cfg.indexOf("\n[")), /^check_for_update_on_startup = false$/m);
   assert.equal(codexModel("claude-opus-5-5"), null);
   assert.equal(codexModel("gpt-6-luna"), "gpt-6-luna");
   assert.deepEqual(codexServers({ a: { command: "x", args: ["1"], env: { K: "v" } }, b: { type: "http", url: "https://h", headers: { A: "b" } } }),

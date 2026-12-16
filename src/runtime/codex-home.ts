@@ -48,6 +48,8 @@ export function officeConfig(node: string, client: string): string {
     "",
     "# Codex's own web search is off: an employee reaches the web through its shell and the office's tools, as a Claude one does.",
     'web_search = "disabled"',
+    "# No update prompt at startup: on Enter it would run `npm install -g` from a terminal the owner is watching.",
+    "check_for_update_on_startup = false",
     "",
     "[[hooks.PreToolUse]]",
     'matcher = "*"',
