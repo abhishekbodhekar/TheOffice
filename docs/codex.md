@@ -103,7 +103,7 @@ on it. Every office turn runs on that connection, and the office sees the turns 
 - A turn typed in the terminal app goes into the employee's record as typed by the owner, not inside an office
   turn. The office knows which turn is its own by the turn's id.
 - An office turn waits until a typed turn has ended, but not for ever: a typed turn Codex has said nothing about
-  for 5 minutes is let go, and the office logs it (`terminal-problem`, with the turn's id and the last event
+  for 15 minutes is let go, and the office logs it (`terminal-problem`, with the turn's id and the last event
   heard). A typed turn at work keeps sending events, so it is waited for however long it runs.
 - A question to the owner closes when Codex no longer waits for it: when Codex ends the call (the hook goes),
   or when the office turn it came from ends. Until then it holds the employee's mail, as for a Claude terminal.

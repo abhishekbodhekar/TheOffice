@@ -256,8 +256,9 @@ const blankOutcome = (sessionId: string | null): TurnOutcome => ({
 /** How long a cut office turn on a host may go on after it was asked to stop, before the host is stopped. */
 const CUT_GRACE_MS = 5_000;
 
-/** How long a turn the office did not start may go with no event before the office's next turn stops waiting for it. */
-const TYPED_QUIET_MS = 5 * 60_000;
+/** How long a turn the office did not start may go with no event before the office's next turn stops waiting for it.
+ * Long, because a command that prints nothing (a quiet build or test run) sends no event until it ends (owner, 16 Dec). */
+const TYPED_QUIET_MS = 15 * 60_000;
 
 /** The folders a turn may write in: the working copy, the extra ones, and what a git commit there needs. */
 const writableOf = (spec: SessionSpec) => [spec.cwd, ...spec.extraDirs, ...gitWritable(spec.cwd)];
