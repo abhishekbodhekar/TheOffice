@@ -33,6 +33,12 @@ if (process.argv[2] === "--remote") {
     process.stderr.write("Error: sandbox_workspace_write.writable_roots overrides are not supported with --remote. Configure additional workspace roots on the server.\r\n");
     process.exit(1);
   }
+  // As Codex 0.177 does when signed in; a test makes every view fail so with a fake-view-fail file.
+  if (["-s", "-a", "--sandbox", "--ask-for-approval"].some((f) => args.includes(f)) || fs.existsSync(path.join(process.env.CODEX_HOME, "fake-view-fail"))) {
+    process.stdout.write("\x1b[2J\x1b[H" + "─".repeat(200) + "\r\n  ? for shortcuts\r\n");
+    process.stderr.write("Error: Permission overrides are not supported when resuming a remote task.\r\n");
+    process.exit(1);
+  }
   const { default: WebSocket } = await import("ws");
   const ws = new WebSocket(`ws+unix://${target}:/`);
   let n = 1;

@@ -590,8 +590,8 @@ export class CodexRuntime implements Runtime {
     Object.assign(env, { TERM: "xterm-256color", COLORTERM: "truecolor" });
     const args = [
       "--remote", `unix://${checked.target}`, "-C", spec.cwd,
-      // Codex 0.177 refuses sandbox_workspace_write.writable_roots with --remote: the app-server holds those.
-      "-s", "workspace-write", "-a", "on-request",
+      // No sandbox or approval flags: Codex 0.177 refuses writable_roots with --remote ("Configure additional workspace
+      // roots on the server") and -s/-a when resuming a remote thread. The app-server and the thread hold them.
       "resume", host.thread!,
     ];
     const old = this.views.get(id);
@@ -613,7 +613,10 @@ export class CodexRuntime implements Runtime {
       this.quickExits.set(id, quick ? { n: qq.n + 1, until: Date.now() + Math.min(120_000, 5_000 * 2 ** qq.n) } : { n: 0, until: 0 });
       // An app that ends at once ends with its reason on screen; the Terminal tab cannot show an ended app, so it is logged.
       if (quick && !host.stopping) {
-        const said = v.lastOut.replace(/\x1b\[[0-9;?<>$]*[a-zA-Z~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[>=<][0-9;]*[a-zA-Z]?/g, "").trim().slice(-300);
+        const plain = v.lastOut.replace(/\x1b\[[0-9;?<>$]*[a-zA-Z~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[>=<][0-9;]*[a-zA-Z]?/g, " ").replace(/\s+/g, " ").trim();
+        // Its own "Error: ..." line if it printed one, else the tail; short enough for the log's 300 characters.
+        const at = plain.lastIndexOf("Error:");
+        const said = (at >= 0 ? plain.slice(at) : plain.slice(-200)).slice(0, 200);
         this.onLoose?.(id, { type: "problem", text: `Codex's terminal app ended at once (exit code ${e.exitCode})${said ? `: ${said}` : ""}` });
       }
       this.printView(v, `\r\n\x1b[2m[The Office] Codex's terminal app ended (exit code ${e.exitCode}). It is started again while the employee runs as a terminal.\x1b[0m\r\n`);

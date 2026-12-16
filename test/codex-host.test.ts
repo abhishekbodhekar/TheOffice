@@ -299,7 +299,7 @@ test("the Terminal tab shows Codex's terminal app viewing the employee's app-ser
   assert.ok("target" in r);
   assert.deepEqual(args.slice(0, 2), ["--remote", `unix://${r.target}`], "it views the checked socket");
   assert.equal(args[args.indexOf("-C") + 1], s.cwd);
-  assert.equal(args[args.indexOf("-s") + 1], "workspace-write");
+  assert.ok(!args.includes("-s") && !args.includes("-a"), "the terminal app refuses permission overrides when resuming a remote thread");
   assert.deepEqual(args.slice(-2), ["resume", t1.sessionId]);
   assert.ok(!args.some((a) => a.includes("writable_roots")), "the terminal app refuses writable roots with --remote");
   const served = fs.readFileSync(path.join(home, "fake-spawns.log"), "utf8").trim().split("\n").filter((l) => l.includes(" listen "));
@@ -314,6 +314,23 @@ test("the Terminal tab shows Codex's terminal app viewing the employee's app-ser
   assert.ok(mine.some((e) => e.type === "tool_use" && JSON.stringify(e.input).includes("echo app")));
   await until(() => loose.some((l) => l.id === "emp-l" && l.e.type === "idle"));
   view.detach();
+  await codex.close();
+});
+
+test("a terminal app that ends at once has its own Error line reported, whole, after a screen of output", async () => {
+  const { home, codex, spec, turn, loose } = office();
+  const s = spec("emp-q");
+  const t1 = await turn(s, "First.");
+  assert.ok(t1.ok, t1.error ?? "");
+  fs.writeFileSync(path.join(home, "fake-view-fail"), "");
+  codex.keep([{ ...s, resume: t1.sessionId }]);
+  await until(() => codex.has("emp-q"));
+  const v = watchView(codex, "emp-q");
+  await until(() => loose.some((l) => l.id === "emp-q" && l.e.type === "problem"));
+  const text = (loose.find((l) => l.id === "emp-q" && l.e.type === "problem")!.e as { text: string }).text;
+  assert.match(text, /Error: Permission overrides are not supported when resuming a remote task\.$/);
+  assert.ok(text.length <= 300, `it fits the log line: ${text.length}`);
+  v?.detach();
   await codex.close();
 });
 

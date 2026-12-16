@@ -90,10 +90,11 @@ lets only one process write a conversation. A background turn first stops the em
 waits for it to exit.
 
 **The Terminal tab.** It runs Codex's terminal app as a viewer of that app-server:
-`codex --remote unix://<checked socket> -C <working copy> -s workspace-write -a on-request resume <conversation>`.
+`codex --remote unix://<checked socket> -C <working copy> resume <conversation>`.
 The terminal app runs no tools itself. What the owner types there becomes a turn on the app-server, under the
-office's hook and sandbox. The sandbox's extra writable folders are set on the app-server, not on the terminal app: Codex 0.177
-refuses them together with `--remote`. A terminal app that ends at once has its reason written to the office's log
+office's hook and sandbox. The sandbox settings are not given to the terminal app: Codex 0.177 refuses extra writable
+folders with `--remote` and `-s`/`-a` when resuming a remote conversation. The extra folders and network are set on the
+app-server; the sandbox and approval policy are the conversation's, set by the office's turns. A terminal app that ends at once has its reason written to the office's log
 (`terminal-problem`). It opens once the conversation has had a turn, because Codex cannot resume a conversation
 that has none. A terminal app that ends is started again; one that ends at once waits a little longer each time.
 
@@ -165,7 +166,8 @@ Codex's settings.
   - one answer winning;
   - the update prompt staying off.
 
-  The host code itself has not run against real Codex yet. Seen with real Codex 0.177.4 (16 Dec): the terminal app takes `-C`, `-s` and `-a` with `--remote` and
-  `resume`, but refuses `-c sandbox_workspace_write.writable_roots` there; the app-server takes it. Not yet seen: the
+  The host code itself has not run against real Codex yet. Seen with real Codex 0.177.4 (16 Dec): the terminal app refuses `-c sandbox_workspace_write.writable_roots`
+  with `--remote`, and (seen live, once signed in) `-s`/`-a` when resuming a remote conversation; the app-server takes the roots.
+  A check without a login stops at the sign-in screen before these refusals, so it proves nothing about the arguments. Not yet seen: the
   terminal app using those sandbox settings for the turns typed there; a typed turn's events reaching the office's connection with their turn id; the shape of the user
   message item.
