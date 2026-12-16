@@ -89,22 +89,43 @@ async function prompt(text) {
     said = `tools: ${r.names.length}`;
   }
   reply([{ type: "text", text: said }]);
-  process.stdout.write(`${said}\r\n> `);
+  process.stdout.write(`${said}\r\n`);
+  box();
   hook("Stop", { last_assistant_message: said });
 }
 
-process.stdout.write("Fake Claude Code\r\n> ");
+// The input box, drawn as the real one is: a rule, then ❯ and what is typed, or a dim hint when it is empty.
+// Ctrl+S puts what is typed aside, or brings it back into an empty box; a prompt taken brings it back too.
+// Text with NOSTASH in it is not put aside, as if Ctrl+S did something else.
+let stash = null;
+let buf = "";
+const typed = () => (buf ? buf.replace(/\n/g, " ⏎ ") : "\x1b[2mTry something\x1b[22m");
+const box = () => process.stdout.write(`${"─".repeat(40)}\r\n❯ ${typed()}`);
+const redraw = () => process.stdout.write(`\r\x1b[2K❯ ${typed()}`);
+process.stdout.write("Fake Claude Code\r\n");
+box();
 hook("SessionStart", { source: arg("--resume") ? "resume" : "startup" });
 process.stdin.setRawMode?.(true);
 process.stdin.setEncoding("utf8");
-let buf = "";
 let answered = null;
 let chain = Promise.resolve();
 process.stdin.on("data", (d) => {
   for (const ch of d) {
-    if (ch === "\r") { const text = buf.trim(); buf = ""; if (text) chain = chain.then(() => prompt(text)); }
+    if (ch === "\r") {
+      const text = buf.trim();
+      buf = "";
+      if (text) {
+        // The prompt taken goes up the screen and a new box is drawn under it, as in the real one.
+        chain = chain.then(() => prompt(text));
+        if (stash !== null) { buf = stash; stash = null; }
+        process.stdout.write("\r\n");
+        box();
+      } else redraw();
+    }
+    else if (ch === "\x13") { if (buf.includes("NOSTASH")) { /* kept */ } else if (buf.trim()) { stash = buf; buf = ""; } else if (stash !== null) { buf = stash; stash = null; } redraw(); }
+    else if (ch === "\x7f") { buf = buf.slice(0, -1); redraw(); }
     else if (ch === "\x03") process.exit(0);
     else if (ch === "\x07") { answered?.(); answered = null; }
-    else buf += ch;
+    else { buf += ch; redraw(); }
   }
 });

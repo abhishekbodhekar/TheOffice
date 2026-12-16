@@ -46,6 +46,10 @@ second Linux machine at a different path, where the manager answered from its ol
   the Agent SDK in the background, or as a live Claude Code terminal that stays open,
   is shown on the employee's page, and takes whatever the owner types, slash commands
   included. Both use the same Claude Code version, tools, mail and permission rules.
+  Text the owner leaves typed in a terminal's box is not sent with the office's next
+  message: once the owner has pressed no key for 2 minutes, the office puts it aside
+  with Ctrl+S (Claude Code's stash) before typing, and Claude Code puts it back in the
+  box as soon as the message is taken. While the owner is still typing, the office waits.
 - Secrets: keys and passwords for the employees' work are saved by the owner in Settings
   (or `office secret set NAME`). An employee uses one by name, `office-secret run NAME -- command`:
   the command gets the value in its environment, the employee does not see it, and the value is

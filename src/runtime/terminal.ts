@@ -69,12 +69,32 @@ interface Term {
   spawnedAt: number;
   /** A compaction was already reported from its hook: do not report it again when the transcript line comes. */
   skipBoundary: boolean;
+  /** When the owner last pressed a key in the terminal's view. */
+  keyAt: number;
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 /** The Claude Code program that ships with the SDK, so both runtimes run the same version. */
+/** How long the owner must have pressed no key before what they left typed in the box is put aside for the office. */
+const DRAFT_QUIET_MS = 2 * 60_000;
+
+/**
+ * The text in Claude Code's input box, from its screen: the row under a rule that begins with ❯, and the rows
+ * after it up to the next rule. The grey hint shown in an empty box is dim, so it is not text.
+ */
+export function draftOf(lines: string[]): string {
+  const rule = (l: string) => /^─{8,}/.test(l);
+  for (let i = lines.length - 1; i > 0; i--) {
+    if (!lines[i]!.startsWith("❯") || !rule(lines[i - 1]!)) continue;
+    const text = [lines[i]!.slice(1)];
+    for (let j = i + 1; j < lines.length && !rule(lines[j]!); j++) text.push(lines[j]!);
+    return text.join("\n").trim();
+  }
+  return "";
+}
+
 export function claudeBinary(): string {
   if (process.env.OFFICE_CLAUDE_BIN) return process.env.OFFICE_CLAUDE_BIN;
   const require = createRequire(import.meta.url);
@@ -106,6 +126,8 @@ export class TerminalRuntime implements Runtime {
   private spawnPty: ((file: string, args: string[], o: Record<string, unknown>) => Pty) | null = null;
   private closed = false;
   private readonly opts: TerminalOptions;
+  /** How long the owner must have pressed no key before the office puts aside what they left typed in the box. */
+  draftQuietMs = DRAFT_QUIET_MS;
   private readonly client = path.join(path.dirname(fileURLToPath(import.meta.url)), "bridge-client.mjs");
 
   constructor(opts: TerminalOptions = {}) {
@@ -498,7 +520,7 @@ export class TerminalRuntime implements Runtime {
       liveMode: spec.permissions === "all" && !AS_ROOT ? "bypassPermissions" : spec.permissions === "auto" ? "auto" : "acceptEdits", sessionId, fresh: !spec.resume, busy: false, exited: false,
       started, markStarted, turn: null, screen: newScreen(cols, rows), lastOut: "", viewers: old?.viewers ?? new Set(),
       owner: old?.owner ?? null, cols, rows,
-      tail: { file, pos, rest: "", counted: new Set() }, waiters: [], spawnedAt: Date.now(), skipBoundary: false,
+      tail: { file, pos, rest: "", counted: new Set() }, waiters: [], spawnedAt: Date.now(), skipBoundary: false, keyAt: 0,
     };
     if (old) old.screen.dispose();
     this.terms.set(id, t);
@@ -634,8 +656,30 @@ export class TerminalRuntime implements Runtime {
     }
   }
 
+  /**
+   * Text the owner typed into the box and did not send would go out with the office's message (owner, 16 Dec).
+   * It is put aside with Ctrl+S, Claude Code's own stash, and Claude Code puts it back in the box by itself as soon
+   * as the office's message is taken (seen on 2.1.326: "draft stashed", then "draft restored"). While the owner is
+   * still typing, the office waits. An empty box gets no Ctrl+S: there it would bring back an older stash.
+   */
+  private async putDraftAside(t: Term, turn: Turn): Promise<boolean> {
+    for (let tries = 0; ;) {
+      if (t.exited || t.turn !== turn) return false;
+      if (!draftOf(await t.screen.lines())) return true;
+      if (Date.now() - t.keyAt < this.draftQuietMs) { await sleep(500); continue; }
+      if (tries++ === 3) {
+        t.turn = null;
+        turn.finish({ ok: false, error: `the owner's unsent text in the terminal's box could not be put aside, so the message was not typed${this.screenTail(t)}` });
+        return false;
+      }
+      t.pty.write("\x13");
+      await sleep(400);
+    }
+  }
+
   /** Put the prompt into the terminal and press Enter; make sure Claude Code took it. */
   private async submit(t: Term, turn: Turn, prompt: string): Promise<void> {
+    if (!(await this.putDraftAside(t, turn))) return;
     // Typed, never pasted: Claude Code wraps a paste as "pasted content", and the model then treats what
     // it says as something the user may not have written. Small pieces, so it is not taken for a paste
     // either (a piece of 1024 characters was; pieces of 64 were not). A line feed is a new line in the box.
@@ -688,7 +732,10 @@ export class TerminalRuntime implements Runtime {
 
   input(employeeId: string, data: string): void {
     const t = this.terms.get(employeeId);
-    if (t && !t.exited) t.pty.write(data);
+    if (!t || t.exited) return;
+    // What the browser's terminal answers by itself (focus, queries) starts with Esc; a key the owner types does not.
+    if (!data.startsWith("\x1b")) t.keyAt = Date.now();
+    t.pty.write(data);
   }
 
   has(employeeId: string): boolean {

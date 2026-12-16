@@ -30,6 +30,8 @@ export interface Screen {
   dispose(): void;
   /** Everything on the screen and in the lines above it, as text a terminal can be given to show the same. */
   serialize(): string;
+  /** The rows on the screen now, as plain text, once all printed so far is drawn. Dim text is left out, as blanks. */
+  lines(): Promise<string[]>;
 }
 
 /**
@@ -51,6 +53,22 @@ export function newScreen(cols: number, rows: number): Screen {
     resize: (c, r) => term.resize(c, r),
     dispose: () => term.dispose(),
     serialize: () => ser.serialize(),
+    lines: () => new Promise((resolve) => term.write("", () => {
+      const b = term.buffer.active;
+      const cell = b.getNullCell();
+      const out: string[] = [];
+      for (let y = 0; y < term.rows; y++) {
+        const line = b.getLine(b.baseY + y);
+        let s = "";
+        for (let x = 0; line && x < line.length; x++) {
+          const c = line.getCell(x, cell);
+          if (!c || c.getWidth() === 0) continue;
+          s += c.isDim() ? " ".repeat(c.getWidth()) : c.getChars() || " ";
+        }
+        out.push(s.trimEnd());
+      }
+      resolve(out);
+    })),
   };
 }
 interface HeadlessTerm {
@@ -59,7 +77,10 @@ interface HeadlessTerm {
   dispose(): void;
   loadAddon(a: object): void;
   unicode: { activeVersion: string };
+  rows: number;
+  buffer: { active: { baseY: number; getNullCell(): HeadlessCell; getLine(y: number): { length: number; getCell(x: number, c: HeadlessCell): HeadlessCell | undefined } | undefined } };
 }
+interface HeadlessCell { getChars(): string; getWidth(): number; isDim(): number }
 /** Lines kept above the screen for a view opened later; the browser keeps 5000 of its own once open. */
 const SCREEN_SCROLLBACK = 2000;
 
