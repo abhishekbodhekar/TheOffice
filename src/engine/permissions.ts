@@ -3,6 +3,7 @@ import { newId, nowIso } from "../store/files.ts";
 import type { Store } from "../store/store.ts";
 import type { Employee, PermissionLevel, PermissionRequest } from "../types.ts";
 import { boundary } from "./boundary.ts";
+import { ANSWERED_IN_TERMINAL } from "../runtime/types.ts";
 
 export const BASE_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "Skill"];
 
@@ -158,6 +159,12 @@ export async function askPermission(
       }
       if (cur.status === "denied") {
         return { allow: false, message: `The owner denied this${cur.answer ? `: ${cur.answer}` : "."} Do not try it again. Find another way or ask your manager.` };
+      }
+      if (signal.aborted && signal.reason === ANSWERED_IN_TERMINAL) {
+        // The owner answered the terminal's own prompt; the office's copy of the question is closed with it.
+        store.savePermission({ ...cur, status: "expired", answer: "answered in the terminal", answeredAt: nowIso() });
+        store.log("permission-answered", { permission: req.id, employee: emp.id, by: "terminal" });
+        return { allow: false, message: "Answered in the terminal." };
       }
       if (signal.aborted) {
         store.savePermission({ ...cur, status: "expired", answeredAt: nowIso() });

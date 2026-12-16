@@ -68,7 +68,17 @@ async function prompt(text) {
   let said = `echo: ${text.slice(0, 60)}`;
   if (/SOURCES/.test(text)) said = `sources: ${arg("--setting-sources")} hooks-off: ${settings.disableAllHooks}`;
   if (/SERVERS/.test(text)) said = `servers: ${Object.keys(servers).sort().join(",")} key=${servers.docs?.env?.DOCS_KEY ?? ""}`;
-  if (/PERMISSION/.test(text)) {
+  if (/KEYED/.test(text)) {
+    // The owner answers Claude Code's own prompt in the terminal, pressing a key (Ctrl+G here) once the office has
+    // the question too. KEYED: the hook is then stopped, as Claude Code may stop a hook it no longer waits for.
+    // KEYED-KEPT: the hook is left running and the turn just goes on.
+    const cmd = settings.hooks.PermissionRequest[0].hooks[0].command;
+    const p = spawn("sh", ["-c", cmd], { stdio: ["pipe", "ignore", "ignore"], detached: true });
+    p.stdin.end(JSON.stringify({ hook_event_name: "PermissionRequest", session_id: sessionId, permission_mode: mode, tool_name: "Bash", tool_input: { command: "docker ps" } }));
+    await new Promise((r) => { answered = r; });
+    if (!/KEPT/.test(text)) { try { process.kill(-p.pid); } catch { p.kill(); } }
+    said = "permission: answered in the terminal";
+  } else if (/PERMISSION/.test(text)) {
     const d = hook("PermissionRequest", { tool_name: "Bash", tool_input: { command: "docker ps" } });
     said = `permission: ${d?.hookSpecificOutput?.decision?.behavior}`;
   }
@@ -88,11 +98,13 @@ hook("SessionStart", { source: arg("--resume") ? "resume" : "startup" });
 process.stdin.setRawMode?.(true);
 process.stdin.setEncoding("utf8");
 let buf = "";
+let answered = null;
 let chain = Promise.resolve();
 process.stdin.on("data", (d) => {
   for (const ch of d) {
     if (ch === "\r") { const text = buf.trim(); buf = ""; if (text) chain = chain.then(() => prompt(text)); }
     else if (ch === "\x03") process.exit(0);
+    else if (ch === "\x07") { answered?.(); answered = null; }
     else buf += ch;
   }
 });

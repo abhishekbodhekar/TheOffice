@@ -13,7 +13,7 @@ import http from "node:http";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { LooseEvent, Runtime, RuntimeEvent, SessionSpec, TurnOutcome, TurnRequest } from "./types.ts";
+import { ANSWERED_IN_TERMINAL, type LooseEvent, type Runtime, type RuntimeEvent, type SessionSpec, type TurnOutcome, type TurnRequest } from "./types.ts";
 import { blockText, sessionEnv } from "./claude.ts";
 import { attachViewer, LAST_OUT_CHARS, newScreen, screenTail, type Pty, type Screen, type Viewer } from "./pty-view.ts";
 
@@ -144,7 +144,12 @@ export class TerminalRuntime implements Runtime {
       const chunks: Buffer[] = [];
       for await (const c of req) chunks.push(c as Buffer);
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
-      if (req.url === "/hook") return reply(200, { output: await this.onHook(term, body) });
+      if (req.url === "/hook") {
+        // The hook gone before the office answered: Claude Code no longer waits for this answer.
+        const gone = new AbortController();
+        res.on("close", () => { if (!res.writableEnded) gone.abort(ANSWERED_IN_TERMINAL); });
+        return reply(200, { output: await this.onHook(term, body, gone.signal) });
+      }
       if (req.url === "/tools") {
         return reply(200, {
           tools: term.spec.tools.map((t) => ({
@@ -170,7 +175,7 @@ export class TerminalRuntime implements Runtime {
   }
 
   /** One hook event from a terminal's Claude Code. The return value is printed back to it. */
-  private async onHook(t: Term, ev: Record<string, any>): Promise<unknown> {
+  private async onHook(t: Term, ev: Record<string, any>, gone?: AbortSignal): Promise<unknown> {
     const name = String(ev.hook_event_name ?? "");
     if (typeof ev.session_id === "string" && ev.session_id && ev.session_id !== t.sessionId) {
       // The owner started another session in the terminal (/clear or /resume).
@@ -183,6 +188,7 @@ export class TerminalRuntime implements Runtime {
     if (name === "SessionStart") {
       t.markStarted();
     } else if (name === "UserPromptSubmit") {
+      this.closeAsks(t); // a new prompt: any question of the last one was answered in the terminal
       t.busy = true;
       const first = t.fresh;
       t.fresh = false;
@@ -229,7 +235,7 @@ export class TerminalRuntime implements Runtime {
       // The question ends with the owner's answer, its time limit, or the end of the turn or terminal it belongs to.
       const asking = new AbortController();
       t.asking.add(asking);
-      const signal = asking.signal;
+      const signal = gone ? AbortSignal.any([asking.signal, gone]) : asking.signal;
       let d: Awaited<ReturnType<SessionSpec["askPermission"]>>;
       try { d = await t.spec.askPermission(String(ev.tool_name ?? ""), (ev.tool_input ?? {}) as Record<string, unknown>, signal); }
       finally { t.asking.delete(asking); }
@@ -243,6 +249,15 @@ export class TerminalRuntime implements Runtime {
     return undefined;
   }
 
+  /**
+   * Close the office's copy of questions the terminal no longer waits for. Claude Code shows its own prompt as
+   * well; when the owner answers there, the office would otherwise hold the employee's mail until its time limit.
+   */
+  private closeAsks(t: Term): void {
+    for (const a of t.asking) a.abort(ANSWERED_IN_TERMINAL);
+    t.asking.clear();
+  }
+
   /** Give an event to the running turn, or to the engine as something that happened between turns. */
   private say(t: Term, e: LooseEvent): void {
     if (t.turn && e.type !== "typed" && e.type !== "idle" && e.type !== "problem" && e.type !== "model" && e.type !== "level") t.turn.emit(e);
@@ -250,6 +265,7 @@ export class TerminalRuntime implements Runtime {
   }
 
   private endTurn(t: Term, over: Partial<TurnOutcome>): void {
+    this.closeAsks(t); // the turn is over, so is any question it asked: the owner answered it in the terminal
     t.busy = false;
     const turn = t.turn;
     t.turn = null;

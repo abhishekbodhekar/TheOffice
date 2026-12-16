@@ -102,3 +102,6 @@ export interface Runtime {
   onLoose?: ((employeeId: string, e: LooseEvent) => void) | undefined;
   close?(): Promise<void>;
 }
+
+/** The abort reason a terminal gives a permission question whose own prompt was answered there: the office's copy is over. */
+export const ANSWERED_IN_TERMINAL = "answered-in-terminal";
