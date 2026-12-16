@@ -7,7 +7,8 @@
 //   - the office's file boundary is a PreToolUse hook (written in codex-home/config.toml), which reaches this
 //     server through the same bridge the terminal uses (bridge-client.mjs); the office tools are its tool server;
 //   - what the boundary asks about, and what Codex's own sandbox wants to step outside of, goes to the owner;
-//   - the sandbox lets the employee write only in its working copy and its own folder.
+//   - the sandbox lets the employee write only in its working copy, its own folder, and the parts of the
+//     project's .git that a commit in that working copy needs (gitWritable).
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -24,6 +25,25 @@ const CLIENT = path.join(path.dirname(fileURLToPath(import.meta.url)), "bridge-c
 
 /** The office's codex-home, beside Claude Code's folder in the data folder. */
 export const codexHomeOf = (configDir: string) => path.join(path.dirname(configDir), "codex-home");
+
+/**
+ * What git writes outside a working copy when it commits there. A project's working copy is a git worktree: its
+ * index, HEAD and rebase state are in the repository's .git/worktrees/<name>, and new objects, branches and their
+ * logs in .git/objects, refs and logs. Codex's sandbox keeps a .git read-only, so without these a Codex employee
+ * cannot commit. The rest of .git stays read-only: its config and hooks, which would run for everyone. So does
+ * the file packed-refs: deleting a branch is a step outside the sandbox, answered by the employee's level.
+ */
+export function gitWritable(cwd: string): string[] {
+  let gitdir: string;
+  try {
+    const m = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(path.join(cwd, ".git"), "utf8"));
+    if (!m) return [];
+    gitdir = path.resolve(cwd, m[1]!.trim());
+  } catch { return []; } // no .git file: not a worktree (a plain folder, or a repository's own checkout)
+  let common: string;
+  try { common = path.resolve(gitdir, fs.readFileSync(path.join(gitdir, "commondir"), "utf8").trim()); } catch { return []; }
+  return [gitdir, ...["objects", "refs", "logs"].map((d) => path.join(common, d))].filter((d) => fs.existsSync(d));
+}
 
 /** A Claude model name means nothing to Codex: its own default is used then. */
 export const codexModel = (model: string): string | null => (!model || /^(claude|opus|sonnet|haiku|fable)/i.test(model) ? null : model);
@@ -229,7 +249,7 @@ export class CodexRuntime implements Runtime {
       rpc.notify("initialized");
       if (skills.roots.length) await rpc.request("skills/extraRoots/set", { extraRoots: skills.roots }, 60_000);
       const model = codexModel(req.model);
-      const writable = [req.cwd, ...req.extraDirs];
+      const writable = [req.cwd, ...req.extraDirs, ...gitWritable(req.cwd)];
       const servers = codexServers(req.servers);
       const opts = {
         cwd: req.cwd,

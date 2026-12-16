@@ -49,6 +49,11 @@ Codex employees run in the background for now. The browser terminal comes later.
 - **Codex's sandbox.** Commands run sandboxed (`workspace-write`). They can write only in the working copy and
   the employee's own folder. A step outside the sandbox is a question to the office, answered by the
   employee's permission level.
+- **Git.** On a git project the sandbox also lets the employee write what a commit in its working copy needs:
+  its own entry under the repository's `.git/worktrees`, and `.git/objects`, `refs` and `logs`. So it can
+  commit, fetch and pull with rebase on its branch. The repository's config and hooks stay read-only: a hook
+  would run for everyone. Git then prints a harmless "Unable to create … packed-refs.lock" now and then.
+  Deleting a branch and `git stash -u` fail in the sandbox; they are a step outside it.
 - **Secrets.** `codex-home` holds the office's ChatGPT login and every Codex conversation, so it is out of
   bounds for every employee, as Claude's folder is. So is `~/.codex`.
 - **Web search.** Codex's built-in web search is off. Codex employees reach the web through their shell and

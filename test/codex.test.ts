@@ -9,7 +9,8 @@ import { Store } from "../src/store/store.ts";
 import { Engine } from "../src/engine/engine.ts";
 import { FakeRuntime } from "../src/runtime/fake.ts";
 import { RouterRuntime } from "../src/runtime/router.ts";
-import { CodexRuntime, codexModel, codexServers, codexSkills, patchFiles, patchText } from "../src/runtime/codex.ts";
+import { CodexRuntime, codexModel, codexServers, codexSkills, gitWritable, patchFiles, patchText } from "../src/runtime/codex.ts";
+import { addProject, repoDir, treeDir } from "../src/engine/projects.ts";
 import { STARTER_DIR } from "../src/skills.ts";
 import { officeConfig, sandboxProblem } from "../src/runtime/codex-home.ts";
 import { CodexLogin } from "../src/runtime/codex-info.ts";
@@ -83,6 +84,22 @@ test("a Codex employee's turn runs through Codex: the office's hook trusted, its
   await engine.settle(20_000);
   assert.equal(store.state(emp.id).sessionId, st.sessionId);
   assert.ok(rolloutLines(store, st.sessionId!).some((l) => l.resume?.threadId === st.sessionId));
+});
+
+test("on a git project a Codex employee may write what a commit needs, but not the repository's config or hooks", async () => {
+  const { store, engine } = office();
+  addProject(store, "site");
+  const emp = store.addEmployee({ name: "Oscar", role: "Accountant", engine: "codex", project: "site" });
+  store.enqueue(emp.id, { source: "owner", from: "owner", text: "Commit this." });
+  await engine.settle(20_000);
+  const st = store.state(emp.id);
+  assert.equal(st.lastError, null);
+  const roots: string[] = rolloutLines(store, st.sessionId!).find((l) => l.turn)!.turn.sandboxPolicy.writableRoots;
+  const git = path.join(repoDir(store, "site"), ".git");
+  const real = (p: string) => fs.realpathSync(p);
+  assert.deepEqual(roots.map(real), [treeDir(store, "site", emp.id), store.employeeDir(emp.id),
+    path.join(git, "worktrees", emp.id), path.join(git, "objects"), path.join(git, "refs"), path.join(git, "logs")].map(real));
+  assert.deepEqual(gitWritable(store.employeeDir(emp.id)), [], "a folder that is no working copy adds nothing");
 });
 
 test("the office's boundary holds for Codex: a command that writes in a colleague's folder is blocked by the hook", async () => {
