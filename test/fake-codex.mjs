@@ -28,6 +28,11 @@ if (process.argv[2] === "--remote") {
   const target = args[1].replace(/^unix:\/\//, "");
   const thread = args[args.indexOf("resume") + 1];
   fs.appendFileSync(path.join(process.env.CODEX_HOME, "fake-views.log"), `${process.pid} ${JSON.stringify(args)}\n`);
+  // As Codex 0.177 does.
+  if (args.some((a) => a.startsWith("sandbox_workspace_write.writable_roots"))) {
+    process.stderr.write("Error: sandbox_workspace_write.writable_roots overrides are not supported with --remote. Configure additional workspace roots on the server.\r\n");
+    process.exit(1);
+  }
   const { default: WebSocket } = await import("ws");
   const ws = new WebSocket(`ws+unix://${target}:/`);
   let n = 1;
@@ -75,6 +80,7 @@ const after = (text, head, key) => {
 };
 const hookCmd = () => after(config(), "[[hooks.PreToolUse.hooks]]", "command");
 fs.appendFileSync(path.join(home, "fake-spawns.log"), `${process.pid} ${listenAt ? "listen" : "stdio"} ${process.cwd()}\n`);
+if (listenAt) fs.writeFileSync(path.join(home, `fake-argv-${process.pid}.json`), JSON.stringify(process.argv.slice(2)));
 const hashOf = (cmd) => `sha256:${crypto.createHash("sha256").update(cmd).digest("hex")}`;
 
 let next = 1000;

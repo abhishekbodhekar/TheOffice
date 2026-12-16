@@ -405,7 +405,10 @@ export class CodexRuntime implements Runtime {
     const abort = new AbortController();
     const req: TurnRequest = { ...spec, prompt: "", signal: abort.signal };
     const skills = codexSkills(spec.skillsOff, home, path.join(path.dirname(spec.configDir), "skills"));
-    const child = spawn(can.bin, ["app-server", "--listen", `unix://${link}`, "-c", skills.off], { cwd: spec.cwd, env: this.codexEnv(env, home, key), stdio: ["ignore", "ignore", "pipe"], detached: true });
+    // The sandbox's extra folders are the app-server's own setting: the terminal app refuses them with --remote,
+    // and the turns typed there use the app-server's. The office's turns name them on each turn as well.
+    const roots = ["-c", `sandbox_workspace_write.writable_roots=${JSON.stringify(writableOf(spec))}`, "-c", "sandbox_workspace_write.network_access=true"];
+    const child = spawn(can.bin, ["app-server", "--listen", `unix://${link}`, "-c", skills.off, ...roots], { cwd: spec.cwd, env: this.codexEnv(env, home, key), stdio: ["ignore", "ignore", "pipe"], detached: true });
     let tail = "";
     child.stderr!.on("data", (d) => { tail = (tail + String(d)).slice(-1000); });
     child.once("error", () => { /* the exit, or the start check, says so */ });
@@ -587,8 +590,8 @@ export class CodexRuntime implements Runtime {
     Object.assign(env, { TERM: "xterm-256color", COLORTERM: "truecolor" });
     const args = [
       "--remote", `unix://${checked.target}`, "-C", spec.cwd,
+      // Codex 0.177 refuses sandbox_workspace_write.writable_roots with --remote: the app-server holds those.
       "-s", "workspace-write", "-a", "on-request",
-      "-c", `sandbox_workspace_write.writable_roots=${JSON.stringify(writableOf(spec))}`, "-c", "sandbox_workspace_write.network_access=true",
       "resume", host.thread!,
     ];
     const old = this.views.get(id);
@@ -608,6 +611,11 @@ export class CodexRuntime implements Runtime {
       const qq = this.quickExits.get(id) ?? { n: 0, until: 0 };
       // A view that keeps ending at once is not started again in a tight circle.
       this.quickExits.set(id, quick ? { n: qq.n + 1, until: Date.now() + Math.min(120_000, 5_000 * 2 ** qq.n) } : { n: 0, until: 0 });
+      // An app that ends at once ends with its reason on screen; the Terminal tab cannot show an ended app, so it is logged.
+      if (quick && !host.stopping) {
+        const said = v.lastOut.replace(/\x1b\[[0-9;?<>$]*[a-zA-Z~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[>=<][0-9;]*[a-zA-Z]?/g, "").trim().slice(-300);
+        this.onLoose?.(id, { type: "problem", text: `Codex's terminal app ended at once (exit code ${e.exitCode})${said ? `: ${said}` : ""}` });
+      }
       this.printView(v, `\r\n\x1b[2m[The Office] Codex's terminal app ended (exit code ${e.exitCode}). It is started again while the employee runs as a terminal.\x1b[0m\r\n`);
     });
   }

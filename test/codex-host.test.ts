@@ -301,6 +301,11 @@ test("the Terminal tab shows Codex's terminal app viewing the employee's app-ser
   assert.equal(args[args.indexOf("-C") + 1], s.cwd);
   assert.equal(args[args.indexOf("-s") + 1], "workspace-write");
   assert.deepEqual(args.slice(-2), ["resume", t1.sessionId]);
+  assert.ok(!args.some((a) => a.includes("writable_roots")), "the terminal app refuses writable roots with --remote");
+  const served = fs.readFileSync(path.join(home, "fake-spawns.log"), "utf8").trim().split("\n").filter((l) => l.includes(" listen "));
+  assert.equal(served.length, 1);
+  const hostArgv = JSON.parse(fs.readFileSync(path.join(home, "fake-argv-" + served[0]!.split(" ")[0] + ".json"), "utf8")) as string[];
+  assert.ok(hostArgv.some((a) => a.startsWith("sandbox_workspace_write.writable_roots=")), `the app-server holds them: ${JSON.stringify(hostArgv)}`);
 
   codex.input("emp-l", "Hello from the app\\nRUN: echo app\r");
   await until(() => view.text().includes("ran echo app"));

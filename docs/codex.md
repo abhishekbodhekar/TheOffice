@@ -92,7 +92,9 @@ waits for it to exit.
 **The Terminal tab.** It runs Codex's terminal app as a viewer of that app-server:
 `codex --remote unix://<checked socket> -C <working copy> -s workspace-write -a on-request resume <conversation>`.
 The terminal app runs no tools itself. What the owner types there becomes a turn on the app-server, under the
-office's hook and sandbox. It opens once the conversation has had a turn, because Codex cannot resume a conversation
+office's hook and sandbox. The sandbox's extra writable folders are set on the app-server, not on the terminal app: Codex 0.177
+refuses them together with `--remote`. A terminal app that ends at once has its reason written to the office's log
+(`terminal-problem`). It opens once the conversation has had a turn, because Codex cannot resume a conversation
 that has none. A terminal app that ends is started again; one that ends at once waits a little longer each time.
 
 **One connection.** The office keeps one connection open to the app-server, with the employee's conversation
@@ -163,7 +165,7 @@ Codex's settings.
   - one answer winning;
   - the update prompt staying off.
 
-  The host code itself has not run against real Codex yet. Not yet seen with real Codex: the terminal app taking
-  `-C`, `-s`, `-a` and `-c` together with `--remote` and `resume`, and using those sandbox settings for the turns
-  typed there; a typed turn's events reaching the office's connection with their turn id; the shape of the user
+  The host code itself has not run against real Codex yet. Seen with real Codex 0.177.4 (16 Dec): the terminal app takes `-C`, `-s` and `-a` with `--remote` and
+  `resume`, but refuses `-c sandbox_workspace_write.writable_roots` there; the app-server takes it. Not yet seen: the
+  terminal app using those sandbox settings for the turns typed there; a typed turn's events reaching the office's connection with their turn id; the shape of the user
   message item.
