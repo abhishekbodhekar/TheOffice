@@ -130,6 +130,8 @@ interface Host {
   office: { turnId: string | null; all: boolean; follow: Follow; held: [string, any][] } | null;
   /** Turns the office did not start (typed in the terminal app, or an office turn that was cut), by turn id. */
   others: Map<string, Follow>;
+  /** When each turn in `others` was last heard from, and by which event. */
+  heard: Map<string, { at: number; method: string }>;
   /** Called when a turn in `others` ends. */
   quiet: (() => void)[];
   /** Its thread has a turn written, so Codex's terminal app can open it (a thread with no turn cannot be resumed). */
@@ -254,6 +256,9 @@ const blankOutcome = (sessionId: string | null): TurnOutcome => ({
 /** How long a cut office turn on a host may go on after it was asked to stop, before the host is stopped. */
 const CUT_GRACE_MS = 5_000;
 
+/** How long a turn the office did not start may go with no event before the office's next turn stops waiting for it. */
+const TYPED_QUIET_MS = 5 * 60_000;
+
 /** The folders a turn may write in: the working copy, the extra ones, and what a git commit there needs. */
 const writableOf = (spec: SessionSpec) => [spec.cwd, ...spec.extraDirs, ...gitWritable(spec.cwd)];
 
@@ -323,6 +328,8 @@ export class CodexRuntime implements Runtime {
   private spawnPty: ((file: string, args: string[], o: Record<string, unknown>) => Pty) | null = null;
   private closed = false;
   onLoose?: ((employeeId: string, e: LooseEvent) => void) | undefined;
+  /** How long a turn typed in the terminal may go unheard before an office turn stops waiting for it. */
+  typedQuietMs = TYPED_QUIET_MS;
 
   private readonly bin: () => string | null;
   private readonly sandbox: () => string | null;
@@ -422,7 +429,7 @@ export class CodexRuntime implements Runtime {
 
     const host: Host = {
       employeeId: spec.employeeId, child, link, key, req, abort, started: Promise.resolve(), up: false, exited, turn: false, stopping: null,
-      launchKey: hostKey(spec), rpc: null, rpcClosed: Promise.resolve(), thread: null, model: "", office: null, others: new Map(), quiet: [], shown: false,
+      launchKey: hostKey(spec), rpc: null, rpcClosed: Promise.resolve(), thread: null, model: "", office: null, others: new Map(), heard: new Map(), quiet: [], shown: false,
     };
     host.started = (async () => {
       const until = Date.now() + HOST_START_MS;
@@ -521,13 +528,14 @@ export class CodexRuntime implements Runtime {
     if (id === undefined) { off?.follow.notify(method, p); return; } // about no turn (the plan's limits)
     if (off && (off.all || off.turnId === id)) { off.follow.notify(method, p); return; }
     const other = host.others.get(id);
-    if (other) { other.notify(method, p); return; }
+    if (other) { host.heard.set(id, { at: Date.now(), method }); other.notify(method, p); return; }
     if (off && off.turnId === null) { off.held.push([method, p]); return; }
     // Only a turn's start opens a typed turn. An event naming a turn that already ended (a late token count) would
     // otherwise open one that never ends, and the office's next turn would wait for it (seen live 16 Dec, 15 minutes).
     if (method !== "turn/started") return;
     const typed = this.looseTurn(host, id);
     host.others.set(id, typed);
+    host.heard.set(id, { at: Date.now(), method });
     typed.notify(method, p);
   }
 
@@ -543,8 +551,28 @@ export class CodexRuntime implements Runtime {
       if (out.contextTokens != null) tell({ type: "idle", contextTokens: out.contextTokens });
       tell({ type: "idle" });
       host.others.delete(turnId);
+      host.heard.delete(turnId);
       for (const w of host.quiet.splice(0)) w();
     }, (text) => tell({ type: "typed", text }));
+  }
+
+  /**
+   * Turns the office did not start that Codex has said nothing about for typedQuietMs: the office stops waiting for
+   * them, so a turn whose end never came cannot hold the employee's mail for ever. The drop is logged with the last
+   * event heard, to find out why the end did not come. A typed turn still running keeps sending events.
+   */
+  private dropSilent(host: Host): void {
+    const now = Date.now();
+    for (const id of [...host.others.keys()]) {
+      const h = host.heard.get(id);
+      if (h && now - h.at < this.typedQuietMs) continue;
+      if (!h) { host.heard.set(id, { at: now, method: "(none)" }); continue; }
+      host.others.delete(id);
+      host.heard.delete(id);
+      this.onLoose?.(host.employeeId, { type: "problem", text: `the office stopped waiting for turn ${id}, which Codex had said nothing about for ${Math.round(this.typedQuietMs / 1000)} s (last event: ${h.method})` });
+      this.onLoose?.(host.employeeId, { type: "idle" });
+    }
+    if (!host.others.size) for (const w of host.quiet.splice(0)) w();
   }
 
   /**
@@ -555,6 +583,7 @@ export class CodexRuntime implements Runtime {
     if (host.office?.turnId === turnId) host.office = null;
     if (host.others.has(turnId)) return;
     host.others.set(turnId, this.looseTurn(host, turnId, true));
+    host.heard.set(turnId, { at: Date.now(), method: "(cut)" });
     setTimeout(() => {
       if (!host.others.has(turnId) || host.stopping) return;
       this.onLoose?.(host.employeeId, { type: "problem", text: "a cut turn did not stop when Codex was asked to; its app-server was stopped" });
@@ -680,6 +709,7 @@ export class CodexRuntime implements Runtime {
   private letGo(h: Host): void {
     h.rpc?.close();
     h.others.clear();
+    h.heard.clear();
     for (const w of h.quiet.splice(0)) w();
   }
 
@@ -828,7 +858,8 @@ export class CodexRuntime implements Runtime {
       if (host.child.pid) emit({ type: "spawned", pid: host.child.pid });
       // What the owner typed in the terminal app may still be running: wait for it to end.
       while (host.others.size && !host.stopping && !req.signal.aborted) {
-        await Promise.race([new Promise<void>((r) => host.quiet.push(r)), new Promise((r) => setTimeout(r, 2_000).unref())]);
+        await Promise.race([new Promise<void>((r) => host.quiet.push(r)), new Promise((r) => setTimeout(r, Math.min(2_000, this.typedQuietMs)).unref())]);
+        this.dropSilent(host);
       }
       if (req.signal.aborted) return { ...out, error: "interrupted" };
       if (host.stopping || !host.rpc) return { ...out, error: "Codex's app-server stopped" };

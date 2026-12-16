@@ -11,6 +11,7 @@
 //   FAIL                  the turn fails
 //   LIMIT                 the plan's usage limit is reached
 //   WAIT: <ms>            the turn waits that long first
+//   BUSY: <ms>            the turn works that long, sending an event every 100 ms
 //   STUBBORN              turn/interrupt does not stop the turn (otherwise it stops at the next line, or in a WAIT)
 // `app-server --listen unix://<path>` serves WebSocket clients the way Codex does: the socket is made in
 // <FAKE_DAEMON_ROOT or the temp folder>/codex-daemon-<uid>/<sha256 of path> (folder 0700, socket 0600, a .lock),
@@ -161,6 +162,14 @@ async function turn(threadId, turnId, prompt) {
     if ((m = /^WAIT: (\d+)$/.exec(line))) {
       const end = Date.now() + Number(m[1]);
       while (Date.now() < end && !stopped()) await new Promise((r) => setTimeout(r, 20));
+    }
+    else if ((m = /^BUSY: (\d+)$/.exec(line))) {
+      // A turn at work: a reasoning item every 100 ms, as a running model sends.
+      const end = Date.now() + Number(m[1]);
+      while (Date.now() < end && !stopped()) {
+        notify("item/completed", { threadId, turnId, item: { type: "reasoning", id: `r-${turnId}-${++n}`, summary: [], content: [] } });
+        await new Promise((r) => setTimeout(r, 100));
+      }
     }
     else if ((m = /^RUN-GONE: (.*)$/.exec(line))) {
       runHook(threadId, "Bash", { command: m[1] }, 800);
