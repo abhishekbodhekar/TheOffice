@@ -34,7 +34,8 @@ second Linux machine at a different path, where the manager answered from its ol
   its own. A change holds at once, during a running turn too: set to auto, the next
   question is the last one; set to all, open questions close by themselves.
   A terminal employee's question is shown in its terminal too. Answered there, the
-  office's copy closes with it, and the employee's mail is no longer held.
+  office's copy closes with it, and the employee's mail is no longer held. A yes closes it as
+  soon as the call has run, a no at once.
 - Step 5, the guard: run slots, loop, error and spend rules, stalls, a pause at the
   plan's usage limit, schedules, auto-compact, and the owner's interrupt, compact
   and clear.

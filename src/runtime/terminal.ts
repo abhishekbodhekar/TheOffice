@@ -38,8 +38,8 @@ interface Term {
   id: string;
   spec: SessionSpec;
   launchKey: string;
-  /** Permission questions of this terminal that still wait for the owner. */
-  asking: Set<AbortController>;
+  /** Permission questions of this terminal that still wait for the owner, with the call each one is about. */
+  asking: Map<AbortController, { tool: string; input: Record<string, unknown> }>;
   /** The model the last reply came from, as the transcript names it. */
   liveModel: string | null;
   /** Claude Code's permission mode as the last hook named it; at the start, the mode the terminal was started in. */
@@ -267,6 +267,10 @@ export class TerminalRuntime implements Runtime {
       const why = String(ev.error ?? ev.error_message ?? ev.reason ?? "Claude answered with an error").slice(0, 600);
       if (t.turn && /usage limit|limit reached|rate.?limit/i.test(why)) t.turn.out.limited ??= { resetsAt: null };
       this.endTurn(t, { ok: false, error: t.turn?.out.error ?? why });
+    } else if (name === "PostToolUse" || name === "PostToolUseFailure") {
+      // A call ran. If the office still holds a question about it, the owner said yes in the terminal: Claude Code
+      // leaves the question's hook running then (seen on 2.1.326), so without this it would close only with the turn.
+      this.ranCall(t, String(ev.tool_name ?? ""), (ev.tool_input ?? {}) as Record<string, unknown>);
     } else if (name === "PreToolUse") {
       const v = t.spec.checkTool?.(String(ev.tool_name ?? ""), (ev.tool_input ?? {}) as Record<string, unknown>);
       if (!v) return undefined;
@@ -274,11 +278,14 @@ export class TerminalRuntime implements Runtime {
     } else if (name === "PermissionRequest") {
       // The question ends with the owner's answer, its time limit, or the end of the turn or terminal it belongs to.
       const asking = new AbortController();
-      t.asking.add(asking);
+      const tool = String(ev.tool_name ?? "");
+      const input = (ev.tool_input ?? {}) as Record<string, unknown>;
+      t.asking.set(asking, { tool, input });
+      this.markAsking(t);
       const signal = gone ? AbortSignal.any([asking.signal, gone]) : asking.signal;
       let d: Awaited<ReturnType<SessionSpec["askPermission"]>>;
-      try { d = await t.spec.askPermission(String(ev.tool_name ?? ""), (ev.tool_input ?? {}) as Record<string, unknown>, signal); }
-      finally { t.asking.delete(asking); }
+      try { d = await t.spec.askPermission(tool, input, signal); }
+      finally { t.asking.delete(asking); this.markAsking(t); }
       return {
         hookSpecificOutput: {
           hookEventName: "PermissionRequest",
@@ -294,8 +301,34 @@ export class TerminalRuntime implements Runtime {
    * well; when the owner answers there, the office would otherwise hold the employee's mail until its time limit.
    */
   private closeAsks(t: Term): void {
-    for (const a of t.asking) a.abort(ANSWERED_IN_TERMINAL);
+    for (const a of t.asking.keys()) a.abort(ANSWERED_IN_TERMINAL);
     t.asking.clear();
+    this.markAsking(t);
+  }
+
+  /** Close the open question about this call, if there is one: the same tool, and every field it asked about the same. */
+  private ranCall(t: Term, tool: string, input: Record<string, unknown>): void {
+    const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+    for (const [a, q] of t.asking) {
+      if (q.tool !== tool || !Object.entries(q.input).every(([k, v]) => same(v, input[k]))) continue;
+      a.abort(ANSWERED_IN_TERMINAL);
+      t.asking.delete(a);
+      this.markAsking(t);
+      return;
+    }
+  }
+
+  /** The file whose presence lets the after-call hooks through to the office; without it they cost a shell and nothing more. */
+  private askFlag(spec: SessionSpec): string {
+    return path.join(spec.configDir, `.office-asking-${spec.employeeId}`);
+  }
+
+  private markAsking(t: Term): void {
+    const flag = this.askFlag(t.spec);
+    try {
+      if (t.asking.size) fs.writeFileSync(flag, "");
+      else fs.rmSync(flag, { force: true });
+    } catch { /* without the flag a yes in the terminal closes the question with the turn, as before */ }
   }
 
   /** Give an event to the running turn, or to the engine as something that happened between turns. */
@@ -478,6 +511,9 @@ export class TerminalRuntime implements Runtime {
     const sessionId = spec.resume ?? crypto.randomUUID();
     const bridgeEnv = { OFFICE_BRIDGE_URL: this.bridgeUrl, OFFICE_EMPLOYEE: id, OFFICE_BRIDGE_KEY: key };
     const hookCmd = `${shq(process.execPath)} ${shq(this.client)} hook`;
+    const flag = this.askFlag(spec);
+    fs.rmSync(flag, { force: true });
+    const afterCmd = `if [ -e ${shq(flag)} ]; then exec ${hookCmd}; else cat >/dev/null; fi`;
     const hook = (extra: Record<string, unknown> = {}) => [{ hooks: [{ type: "command", command: hookCmd, ...extra }] }];
     const settings = {
       // The office's hooks are its file boundaries and how it knows a turn ended: nothing may switch them off.
@@ -489,6 +525,8 @@ export class TerminalRuntime implements Runtime {
         PermissionRequest: hook({ timeout: 24 * 3600 }), // waits for the owner
         // The office's file boundaries: looked at before every call that touches files, at every permission level.
         PreToolUse: [{ matcher: "Bash|Read|Write|Edit|MultiEdit|NotebookEdit|Glob|Grep", hooks: [{ type: "command", command: hookCmd }] }],
+        // After a call: only while one of this terminal's questions is open (the flag file), to see a yes given in the terminal.
+        PostToolUse: hook({ command: afterCmd }), PostToolUseFailure: hook({ command: afterCmd }),
       },
     };
     const mcp = { mcpServers: { ...spec.servers, office: { command: process.execPath, args: [this.client, "mcp"], env: bridgeEnv } } };
@@ -534,7 +572,7 @@ export class TerminalRuntime implements Runtime {
     let pos = 0;
     try { pos = fs.statSync(file).size; } catch { /* a new session */ }
     const t: Term = {
-      id, spec, launchKey: this.launchKey(spec), asking: new Set(), liveModel: null, pty,
+      id, spec, launchKey: this.launchKey(spec), asking: new Map(), liveModel: null, pty,
       liveMode: spec.permissions === "all" && !AS_ROOT ? "bypassPermissions" : spec.permissions === "auto" ? "auto" : "acceptEdits", sessionId, fresh: !spec.resume, busy: false, exited: false,
       started, markStarted, turn: null, screen: newScreen(cols, rows), lastOut: "", viewers: old?.viewers ?? new Set(),
       owner: old?.owner ?? null, cols, rows,
@@ -545,7 +583,7 @@ export class TerminalRuntime implements Runtime {
     pty.onData((d) => this.print(t, d));
     pty.onExit((e) => {
       t.exited = true;
-      for (const a of t.asking) a.abort();
+      for (const a of t.asking.keys()) a.abort();
       t.markStarted();
       this.readTail(t);
       const quick = Date.now() - t.spawnedAt < 15_000;
@@ -646,7 +684,7 @@ export class TerminalRuntime implements Runtime {
         const onAbort = () => {
           // A cut turn must really stop. Closing the terminal is the one way that always does;
           // it is opened again on the same session when the employee is next needed.
-          for (const a of t.asking) a.abort();
+          for (const a of t.asking.keys()) a.abort();
           this.kill(t);
           if (t.turn === turn) { t.turn = null; t.busy = false; }
           turn.finish({ ok: false, error: "interrupted" });

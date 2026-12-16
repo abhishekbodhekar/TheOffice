@@ -71,12 +71,19 @@ async function prompt(text) {
   if (/KEYED/.test(text)) {
     // The owner answers Claude Code's own prompt in the terminal, pressing a key (Ctrl+G here) once the office has
     // the question too. KEYED: the hook is then stopped, as Claude Code may stop a hook it no longer waits for.
-    // KEYED-KEPT: the hook is left running and the turn just goes on.
+    // KEYED-KEPT: the hook is left running and the turn just goes on. KEYED-RAN: see below.
     const cmd = settings.hooks.PermissionRequest[0].hooks[0].command;
     const p = spawn("sh", ["-c", cmd], { stdio: ["pipe", "ignore", "ignore"], detached: true });
     p.stdin.end(JSON.stringify({ hook_event_name: "PermissionRequest", session_id: sessionId, permission_mode: mode, tool_name: "Bash", tool_input: { command: "docker ps" } }));
     await new Promise((r) => { answered = r; });
-    if (!/KEPT/.test(text)) { try { process.kill(-p.pid); } catch { p.kill(); } }
+    if (/RAN/.test(text)) {
+      // KEYED-RAN: a yes in the terminal, as the real one does it: the hook is left running and the call runs.
+      // Each further Ctrl+G goes one step on: another call ends, then the asked one (with a field more), then the turn.
+      hook("PostToolUse", { tool_name: "Bash", tool_input: { command: "ls" } });
+      await new Promise((r) => { answered = r; });
+      hook("PostToolUse", { tool_name: "Bash", tool_input: { command: "docker ps", description: "List containers" } });
+      await new Promise((r) => { answered = r; });
+    } else if (!/KEPT/.test(text)) { try { process.kill(-p.pid); } catch { p.kill(); } }
     said = "permission: answered in the terminal";
   } else if (/PERMISSION/.test(text)) {
     const d = hook("PermissionRequest", { tool_name: "Bash", tool_input: { command: "docker ps" } });

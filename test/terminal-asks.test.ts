@@ -52,3 +52,36 @@ test("a question answered in the terminal closes the office's copy too, so the e
     await engine.stop();
   }
 });
+
+test("a yes given in the terminal closes the office's question as soon as the call runs, not when the turn ends", async () => {
+  // The first test in this file has set the stand-in's plan login.
+  const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "office-asks-")));
+  store.init();
+  const jan = store.addEmployee({ name: "Jan", role: "Manager", runtime: "terminal" });
+  const terminals = new TerminalRuntime({ bin: process.execPath, binArgs: [fake] });
+  const engine = new Engine(store, new RouterRuntime(new FakeRuntime(), terminals), { procs: noProcs, pollMs: 20 });
+  engine.start();
+  const open = () => store.permissionRequests().filter((p) => p.status === "open");
+  const flags = () => fs.readdirSync(store.claudeHome()).filter((f) => f.startsWith(".office-asking-"));
+  try {
+    await until(() => terminals.has(jan.id), "the terminal to open");
+    ownerSay(store, jan.id, "KEYED-RAN please.");
+    await until(() => open().length === 1, "the question");
+    assert.equal(flags().length, 1, "the after-call hooks are let through while a question is open");
+    terminals.input(jan.id, "\x07"); // yes in the terminal; another call ends first
+    await sleep(800);
+    assert.equal(open().length, 1, "another call ending does not close the question");
+    terminals.input(jan.id, "\x07"); // the asked call ends
+    await until(() => open().length === 0, "the question to close", 3000);
+    assert.equal(store.state(jan.id).turns, 0, "closed while the turn still runs");
+    assert.equal(store.state(jan.id).waitingOn, null);
+    const q = store.permissionRequests().at(-1)!;
+    assert.equal(q.status, "expired");
+    assert.equal(q.answer, "answered in the terminal");
+    assert.equal(flags().length, 0, "no question open: the after-call hooks stop at the shell");
+    terminals.input(jan.id, "\x07"); // the turn goes on to its end
+    await until(() => store.state(jan.id).turns >= 1 && !store.state(jan.id).lock, "the turn");
+  } finally {
+    await engine.stop();
+  }
+});
