@@ -378,3 +378,60 @@ test("Codex from the browser: hire on Codex, its engine fixed after, the models 
   assert.match((await o.api("PATCH", `/api/employees/${pam.id}`, { engine: "codex" })).body.error, /set at hire/);
   await o.stop();
 });
+
+test("the owner logs the office in to Codex from the browser with a one-time code, and can log it out", async () => {
+  const fake = path.join(path.dirname(fileURLToPath(import.meta.url)), "fake-codex.mjs");
+  fs.chmodSync(fake, 0o755);
+  const o = await office(undefined, { codex: { bin: () => fake, sandbox: () => null } });
+  await o.login();
+  const home = o.store.codexHome();
+  const until = async (ok: (v: any) => boolean) => {
+    for (let i = 0; i < 100; i++) {
+      const v = (await o.api("GET", "/api/codex/login")).body;
+      if (ok(v)) return v;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error("the sign-in did not settle");
+  };
+  assert.equal((await o.api("GET", "/api/codex/login")).body.state, "idle");
+
+  // Waiting: the page gets the link and the code; asking again gives the same sign-in, not a second one.
+  fs.mkdirSync(home, { recursive: true });
+  fs.writeFileSync(path.join(home, "fake-login-wait"), "");
+  const w = (await o.api("POST", "/api/codex/login")).body;
+  assert.deepEqual([w.state, w.url, w.code, w.error], ["waiting", "https://auth.example.com/codex/device", "ABCD-12345", null]);
+  assert.ok(Date.parse(w.until) > Date.now());
+  assert.equal((await o.api("POST", "/api/codex/login")).body.until, w.until);
+
+  // Cancelled: no code left, and not logged in.
+  const c = (await o.api("DELETE", "/api/codex/login")).body;
+  assert.deepEqual([c.state, c.code], ["failed", null]);
+  assert.equal((await o.api("GET", "/api/codex")).body.loggedIn, false);
+
+  // Refused at OpenAI: the page says it failed.
+  fs.writeFileSync(path.join(home, "fake-login-wait"), "fail");
+  await o.api("POST", "/api/codex/login");
+  assert.equal((await until((v) => v.state !== "waiting")).error, "denied");
+
+  // The owner enters the code: the office is logged in.
+  fs.writeFileSync(path.join(home, "fake-login-wait"), "");
+  await o.api("POST", "/api/codex/login");
+  fs.rmSync(path.join(home, "fake-login-wait"));
+  assert.equal((await until((v) => v.state !== "waiting")).state, "done");
+  assert.equal((await o.api("GET", "/api/codex")).body.loggedIn, true);
+
+  // Log out.
+  const out = await o.api("POST", "/api/codex/logout");
+  assert.equal(out.status, 200);
+  assert.equal(out.body.loggedIn, false);
+  assert.ok(!fs.existsSync(path.join(home, "auth.json")));
+
+  // Not installed: a clear error, no crash.
+  const none = await office(undefined, { codex: { bin: () => null, sandbox: () => null } });
+  await none.login();
+  const r = await none.api("POST", "/api/codex/login");
+  assert.equal(r.status, 400);
+  assert.match(r.body.error, /not installed/);
+  await none.stop();
+  await o.stop();
+});

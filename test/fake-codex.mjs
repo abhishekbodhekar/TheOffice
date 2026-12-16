@@ -120,6 +120,7 @@ async function turn(threadId, turnId, prompt) {
   notify("turn/completed", { threadId, turn: { id: turnId, status: "completed", error: null } });
 }
 
+const logins = new Map();
 const handlers = {
   initialize: () => ({ userAgent: "fake-codex", codexHome: home }),
   "hooks/list": () => {
@@ -155,6 +156,33 @@ const handlers = {
   "account/read": () => (fs.existsSync(path.join(home, "auth.json"))
     ? { account: { type: "chatgpt", email: "someone@example.com", planType: "plus", workspaceName: null }, userId: "u1", requiresOpenaiAuth: true }
     : { account: null, userId: null, requiresOpenaiAuth: true }),
+  // Sign-in by code. The sign-in completes at once, unless the test left a file "fake-login-wait" in the home:
+  // then it waits until that file is gone, or fails if the file says "fail".
+  "account/login/start": (p) => {
+    if (p?.type !== "chatgptDeviceCode") throw new Error(`fake: unexpected login ${p?.type}`);
+    const loginId = `login-${crypto.randomBytes(3).toString("hex")}`;
+    const hold = path.join(home, "fake-login-wait");
+    const poll = setInterval(() => {
+      let wait = null;
+      try { wait = fs.readFileSync(hold, "utf8"); } catch { /* gone */ }
+      if (wait === "fail") { clearInterval(poll); notify("account/login/completed", { loginId, success: false, error: "denied", onboardingEntrypoint: null }); return; }
+      if (wait !== null) return;
+      clearInterval(poll);
+      fs.writeFileSync(path.join(home, "auth.json"), "{}");
+      notify("account/login/completed", { loginId, success: true, error: null, onboardingEntrypoint: null });
+    }, 50);
+    logins.set(loginId, poll);
+    return { type: "chatgptDeviceCode", loginId, verificationUrl: "https://auth.example.com/codex/device", userCode: "ABCD-12345" };
+  },
+  "account/login/cancel": (p) => {
+    const poll = logins.get(p.loginId);
+    if (!poll) return { status: "notFound" };
+    clearInterval(poll);
+    logins.delete(p.loginId);
+    setImmediate(() => notify("account/login/completed", { loginId: p.loginId, success: false, error: "Login was not completed", onboardingEntrypoint: null }));
+    return { status: "canceled" };
+  },
+  "account/logout": () => { fs.rmSync(path.join(home, "auth.json"), { force: true }); return {}; },
   "model/list": () => ({ data: [
     { id: "gpt-fake-big", model: "gpt-fake-big", displayName: "GPT Fake Big", description: "The big one.", hidden: false, isDefault: true },
     { id: "gpt-fake-hidden", model: "gpt-fake-hidden", displayName: "Hidden", description: "", hidden: true, isDefault: false },

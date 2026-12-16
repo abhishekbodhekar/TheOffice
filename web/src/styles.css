@@ -880,3 +880,7 @@ input, select, textarea { padding: 8px 10px; border-radius: 9px; }
 .codex-status { list-style: none; margin: 6px 0; padding: 0; }
 .codex-status li { padding: 4px 0; line-height: 1.5; }
 code.cmd { display: inline-block; margin-top: 4px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); overflow-wrap: anywhere; user-select: all; }
+
+.codex-login { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
+.codex-login p { margin: 6px 0; overflow-wrap: anywhere; }
+.codex-login code.code { font-size: 1.25em; font-weight: 600; letter-spacing: 0.08em; padding: 2px 8px; user-select: all; }

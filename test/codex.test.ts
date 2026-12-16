@@ -12,6 +12,7 @@ import { RouterRuntime } from "../src/runtime/router.ts";
 import { CodexRuntime, codexModel, codexServers, codexSkills, patchFiles, patchText } from "../src/runtime/codex.ts";
 import { STARTER_DIR } from "../src/skills.ts";
 import { officeConfig, sandboxProblem } from "../src/runtime/codex-home.ts";
+import { CodexLogin } from "../src/runtime/codex-info.ts";
 import { listFiles } from "../src/backup.ts";
 import { readLines } from "../src/store/files.ts";
 import type { Procs } from "../src/engine/proc.ts";
@@ -267,4 +268,17 @@ test("the office's Codex settings, model names and tool servers", () => {
   assert.equal(codexModel("gpt-6-luna"), "gpt-6-luna");
   assert.deepEqual(codexServers({ a: { command: "x", args: ["1"], env: { K: "v" } }, b: { type: "http", url: "https://h", headers: { A: "b" } } }),
     { a: { command: "x", args: ["1"], env: { K: "v" } }, b: { url: "https://h", http_headers: { A: "b" } } });
+});
+
+test("a sign-in code nobody enters runs out, and stops its Codex", async () => {
+  fs.chmodSync(FAKE, 0o755);
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "office-codex-login-"));
+  fs.writeFileSync(path.join(home, "fake-login-wait"), "");
+  const login = new CodexLogin(() => home, () => FAKE, 300);
+  assert.equal((await login.start()).state, "waiting");
+  await new Promise((r) => setTimeout(r, 700));
+  const v = login.get();
+  assert.deepEqual([v.state, v.code, v.url], ["failed", null, null]);
+  assert.match(v.error ?? "", /ran out/);
+  assert.ok(!fs.existsSync(path.join(home, "auth.json")));
 });

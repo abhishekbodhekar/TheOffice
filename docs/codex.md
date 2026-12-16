@@ -8,15 +8,18 @@ employee.
 
 1. Install Codex on the server's machine (tested with 0.177). On Linux, also install bubblewrap
    (`sudo apt install bubblewrap`). Without it, a Codex turn refuses to start.
-2. Log the office in, once. The office keeps its own Codex folder, `codex-home` in the data folder, separate
-   from your personal `~/.codex`:
+2. Log the office in, once: Settings, Codex, **Log in with ChatGPT**. The page shows a link and a one-time
+   code; open the link on any device (a phone works), sign in to ChatGPT and enter the code. The page notices
+   by itself when it is done. A code nobody enters runs out after 15 minutes. **Log Codex out** is on the same page.
+
+   The login is kept in the office's own Codex folder, `codex-home` in the data folder, separate from your
+   personal `~/.codex`. The page shows the ChatGPT plan, never the login's email. Without a browser, the same
+   login works on the server's command line (Settings shows it with the office's paths filled in):
 
    ```
    CODEX_HOME=<data folder>/codex-home codex login --device-auth
    ```
 
-   Settings, Codex shows whether Codex is installed, whether its sandbox can run, and whether the office is
-   logged in. When it is not, Settings gives this command with the office's own paths filled in.
 3. Hire: on the Team page, New employee, choose the engine Codex. The model list is Codex's own; leave it at
    Codex's default or pick one. From the command line: `office hire --name N --role "R" --engine codex [--model M]`.
 

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ModelPicker } from "./ModelPicker.tsx";
 import {
   api, cost, errorText, fullTime, tokens, when,
-  type BackupMade, type BackupsView, type CodexStatus, type Floor, type OfficeSettings, type SettingsView, type TaskRow, type UsageView,
+  type BackupMade, type BackupsView, type CodexLoginView, type CodexStatus, type Floor, type OfficeSettings, type SettingsView, type TaskRow, type UsageView,
 } from "./api.ts";
 
 // ---- limits ----
@@ -806,6 +806,7 @@ function TokenBox({ floor, refresh }: { floor: Floor; refresh: () => Promise<voi
 /** The office's Codex: what is missing before an employee can run on it. Read-only: the owner fixes it on the server. */
 function CodexBox() {
   const [st, setSt] = useState<CodexStatus | null>(null);
+  const [login, setLogin] = useState<CodexLoginView | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const load = useCallback(async () => {
@@ -814,6 +815,31 @@ function CodexBox() {
     try { setSt(await api.get<CodexStatus>("/api/codex")); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }, []);
   useEffect(() => { void load(); }, [load]);
+  // A sign-in started before this page was opened is still shown.
+  useEffect(() => { api.get<CodexLoginView>("/api/codex/login").then(setLogin, () => {}); }, []);
+  const waiting = login?.state === "waiting";
+  // While a code waits, ask every few seconds whether it was entered.
+  useEffect(() => {
+    if (!waiting) return;
+    const t = setInterval(() => {
+      api.get<CodexLoginView>("/api/codex/login").then((v) => {
+        setLogin(v);
+        if (v.state === "done") void load();
+      }, () => {});
+    }, 3000);
+    return () => clearInterval(t);
+  }, [waiting, load]);
+  const act = async (run: () => Promise<void>) => {
+    setBusy(true);
+    setError("");
+    try { await run(); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  };
+  const startLogin = () => act(async () => { setLogin(await api.post<CodexLoginView>("/api/codex/login")); });
+  const cancelLogin = () => act(async () => { setLogin(await api.del<CodexLoginView>("/api/codex/login")); });
+  const logout = () => {
+    if (!confirm("Log the office out of Codex? Employees hired on Codex cannot work until it logs in again.")) return;
+    void act(async () => { setSt(await api.post<CodexStatus>("/api/codex/logout")); setLogin(null); });
+  };
   const ready = !!st && st.installed && st.loggedIn && !st.sandbox && !st.problem;
   return (
     <div className="form">
@@ -833,18 +859,35 @@ function CodexBox() {
           {st.installed && (
             <li>
               <span className={`dot ${st.loggedIn ? "idle" : "stopped"}`} aria-hidden="true" />{" "}
-              {st.loggedIn ? `The office is logged in${st.plan ? ` with ChatGPT (plan: ${st.plan})` : ""}.` : <>The office is not logged in. On the server, run once:<br /><code className="cmd">{st.loginCommand}</code></>}
+              {st.loggedIn ? `The office is logged in${st.plan ? ` with ChatGPT (plan: ${st.plan})` : ""}.` : "The office is not logged in."}
             </li>
           )}
           {st.problem && <li className="error">Codex could not be asked: {st.problem}</li>}
         </ul>
       )}
+      {waiting && login && (
+        <div className="codex-login" role="status">
+          <p>1. Open <a href={login.url ?? undefined} target="_blank" rel="noreferrer">{login.url}</a> on any device and sign in to ChatGPT.</p>
+          <p>2. Enter this code: <code className="code">{login.code}</code></p>
+          <p className="help">This page notices by itself when it is done. The code works until {login.until ? new Date(login.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "it runs out"}.</p>
+        </div>
+      )}
+      {login?.state === "failed" && login.error && login.error !== "Cancelled." && <p className="error" role="alert">The sign-in did not work: {login.error}</p>}
       {ready && <p className="help">Ready: hire an employee with the engine Codex.</p>}
       {error && <p className="error" role="alert">{error}</p>}
       <div className="form-actions">
-        <button type="button" disabled={busy} onClick={() => void load()}>{busy ? "Checking…" : "Check again"}</button>
+        {st?.installed && !st.loggedIn && !waiting && <button type="button" className="primary" disabled={busy} onClick={() => void startLogin()}>Log in with ChatGPT</button>}
+        {waiting && <button type="button" disabled={busy} onClick={() => void cancelLogin()}>Cancel the sign-in</button>}
+        <button type="button" disabled={busy} onClick={() => void load()}>{busy && !waiting ? "Checking…" : "Check again"}</button>
+        {st?.loggedIn && <button type="button" disabled={busy} onClick={logout}>Log Codex out</button>}
       </div>
-      <p className="help">How to install and log in: docs/codex.md in the office's code.</p>
+      {st?.installed && !st.loggedIn && (
+        <details className="help">
+          <summary>Or log in on the server's command line</summary>
+          <code className="cmd">{st.loginCommand}</code>
+        </details>
+      )}
+      <p className="help">More: docs/codex.md in the office's code.</p>
     </div>
   );
 }

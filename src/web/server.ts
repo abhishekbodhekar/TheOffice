@@ -24,7 +24,7 @@ import { pidStarted } from "../engine/proc.ts";
 import { backup, readSummary, summaryFile } from "../backup.ts";
 import { askedBackup } from "../backup-asked.ts";
 import type { TerminalRuntime } from "../runtime/terminal.ts";
-import { codexModels, codexStatus } from "../runtime/codex-info.ts";
+import { CodexLogin, codexLogout, codexModels, codexStatus } from "../runtime/codex-info.ts";
 import { codexBin, sandboxProblem } from "../runtime/codex-home.ts";
 import type { Attachment, Employee, OfficeSettings, RecordEvent, Schedule } from "../types.ts";
 
@@ -98,6 +98,7 @@ export class WebServer {
   private backingUp = false;
   private backupTimer: NodeJS.Timeout | null = null;
   private outsideTimer: NodeJS.Timeout | null = null;
+  private codexLogin: CodexLogin | null = null;
 
   constructor(store: Store, engine: Engine, opts: WebOptions = {}) {
     this.store = store;
@@ -214,6 +215,7 @@ export class WebServer {
     this.store.onLog = null;
     if (this.outsideTimer) clearInterval(this.outsideTimer);
     if (this.backupTimer) clearInterval(this.backupTimer);
+    this.codexLogin?.close();
     for (const ws of this.sockets) ws.terminate();
     await new Promise<void>((r) => this.server.close(() => r()));
   }
@@ -675,6 +677,22 @@ export class WebServer {
     R("GET", "/api/codex/models", async () => {
       try { return { models: await codexModels(store.codexHome(), codex.bin()), problem: null }; }
       catch (e) { return { models: [], problem: String((e as Error)?.message ?? e).slice(0, 300) }; }
+    });
+    // Signing the office in from the browser: Codex gives a link and a one-time code for the owner to enter.
+    const login = (this.codexLogin = new CodexLogin(() => store.codexHome(), codex.bin));
+    const codexFailed = (e: unknown): never => bad(`Codex: ${String((e as Error)?.message ?? e).slice(0, 300)}`);
+    R("GET", "/api/codex/login", () => login.get());
+    R("POST", "/api/codex/login", async () => {
+      const v = await login.start().catch(codexFailed);
+      store.log("codex-login", { by: "owner", state: v.state });
+      return v;
+    });
+    R("DELETE", "/api/codex/login", () => login.cancel());
+    R("POST", "/api/codex/logout", async () => {
+      await login.cancel();
+      await codexLogout(store.codexHome(), codex.bin()).catch(codexFailed);
+      store.log("codex-logout", { by: "owner" });
+      return codexStatus(store.codexHome(), codex.bin(), codex.sandbox);
     });
 
     R("GET", "/api/skills", skillsView);

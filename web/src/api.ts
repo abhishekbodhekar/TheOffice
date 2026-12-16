@@ -19,6 +19,15 @@ export interface CodexStatus {
 }
 
 /** A model Codex offers (`/api/codex/models`). */
+/** The office's sign-in to Codex from the browser, by a one-time code. */
+export interface CodexLoginView {
+  state: "idle" | "waiting" | "done" | "failed";
+  url: string | null;
+  code: string | null;
+  until: string | null;
+  error: string | null;
+}
+
 export interface CodexModel { model: string; name: string; description: string; isDefault: boolean }
 
 /** An employee as `/api/floor` shows it: the saved fields plus live state. */
