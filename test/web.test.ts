@@ -376,6 +376,14 @@ test("Codex from the browser: hire on Codex, its engine fixed after, the models 
   const pam = (await o.api("POST", "/api/employees", { name: "Pam", role: "r" })).body;
   assert.equal(pam.engine, undefined);
   assert.match((await o.api("PATCH", `/api/employees/${pam.id}`, { engine: "codex" })).body.error, /set at hire/);
+
+  // Hired outside the page (the command line asks for a terminal by default): stored and shown as background, so no Terminal tab.
+  assert.equal(o.store.addEmployee({ name: "Cli", role: "r", engine: "codex" }).runtime, "sdk");
+  const old = o.store.addEmployee({ name: "Old", role: "r", engine: "codex" });
+  o.store.updateEmployee(old.id, { runtime: "terminal" });
+  const shown = (await o.api("GET", "/api/floor")).body.employees.find((e: { id: string }) => e.id === old.id);
+  assert.equal(shown.runtime, "sdk", "an older Codex hire saved as a terminal shows as background");
+  assert.equal((await o.api("PATCH", `/api/employees/${old.id}`, { runtime: "sdk" })).status, 200);
   await o.stop();
 });
 

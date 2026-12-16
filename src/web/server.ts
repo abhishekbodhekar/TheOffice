@@ -12,7 +12,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { WebSocketServer, type WebSocket } from "ws";
 import { NO_END, type Store } from "../store/store.ts";
-import type { Engine } from "../engine/engine.ts";
+import { runsAs, type Engine } from "../engine/engine.ts";
 import { readLines, newId, nowIso } from "../store/files.ts";
 import { Auth } from "./auth.ts";
 import { ownerSay, sendMessage } from "../engine/mail.ts";
@@ -324,7 +324,8 @@ export class WebServer {
     const window = /\[1m\]/i.test(e.model) ? 1_000_000 : 200_000;
     return {
       ...e,
-      runtime: e.runtime ?? "sdk",
+      // How it really runs: a Codex employee hired as a terminal still runs in the background, so it has no Terminal tab.
+      runtime: runsAs(e),
       terminalOpen: Boolean(this.opts.terminals?.has(e.id)),
       live: e.status !== "active" ? e.status : st.lock ? (st.waitingOn ? "waiting on the owner" : "running") : st.waitingOn ? "waiting on the owner" : st.overBudget ? "over budget" : "idle",
       tokensToday: this.engine.tokensUsed(e.id), tokenBudget: this.engine.budgetOf(e),
@@ -473,8 +474,10 @@ export class WebServer {
       if ("project" in body) change.project = body.project || null;
       // The engine is set at hire: naming another one is refused by the store.
       if ("engine" in body) change.engine = body.engine === "codex" ? "codex" : body.engine === "claude" ? undefined : bad("engine is claude or codex");
-      if ("runtime" in body && e.engine === "codex" && body.runtime !== (e.runtime ?? "sdk")) bad("a Codex employee runs in the background for now");
-      else if ("runtime" in body) {
+      if ("runtime" in body && e.engine === "codex") {
+        if (body.runtime !== "sdk") bad("a Codex employee runs in the background for now");
+        change.runtime = "sdk"; // also mends an older Codex hire saved as a terminal
+      } else if ("runtime" in body) {
         if (body.runtime !== "sdk" && body.runtime !== "terminal") bad("runtime is sdk or terminal");
         if (body.runtime === "sdk" && !hasToken()) bad(NEEDS_TOKEN);
         change.runtime = body.runtime;
