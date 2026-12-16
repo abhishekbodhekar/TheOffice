@@ -69,6 +69,12 @@ Codex employees run in the background for now. The browser terminal comes later.
 
 The file boundary holds at every level, for both engines.
 
+**Known limit at "ask": writes outside the data folder.** The everyday list goes by the command's name, not
+by the paths it touches. So an everyday command such as `touch /home/<you>/file` runs on a Claude employee
+with no question, even though it writes outside the office's data folder. A Codex employee is asked, because
+its sandbox stops the write. The boundary still keeps the login, the keys and colleagues' folders out of reach
+for both engines. (Seen in the parity check, 16 Dec.)
+
 **Network and reading.** These are the same at every level and for both engines. Commands can reach the
 network and read the disk; the boundary keeps the login, the keys and colleagues' folders out of reach.
 Codex's sandbox could narrow reading further. The office does not use that yet, so that the two engines

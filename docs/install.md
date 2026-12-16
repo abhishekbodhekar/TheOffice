@@ -220,5 +220,7 @@ with https in front of it; do not set `OFFICE_HOST=0.0.0.0` on an open network.
   reach your files. In both installs the service cannot gain root through sudo.
 - **Permission level.** Keep "ask" unless you trust every project and every instruction the employees read.
   The file boundaries hold at every level, but they read each call as text and are not a sandbox.
+  At "ask", the everyday commands (such as `touch`, `cp`, `mv`) are judged by name, not by path, so a Claude
+  employee can run one that writes outside the office's data folder without a question.
 - **Backups.** Set a schedule in Settings and copy the files off the machine. A backup holds no token or password.
 
