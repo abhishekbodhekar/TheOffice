@@ -1,7 +1,8 @@
 # OpenCode employees: analysis and plan
 
 Status: plan, nothing built. Owner asked 17 Dec: "start building opencode integration; plan the work, with a
-detailed analysis of the OpenCode agent and how it can be integrated into the office."
+detailed analysis of the OpenCode agent and how it can be integrated into the office." Michael accepted the plan
+on 17 Dec with conditions (m-mxr8a9naaa9e2e), written into step 0, the known limits and steps 4 and 5 below.
 
 Everything below was read from OpenCode **1.19.6** (latest release, 17 Nov 2026): its published SDK and plugin
 packages (`@opencode-ai/sdk`, `@opencode-ai/plugin`), its source at tag `v1.19.6`
@@ -250,8 +251,13 @@ off for the employee are `skill: {"<name>": "deny"}`. The owner's personal `~/.c
   applies here too.
 - **The server is reachable on 127.0.0.1** by anything on the machine. The password keeps others out, but every
   employee runs as the same user and could read the server's environment from `/proc/<pid>/environ`. This is the
-  same class of gap as the Codex socket. The boundary will refuse `/proc/*/environ`; a command written to get
-  round that is put to the owner at "ask" only.
+  same class of gap as the Codex socket.
+  - The office's plugin blanks the password in `shell.env`, so `env` in a command shows nothing.
+  - The boundary already refuses a process's environment file under `/proc` for every employee
+    (`PROC_ENVIRON` in `src/engine/boundary.ts`). A command written to get round that is put to the owner at
+    "ask" only.
+  - Both are tested for an OpenCode employee. They hold exactly as they do for a Claude employee: a boundary,
+    **not a sandbox**.
 - **Plugins run in-process.** If OpenCode changes how `tool.execute.before` works, the boundary weakens. So the
   office pins the version it supports, checks `/global/health` against it, and refuses to start an employee on
   an untested version until the owner accepts it.
@@ -276,7 +282,23 @@ Each step is its own commit on my branch, reviewed by Michael before the next. T
    - `shell.env` resets `XDG_*`;
    - MCP tool names; `skills.paths` and skill deny; `export`; `--port 0`; memory per server.
 
-   *Done when* `docs/opencode-trial.md` answers each, with the commands used.
+   Also:
+   - **Record the real traffic**: the `/event` stream of a whole turn, `permission.asked` bodies for each
+     permission kind, message and part shapes, a typed turn and an abort. `test/fake-opencode.mjs` is built from
+     these recordings, not from the docs.
+   - **List all unattended network or install work** and switch each off, or list what remains: npm plugin
+     installs, the models list fetch (`OPENCODE_DISABLE_MODELS_FETCH`), LSP and formatter downloads (`lsp:
+     false`, `formatter: false`), update checks (`autoupdate: false`), sharing (`share: "disabled"`).
+
+   **Step 0 is a hard gate.** No code for steps 1-10 until `docs/opencode-trial.md` shows, with the commands used:
+   - a throwing `tool.execute.before` blocks bash, edit, write, apply_patch, an MCP tool and a subagent's tool;
+   - the plugin loads with project config off.
+
+   If any tool escapes the hook, that tool is denied through `OPENCODE_PERMISSION` for every OpenCode employee,
+   not accepted as a gap.
+
+   *Done when* `docs/opencode-trial.md` answers each point above, with the commands used and the recordings
+   kept under `test/fixtures/opencode/`.
 1. **Engine plumbing.** `Engine` gains `"opencode"`. Changes:
    - hire, the CLI's `--engine opencode`, the router and the store;
    - the runtime answers "this office runs no OpenCode" until step 3.
@@ -292,11 +314,18 @@ Each step is its own commit on my branch, reviewed by Michael before the next. T
 3. **Background turn.** Session create/resume, `prompt_async`, events to `RuntimeEvent`s, usage, cost, context,
    abort. *Done when* a woken turn reads mail and answers, its tokens reach the budget, and a cut turn stops, all
    under tests.
-4. **Boundary plugin.** `office-guard.js`, the tool mapping, the hello check, fail-closed. *Done when* tests show
-   a write into a colleague's folder refused through each tool shape (bash, write, edit, apply_patch). A mutation
-   (plugin off) must fail them.
+4. **Boundary plugin.** `office-guard.js`, the tool mapping, the hello check, fail-closed, `shell.env` blanking
+   the password, and a test that the boundary's existing refusal of a process's environment file holds for an
+   OpenCode employee. *Done when*:
+   - tests show a write into a colleague's folder refused through each tool shape (bash, write, edit,
+     apply_patch, an MCP tool);
+   - the mutation: with the plugin removed, the same writes succeed on the stand-in.
 5. **Permission levels.** `OPENCODE_PERMISSION` per level, `permission.asked` → `askPermission` → reply,
-   `doom_loop`, `question` denied. *Done when* each level's table row is a test.
+   `doom_loop`, `question` denied. *Done when*:
+   - each level's table row is a test;
+   - a test shows that the office's reject always carries a message, so the turn goes on;
+   - a test shows that a reject without one, such as from the terminal, ends the turn and the office records
+     it as ended, not hung.
 6. **Tools, skills, standing text.** The office MCP server, outside tool servers, `skills.paths` and skills off,
    the standing file, restart on change. *Done when* tests show an office tool call, a skill switched off, and
    the standing text in the config.
@@ -315,9 +344,13 @@ GitHub/GitLab agents, ACP, Claude Pro/Max through plugins, and one server for ma
 
 ## 4. What only the owner can decide
 
-1. **Which models OpenCode employees should use, on which login**: ChatGPT Plus/Pro (the same plan as Codex),
-   OpenCode Go or Zen, an API key (OpenRouter, DeepSeek, Anthropic…), or local models. Step 8 builds the
-   connect flow for whichever you pick first; the others come at little extra cost.
+1. **Which models OpenCode employees should use, on which login**: ChatGPT Plus/Pro, OpenCode Go or Zen, an
+   API key (OpenRouter, DeepSeek, Anthropic…), or local models. Step 8 builds the connect flow for whichever you
+   pick first; the others come at little extra cost.
+   - A ChatGPT login for OpenCode is a second login (OpenCode keeps its own), but on the **same ChatGPT
+     account, so the same plan and the same usage limit** as the Codex employees.
+   - That limit was hit four times between 16 Dec 16:48 and 17 Dec 07:00 UTC. OpenCode employees on it would
+     share those limits, not add capacity.
 2. **Installing OpenCode on the server**, pinned: `npm i -g opencode-ai@1.19.6`. Step 0 needs it, plus one
    provider connected.
 3. Both runtimes (background and terminal), as for Codex? The plan assumes yes.
