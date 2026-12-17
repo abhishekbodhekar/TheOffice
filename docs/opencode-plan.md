@@ -623,6 +623,37 @@ Each step is its own commit on my branch, reviewed by Michael before the next. T
      - **Checked.** The stand-in now sends the message again, as 1.19.6 does: the step 7 typed-turn test fails
        without the fix. A new test runs office, office, typed, office with no wait. The real 1.19.6 with a scripted
        model: before the fix, a ghost after every turn and a 14 s wait at a 20 s limit; after it, none, and 0.1 s.
+   - **Results (17 Dec), with Pocode.** The owner hired it as a terminal on the free model
+     `opencode/deepseek-v4.1-flash-free`, then moved it to Go's `opencode-go/gpt-5.6-luna` for part 2. The owner
+     closed the check on 17 Dec with the Go part postponed.
+     - **Seen working:**
+       - mail in, and `done` back through `mcp__office__send_message`;
+       - the office skill opened;
+       - Write and Edit on its own files;
+       - a Write and an Edit into my folder refused by the boundary, with no question and no file made;
+       - `ls` answered at once;
+       - `whoami`, and later `uname -sr` (answered 6.5 s after it was asked), asked and answered in the terminal app;
+         the office's copy closed with it, and the command ran;
+       - a question nobody answered expired after 10 minutes and was refused;
+       - with step 10a installed, mail after a typed turn started 0.4 s later;
+       - an office turn's usage recorded (cost 0 on the free model).
+     - **A plan that ended.** Every turn on Go failed at once with "Your OpenCode Go subscription has ended", while
+       Settings still said logged in. The key is saved, but the plan behind it is not paid. After 5 failures the office
+       stopped Pocode and kept its mail. Started again on the free model, it took up both mails in one turn.
+     - **The terminal app's model.** After the model was changed in Team, the app still showed the old one, and the
+       owner's typed line ran on it while the office's turns used the new one.
+       - When it opens a session, the app takes its model from the conversation's last user message
+         (packages/tui prompt, 1.19.6), and `opencode attach` has no `--model`.
+       - The office sends the model with every prompt.
+       - Written in docs/opencode.md, with the switch (Ctrl+X then M, or `/models`).
+     - **Typed turns' usage** is not counted. The same is true of Claude and Codex terminals: a gap for the whole
+       office, left for its own step.
+     - **The model's own account can be wrong.** Pocode wrote that `uname -sr` was "allowed directly", but the
+       office's log shows the question asked, and answered in the terminal. The model does not see the wait.
+     - **Not seen, postponed by the owner:** apply_patch on a real `gpt-` model, which needs an active Go plan.
+     - **Not reported by the owner:**
+       - whether the app showed a dialog for a moment at `ls`, which stays a known gap;
+       - the wheel in Pocode's terminal, which scrolled the real 1.19.6 in step 8.
 
 Out of scope for now: the OpenCode desktop/web app, `opencode web`, sharing, OpenCode's own
 GitHub/GitLab agents, ACP, Claude Pro/Max through plugins, and one server for many employees.

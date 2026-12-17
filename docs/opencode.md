@@ -98,8 +98,11 @@ The server's password goes in the app's environment, never on its command line.
 - **Typed turns.** What you type there is a turn of yours in the employee's conversation: it shows in the record
   as typed in the terminal. The office's next turn waits for it to end. A typed turn OpenCode says nothing more
   about for 15 minutes is let go, and the office logs that.
-- **Questions on both sides.** A question shows in the terminal app and on the Asks page. Whichever is answered
-  first closes the other.
+- **Questions on both sides.** A question shows in the terminal app and on the Front desk (the Asks page).
+  Whichever is answered first closes the other. One nobody answers within 10 minutes is refused.
+- **The model.** The office's turns use the model set on the Team page. The terminal app picks its model from the
+  conversation's last message when it opens, so after a change it may still show the old one, and what you type
+  runs on that. Switch it in the app with Ctrl+X then M, or `/models`.
 - **Restarts.** A new model, level, tool, tool server, skill setting or folder starts the server again once it is
   idle. A new standing text does not.
 - **Scrolling.** The mouse wheel or a finger drag scrolls the app's messages, and so do PageUp and PageDown.
@@ -126,7 +129,16 @@ When an OpenCode employee's session is cleared, `last-session.md` lists the offi
   - The tests use a stand-in for `opencode serve`, built from recordings of the real 1.19.6.
   - Real OpenCode 1.19.6 was checked by hand with a scripted model (no login, no cost): the guard, the levels, the
     tools and skills, the terminal app, scrolling and Settings.
-  - A real model on a real login comes with the live check.
+  - Live on the floor (17 Dec), one employee on a free model as a terminal: mail in and out, the office skill,
+    writes and edits of its own files, writes and edits into a colleague's folder refused, everyday commands
+    answered at once, other commands asked and answered in the terminal app, a typed turn followed at once by mail.
+  - **Not yet seen:** OpenCode's `apply_patch` tool on a real `gpt-` model (it needs an active OpenCode Go plan).
+- **An ended plan looks logged in.** Settings shows a provider as logged in when its key is saved; it cannot tell
+  whether the plan behind the key is still paid. The first sign is a turn failing ("Your OpenCode Go subscription
+  has ended"). After five failures in a row the office stops the employee and keeps its mail; start it again on
+  another model.
+- **Typed turns are not counted in usage**, only the office's own turns. The same holds for Claude and Codex
+  terminals.
 - **At "ask"** OpenCode asks about every command, `ls` too. The office answers the everyday ones at once, but the
   terminal app may show a dialog for a moment.
 - **The server is reachable on 127.0.0.1** by anything on the machine. Its password keeps others out, but every
