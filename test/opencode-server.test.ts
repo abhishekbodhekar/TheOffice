@@ -78,9 +78,12 @@ test("a start makes the home and the settings file, runs the server in the worki
   for (const d of [p.config, p.data, p.cache, p.state, p.db, p.run, p.logs, p.employeeDir]) assert.ok(fs.statSync(d).isDirectory(), d);
   assert.equal(fs.statSync(o.home).mode & 0o777, 0o700);
   assert.equal(fs.statSync(p.configFile).mode & 0o777, 0o600);
-  assert.deepEqual(JSON.parse(fs.readFileSync(p.configFile, "utf8")), {
+  // The network and install switches; the tools, skills and instructions (step 6) have their own tests.
+  const { $schema, model, autoupdate, share, lsp, formatter, ...rest } = JSON.parse(fs.readFileSync(p.configFile, "utf8"));
+  assert.deepEqual({ $schema, model, autoupdate, share, lsp, formatter }, {
     $schema: "https://opencode.ai/config.json", model: "opencode/big-pickle", autoupdate: false, share: "disabled", lsp: false, formatter: false,
   });
+  assert.deepEqual(Object.keys(rest).sort(), ["experimental", "instructions", "mcp", "skills"]);
 
   const [st] = o.starts();
   assert.equal(st.pid, s.pid);
@@ -114,7 +117,7 @@ test("a start makes the home and the settings file, runs the server in the worki
   const s2 = await o.servers.start(o.spec("oscar", ""));
   assert.notEqual(s2.password, s.password);
   assert.notEqual(s2.pid, s.pid);
-  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(p.configFile, "utf8"))), ["$schema", "autoupdate", "share", "lsp", "formatter"], "a hand change is replaced; no model when none is set");
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(p.configFile, "utf8"))), ["$schema", "autoupdate", "share", "lsp", "formatter", "instructions", "skills", "mcp", "experimental"], "a hand change is replaced; no model when none is set");
   delete process.env.SOME_OFFICE_SECRET;
 });
 

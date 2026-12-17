@@ -26,7 +26,7 @@ import { checkSocket, cleanSocket, linkOf, makeRunDir, pidFileOf } from "./codex
 import { realProcs, type Procs } from "../engine/proc.ts";
 import { attachViewer, LAST_OUT_CHARS, newScreen, type Pty, type Shown, type TerminalViews, type Viewer } from "./pty-view.ts";
 import { STARTER_DIR } from "../skills.ts";
-import type { LooseEvent, Runtime, RuntimeEvent, SessionSpec, TurnOutcome, TurnRequest } from "./types.ts";
+import { runTool, toolList, type LooseEvent, type Runtime, type RuntimeEvent, type SessionSpec, type TurnOutcome, type TurnRequest } from "./types.ts";
 
 const CLIENT = path.join(path.dirname(fileURLToPath(import.meta.url)), "bridge-client.mjs");
 
@@ -962,24 +962,8 @@ export class CodexRuntime implements Runtime {
         const signal = AbortSignal.any([req.signal, gone.signal, ...(live.ends ? [live.ends.signal] : [])]);
         return reply(200, { output: await this.onHook(req, body, signal) });
       }
-      if (q.url === "/tools") {
-        return reply(200, {
-          tools: req.tools.map((t) => ({
-            name: t.name, description: t.description,
-            inputSchema: {
-              type: "object",
-              properties: Object.fromEntries(Object.entries(t.params).map(([k, p]) => [k, { type: p.type, description: p.description, ...(p.enum ? { enum: p.enum } : {}) }])),
-              required: Object.entries(t.params).filter(([, p]) => !p.optional).map(([k]) => k),
-            },
-          })),
-        });
-      }
-      if (q.url === "/tool") {
-        const tool = req.tools.find((t) => t.name === body.name);
-        if (!tool) return reply(200, { text: `No such office tool: ${body.name}`, isError: true });
-        try { return reply(200, await tool.run(body.args ?? {})); }
-        catch (e) { return reply(200, { text: `The office tool failed: ${String((e as Error)?.message ?? e)}`, isError: true }); }
-      }
+      if (q.url === "/tools") return reply(200, { tools: toolList(req.tools) });
+      if (q.url === "/tool") return reply(200, await runTool(req.tools, body.name, body.args ?? {}));
       reply(404, { error: "no such route" });
     } catch (e) {
       reply(400, { error: String((e as Error)?.message ?? e) });

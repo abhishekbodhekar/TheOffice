@@ -28,6 +28,12 @@ export interface ServerSpec {
   employeeId: string; cwd: string; configDir: string; model: string;
   /** More for the server's environment: the way back to the office for its guard. OpenCode's own settings win. */
   env?: Record<string, string>;
+  /** The employee's standing text, written to its standing file. */
+  standing?: string;
+  /** The owner's outside tool servers for this employee, in Claude Code's form. */
+  servers?: Record<string, Record<string, unknown>>;
+  /** Skills switched off for this employee. */
+  skillsOff?: string[];
 }
 
 export interface ServersOptions {
@@ -145,7 +151,8 @@ export class OpenCodeServers {
     const p = opencodePaths(home, id);
     makeHome(p);
     await this.pluginOnce(p.pluginDir, id);
-    writeConfig(p.configFile, spec.model);
+    // The owner's own skills are in the data folder, beside claude-home.
+    writeConfig(p, { model: spec.model, cwd: spec.cwd, servers: spec.servers ?? {}, skillsOff: spec.skillsOff ?? [], ownSkills: path.join(path.dirname(spec.configDir), "skills") }, spec.standing ?? "");
     writeGuard(p);
     await this.endLeftover(p.pidFile);
     if (this.closed) throw new Error("the office is stopping");

@@ -29,6 +29,22 @@
 // Every tool call that ran appends one JSON line to <home>/fake-tools.log: its tool, args and session; a call a
 // plugin refused, the same with `blocked`: the message.
 //
+// The settings file (OPENCODE_CONFIG), as 1.19.6 reads it:
+//   mcp          each enabled local server is started when the first prompt's tools are wanted, in the folder, with
+//                the server's environment and the entry's `environment` laid over it; spoken to over stdio
+//                (initialize, tools/list, tools/call). Its tools are offered as <server>_<tool>. A remote one is
+//                not connected here. One line per server to <home>/fake-mcp.log: its name, type, whether it
+//                connected, its tools, and, of the variables a tool server must not get, the length each had in
+//                its environment (0: blank or absent).
+//   skills.paths every SKILL.md under each folder, by the name in its first lines, beside the built-in
+//                customize-opencode; also ~/.claude/skills (unless OPENCODE_DISABLE_CLAUDE_CODE), ~/.agents/skills
+//                and the folder's .claude/skills and .agents/skills (unless OPENCODE_DISABLE_EXTERNAL_SKILLS). Two
+//                of one name: the later one. A skill the permission rules deny is not offered.
+//   instructions each file's text; also ~/.claude/CLAUDE.md unless OPENCODE_DISABLE_CLAUDE_CODE.
+// Each prompt appends one line to <home>/fake-system.log: the session, the skills offered, the instruction files
+// with their text, and the tool servers' tools offered. A `skill` call ({name}) answers the skill's text when it
+// is offered, else fails.
+//
 // A turn is driven by words in the prompt:
 //   RUN: <command>   a bash tool call, completed with "ran <command>" (nothing is run); then a second model step
 //   TOOL: <name> <json args>         a tool call run for real: bash (bash -c, in `workdir` if given), write, edit,
@@ -56,9 +72,10 @@
 //   COMPACTED        a session.compacted event before the answer
 // The answer is "fake answer: <the line after ANSWER:, else the prompt's first line>".
 // Each model step reports input 100, output 7, reasoning 3, cache read 40, write 5, total 155, cost 0.0123.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -203,6 +220,123 @@ async function loadPlugins() {
   return hooks;
 }
 
+// --- the settings file: tool servers, skills, instructions ---
+let config = {};
+try { config = JSON.parse(fs.readFileSync(env.OPENCODE_CONFIG ?? "", "utf8")); } catch { /* none */ }
+const on = (k) => env[k] === "1" || env[k] === "true";
+const mcpSafe = (s) => String(s).replace(/[^a-zA-Z0-9_-]/g, "_");
+/** The variables of the server a tool server must not get, and the way back to the office. */
+const WATCHED = ["OPENCODE_SERVER_PASSWORD", "OPENCODE_CONFIG", "OPENCODE_DB", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "OFFICE_BRIDGE_URL", "OFFICE_BRIDGE_KEY", "OFFICE_EMPLOYEE"];
+const mcpTools = new Map(); // the name the model sees -> {name, rpc}
+const mcpChildren = [];
+process.on("exit", () => { for (const c of mcpChildren) { try { c.kill("SIGKILL"); } catch { /* gone */ } } });
+
+/** A JSON-RPC connection over a child's stdin and stdout, one message a line (MCP's stdio). */
+function jsonRpc(child) {
+  let next = 0;
+  let buf = "";
+  const pending = new Map();
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (d) => {
+    buf += d;
+    for (let nl = buf.indexOf("\n"); nl >= 0; nl = buf.indexOf("\n")) {
+      const line = buf.slice(0, nl);
+      buf = buf.slice(nl + 1);
+      let m;
+      try { m = JSON.parse(line); } catch { continue; }
+      const p = pending.get(m.id);
+      if (!p) continue;
+      pending.delete(m.id);
+      if (m.error) p.reject(new Error(m.error.message)); else p.resolve(m.result);
+    }
+  });
+  const gone = (why) => { for (const p of pending.values()) p.reject(new Error(why)); pending.clear(); };
+  child.on("exit", () => gone("the tool server ended"));
+  child.on("error", (e) => gone(`the tool server did not start: ${e.message}`)); // no such program: no exit comes
+  let dead = false;
+  child.on("exit", () => { dead = true; });
+  child.on("error", () => { dead = true; });
+  const send = (msg) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...msg })}\n`);
+  return {
+    call: (method, params, ms = 60_000) => new Promise((resolve, reject) => {
+      if (dead) return reject(new Error("the tool server is not running"));
+      const rid = ++next;
+      pending.set(rid, { resolve, reject });
+      send({ id: rid, method, params });
+      setTimeout(() => { if (pending.delete(rid)) reject(new Error(`${method} timed out`)); }, ms).unref();
+    }),
+    notify: (method, params) => send({ method, params }),
+  };
+}
+
+let serversUp = null;
+const mcpReady = () => (serversUp ??= startServers());
+async function startServers() {
+  const log = (o) => fs.appendFileSync(path.join(home, "fake-mcp.log"), `${JSON.stringify(o)}\n`);
+  for (const [name, entry] of Object.entries(config.mcp ?? {})) {
+    if (entry?.enabled === false || entry?.type !== "local") { log({ server: name, type: entry?.type, connected: false }); continue; }
+    const childEnv = { ...process.env, ...(entry.environment ?? {}) };
+    const lengths = Object.fromEntries(WATCHED.map((k) => [k, String(childEnv[k] ?? "").length]));
+    const [cmd, ...args] = entry.command;
+    const kid = spawn(cmd, args, { cwd: process.cwd(), env: childEnv, stdio: ["pipe", "pipe", "ignore"] });
+    mcpChildren.push(kid);
+    kid.stdin.on("error", () => {}); // a server that ended at once: its call fails below
+    const rpc = jsonRpc(kid);
+    try {
+      await rpc.call("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "fake-opencode", version: "1" } }, 15_000);
+      rpc.notify("notifications/initialized");
+      const listed = (await rpc.call("tools/list", {}, 15_000))?.tools ?? [];
+      for (const t of listed) mcpTools.set(`${mcpSafe(name)}_${mcpSafe(t.name)}`, { name: t.name, rpc });
+      log({ server: name, type: "local", connected: true, tools: listed.map((t) => t.name), env: lengths });
+    } catch (e) {
+      log({ server: name, type: "local", connected: false, error: String(e?.message ?? e), env: lengths });
+      kid.kill();
+    }
+  }
+}
+
+const SKILL_FILE = "SKILL.md";
+function skillFiles(root) {
+  const out = [];
+  const walk = (d) => {
+    let ents;
+    try { ents = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const e of ents.sort((a, b) => a.name.localeCompare(b.name))) {
+      const f = path.join(d, e.name);
+      if (e.isDirectory()) walk(f); else if (e.name === SKILL_FILE) out.push(f);
+    }
+  };
+  walk(root);
+  return out;
+}
+const skillName = (text) => {
+  const head = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? "";
+  return /^name:[ \t]*(.+)$/m.exec(head)?.[1].trim().replace(/^(["'])(.*)\1$/, "$2") ?? null;
+};
+/** The skills offered to the model: name -> where its SKILL.md is (the built-in one has none). */
+function skills() {
+  const found = new Map([["customize-opencode", null]]);
+  const roots = [];
+  if (!on("OPENCODE_DISABLE_EXTERNAL_SKILLS")) {
+    const dirs = [...(on("OPENCODE_DISABLE_CLAUDE_CODE") ? [] : [".claude"]), ".agents"];
+    for (const d of dirs) roots.push(path.join(os.homedir(), d, "skills"));
+    for (const d of dirs) roots.push(path.join(process.cwd(), d, "skills"));
+  }
+  for (const p of config.skills?.paths ?? []) roots.push(path.resolve(process.cwd(), p.startsWith("~/") ? path.join(os.homedir(), p.slice(2)) : p));
+  for (const r of roots) {
+    for (const f of skillFiles(r)) {
+      const n = skillName(fs.readFileSync(f, "utf8"));
+      if (n) found.set(n, f);
+    }
+  }
+  return new Map([...found].filter(([n]) => evaluate("skill", n) !== "deny"));
+}
+function instructions() {
+  const files = [...(config.instructions ?? [])];
+  if (!on("OPENCODE_DISABLE_CLAUDE_CODE")) files.push(path.join(os.homedir(), ".claude", "CLAUDE.md"));
+  return files.flatMap((f) => { try { return [{ file: f, text: fs.readFileSync(path.resolve(process.cwd(), f), "utf8") }]; } catch { return []; } });
+}
+
 /** Every plugin's check before a tool call: the first throw's message, or null when all let it run. */
 async function before(tool, sessionID, callID, args) {
   for (const h of await plugins()) {
@@ -252,8 +386,18 @@ async function runTool(tool, args, sessionID, callID) {
         flush();
         return { output: `Success. Updated the following files:\n${done.join("\n")}` };
       }
-      default:
-        return { output: `called ${tool}` };
+      case "skill": {
+        const where = skills().get(String(args.name ?? ""));
+        if (where === undefined) return { error: `Skill "${args.name}" not found` };
+        return { output: where ? fs.readFileSync(where, "utf8") : "the built-in skill" };
+      }
+      default: {
+        const mcp = mcpTools.get(tool);
+        if (!mcp) return { output: `called ${tool}` };
+        const r = await mcp.rpc.call("tools/call", { name: mcp.name, arguments: args }, config.experimental?.mcp_timeout ?? 60_000);
+        const text = (r?.content ?? []).map((c) => (c?.type === "text" ? c.text : `[${c?.type}]`)).join("\n");
+        return r?.isError ? { error: text } : { output: text };
+      }
     }
   } catch (e) {
     return { error: String(e?.message ?? e) };
@@ -314,7 +458,7 @@ async function permit(tool, args, sessionID, callID, messageID) {
     checks.push({ permission: "external_directory", patterns: [`${dir}/*`], always: [`${dir}/*`], metadata: { filepath: target, parentDir: dir } });
   }
   const permission = PERMISSION_OF[tool] ?? tool;
-  const pattern = tool === "bash" ? String(args.command ?? "") : permission === "edit" && target ? path.relative(cwd, target) : target ?? "*";
+  const pattern = tool === "bash" ? String(args.command ?? "") : tool === "skill" ? String(args.name ?? "") : permission === "edit" && target ? path.relative(cwd, target) : target ?? "*";
   checks.push({
     permission, patterns: [pattern], always: [tool === "bash" ? `${pattern.split(" ")[0]} *` : "*"],
     metadata: tool === "bash" ? { command: args.command } : permission === "edit" ? { filepath: target } : {},
@@ -371,6 +515,8 @@ async function turn(sessionID, body) {
   abortAsked.delete(sessionID); // an abort from before this prompt is not for it
   ended.delete(sessionID);
   const text = (body.parts ?? []).filter((p) => p.type === "text").map((p) => p.text).join("\n");
+  await mcpReady(); // the tool servers are started when a turn's tools are first wanted
+  fs.appendFileSync(path.join(home, "fake-system.log"), `${JSON.stringify({ sessionID, skills: [...skills().keys()].sort(), instructions: instructions(), tools: [...mcpTools.keys()].sort() })}\n`);
   if (/\bOTHER-REJECTS\b/.test(text)) otherRejects.add(sessionID); else otherRejects.delete(sessionID);
   // A quiet session from before this prompt, as a terminal's last turn would leave on the stream.
   if (/\bSTALE\b/.test(text)) { idle(sessionID); await sleep(20); }

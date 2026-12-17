@@ -102,13 +102,16 @@ async function turn(o: ReturnType<typeof office>, id: string, text: string, deci
 const tool = (name: string, args: Record<string, unknown>) => `TOOL: ${name} ${JSON.stringify(args)}`;
 
 test("the levels as OpenCode's own rules: all runs everything, auto asks only for leaving the working copy and loops, ask lets through what a Claude employee runs unasked", () => {
-  assert.deepEqual(opencodePermission("all", ["/own"], ["files"]), { "*": "allow", question: "deny" });
+  // Skills: every one runs but OpenCode's own (step 6 adds the ones switched off for the employee).
+  const skill = { "*": "allow", "customize-opencode": "deny" };
+  assert.deepEqual(opencodePermission("all", ["/own"], ["files"]), { "*": "allow", skill, question: "deny" });
   assert.deepEqual(opencodePermission("auto", ["/own", "/also"], []), {
-    "*": "allow", external_directory: { "*": "ask", "/own/*": "allow", "/also/*": "allow" }, doom_loop: "ask", question: "deny",
+    "*": "allow", external_directory: { "*": "ask", "/own/*": "allow", "/also/*": "allow" }, doom_loop: "ask", skill, question: "deny",
   });
   const ask = opencodePermission("ask", [], ["files", "my.tools"]);
   assert.equal(ask["*"], "ask");
-  for (const k of ["read", "glob", "grep", "list", "edit", "todowrite", "todoread", "skill", "external_directory", "office_*", "files_*", "my_tools_*"]) assert.equal(ask[k], "allow", k);
+  for (const k of ["read", "glob", "grep", "list", "edit", "todowrite", "todoread", "external_directory", "office_*", "files_*", "my_tools_*"]) assert.equal(ask[k], "allow", k);
+  assert.deepEqual(ask.skill, skill);
   for (const k of ["bash", "webfetch", "websearch", "task"]) assert.equal(ask[k], undefined, `${k} is asked`);
   assert.equal(ask.question, "deny");
   assert.equal(Object.keys(ask).at(-1), "question", "the question rule comes last, so it wins");

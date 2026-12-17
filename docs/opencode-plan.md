@@ -1,7 +1,8 @@
 # OpenCode employees: analysis and plan
 
-Status: steps 0 (the trial) to 4 (the boundary plugin) done; step 5 (the levels) built, and with it OpenCode
-switched on in the running office. Until step 6 an OpenCode employee has no office tools and no standing text. Owner asked 17 Dec: "start building opencode integration; plan the work, with a
+Status: steps 0 (the trial) to 5 (the levels) done, and with step 5 OpenCode is switched on in the running office;
+step 6 (the office's tools, skills and standing text) built. Hiring an OpenCode employee is from the command line
+only until the pages (step 8). Owner asked 17 Dec: "start building opencode integration; plan the work, with a
 detailed analysis of the OpenCode agent and how it can be integrated into the office." Michael accepted the plan
 on 17 Dec with conditions (m-mxr8a9naaa9e2e), written into step 0, the known limits and steps 4 and 5 below.
 **Step 0, the trial, was run on 17 Dec on the owner's install: `docs/opencode-trial.md`.** Its answers are written
@@ -473,6 +474,50 @@ Each step is its own commit on my branch, reviewed by Michael before the next. T
    the standing file, restart on change. *Done when* tests show an office tool call, a skill switched off, and
    the standing text in the config. Also tried for real, as the trial could not (Michael's condition on step 0):
    apply_patch on a real `gpt-` model, and an MCP server's environment (the server password must not be in it).
+
+   **Built 17 Dec:** `officeConfig` in `src/runtime/opencode-home.ts` writes them into the employee's settings file
+   at every server start; `test/opencode-tools.test.ts`. Notes:
+   - **The office's tools** are a local tool server, `office`: the bridge client (`bridge-client.mjs mcp`) run by
+     the office's own node, which reaches the runtime's `/tools` and `/tool` with the server start's key (the same
+     routes and code as Codex's, now shared: `toolList` and `runTool` in `src/runtime/types.ts`). The address, the
+     employee and the key come from the server's environment; none is written into the file.
+   - **Each tool server gets the server's whole environment, with its entry's `environment` laid over it** (1.19.6,
+     read in its source and seen on the real one). So every entry blanks the password, `OPENCODE_CONFIG`,
+     `OPENCODE_DB` and the `XDG_*` folders; an outside server's blanks the way back to the office too. The owner's own
+     variables for a server are kept, and may set its folders.
+   - **Outside tool servers** in OpenCode's form: a command is `local`, an address is `remote` with `oauth: false`
+     (the office has no browser to finish an OAuth login; keys come as headers). The name `office` is the office's.
+   - **A tool server's call may take an hour** (`experimental.mcp_timeout`), as Codex's office tools may: without it
+     the MCP library ends any call at 60 s, which a question to the owner through `ask_owner` would pass. Seen on the
+     real 1.19.6: a 65 s call ran with it, and without it failed with "MCP error -32001: Request timed out".
+   - **Skills**: `skills.paths` lists each skill's own folder, once: the starters no skill of the owner's replaces,
+     then the owner's own. OpenCode reads skills all at once and keeps whichever of two with one name it read last,
+     so listing whole folders would let a replaced starter win by chance. The ones switched off for the employee are
+     not listed and are refused by name in `OPENCODE_PERMISSION` at every level, and so is OpenCode's own
+     `customize-opencode` (it teaches editing OpenCode's settings, which are the office's): a refused skill is not
+     offered at all.
+   - `OPENCODE_DISABLE_CLAUDE_CODE` and `OPENCODE_DISABLE_EXTERNAL_SKILLS`: the owner's `~/.claude` (its `CLAUDE.md`
+     and skills), `~/.agents/skills` and a project's `.claude` or `.agents` skills are not read. An employee has the
+     office's skills only, as a Claude employee does.
+   - **Standing text**: `opencode-home/employees/<id>/standing.md` (0600), written in full at every start, then the
+     working copy's `AGENTS.md`, or its `CLAUDE.md` when it has none, in `instructions`.
+   - **Restart on change**: nothing to do while a server lives for one turn; it comes with the kept server (step 7).
+   - **Checked on the real 1.19.6** (stub model, a scratch office through the office's own Engine, runtime, server
+     host and boundary), at "ask":
+     - `office_send_message` delivered a mail to a colleague, with no question;
+     - an outside tool server answered, with the variable the owner gave it; in its environment the password, the
+       settings file, the database, the `XDG_*` folders and the way back to the office were blank, while the
+       employee's name was there (so the server's environment did reach it);
+     - the model's request held the standing text, the house rules, `AGENTS.md` and the owner's own skill; neither
+       `customize-opencode` nor the skill switched off was offered, and the skill switched off was refused;
+     - the question tool was not offered; no error or warning in the server's log; both files 0600.
+   - **Not checked: apply_patch on a real `gpt-` model.** It needs the owner's login in `opencode-home`, which no
+     employee may reach. Moved to the live check with the owner (step 10). The stub's `gpt-` model showed
+     apply_patch's files judged by the boundary in step 4.
+   - **The office's own tool server's environment** was not read on the real 1.19.6; it uses the same `environment`
+     mechanism the outside server showed working, and the stand-in shows both.
+   - For step 9: the record names an outside tool server's call `<server>_<tool>` (Codex's record says
+     `mcp__<server>__<tool>`); the office's own calls are already `mcp__office__<tool>`.
 7. **Terminal.** The kept server, `opencode attach` in the pty, typed turns, questions answered in the TUI,
    restart rules. *Done when* tests with the stand-in cover a typed turn, then mail, and a question answered on
    either side.
@@ -481,7 +526,8 @@ Each step is its own commit on my branch, reviewed by Michael before the next. T
 9. **Record, backups, boundary list, docs.** Transcript view, database backups, the boundary additions,
    `docs/opencode.md` written like `docs/codex.md`.
 10. **Live check with the owner.** One OpenCode employee does a real job: mail, a file edit, a skill, a refused
-    write into a colleague's folder, a question at "ask", the terminal. Close every "not yet seen".
+    write into a colleague's folder, a question at "ask", the terminal. Close every "not yet seen". Also apply_patch
+    on a real `gpt-` model, if the owner's login offers one (moved here from step 6).
 
 Out of scope for now: the OpenCode desktop/web app, `opencode web`, sharing, OpenCode's own
 GitHub/GitLab agents, ACP, Claude Pro/Max through plugins, and one server for many employees.

@@ -11,6 +11,9 @@
 // leave to "ask" comes as permission.asked, and the office answers it as it answers a Claude employee's question
 // (askPermission: the boundary, the everyday commands, what the owner allowed for good, then the owner), with a
 // message on every no so the turn goes on. A call the owner already allowed in the guard is not asked again.
+// Tools, skills, standing text (step 6): the employee's settings file, written at each server start, lists the
+// office's tool server (the bridge client, which reaches this runtime's /tools and /tool), the owner's outside tool
+// servers, the office's skills less the ones switched off, and the standing text with the project's AGENTS.md.
 import crypto from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -18,7 +21,7 @@ import path from "node:path";
 import { patchFiles } from "./codex.ts";
 import { authHeader, bodyText, ocRequest, OpenCodeServers, type OpenCodeServer } from "./opencode-server.ts";
 import { mcpSafe, opencodeHomeOf, opencodeModel, opencodePermission } from "./opencode-home.ts";
-import { ANSWERED_IN_TERMINAL, type LooseEvent, type Runtime, type RuntimeEvent, type TurnOutcome, type TurnRequest } from "./types.ts";
+import { ANSWERED_IN_TERMINAL, runTool, toolList, type LooseEvent, type Runtime, type RuntimeEvent, type TurnOutcome, type TurnRequest } from "./types.ts";
 
 /** How long a cut turn may go on after OpenCode was asked to stop it, before its server is stopped. */
 const CUT_GRACE_MS = 5_000;
@@ -384,6 +387,9 @@ export class OpenCodeRuntime implements Runtime {
         s.on("close", () => { if (!s.writableEnded) gone.abort(); });
         return reply(200, await this.onHook(live, body ?? {}, AbortSignal.any([live.req.signal, gone.signal])));
       }
+      // The office's tool server inside OpenCode (bridge-client.mjs mcp): the turn's office tools.
+      if (q.url === "/tools") return reply(200, { tools: toolList(live.req.tools) });
+      if (q.url === "/tool") return reply(200, await runTool(live.req.tools, body?.name, body?.args ?? {}));
       reply(404, { error: "no such route" });
     } catch (e) {
       reply(400, { error: String((e as Error)?.message ?? e) });
@@ -477,7 +483,7 @@ export class OpenCodeRuntime implements Runtime {
     const env = {
       OFFICE_BRIDGE_URL: url, OFFICE_BRIDGE_KEY: live.key,
       // The level, as OpenCode's own rules; merged over every other setting. The employee's own folder is not "outside".
-      OPENCODE_PERMISSION: JSON.stringify(opencodePermission(req.permissions, req.extraDirs, Object.keys(req.servers))),
+      OPENCODE_PERMISSION: JSON.stringify(opencodePermission(req.permissions, req.extraDirs, Object.keys(req.servers), req.skillsOff)),
     };
     try {
       return await this.turn(req, emit, out, home, env, live);
@@ -489,7 +495,10 @@ export class OpenCodeRuntime implements Runtime {
   private async turn(req: TurnRequest, emit: (e: RuntimeEvent) => void, out: TurnOutcome, home: string, env: Record<string, string>, live: Live): Promise<TurnOutcome> {
     let server: OpenCodeServer;
     try {
-      server = await this.servers.start({ employeeId: req.employeeId, cwd: req.cwd, configDir: req.configDir, model: req.model, env });
+      server = await this.servers.start({
+        employeeId: req.employeeId, cwd: req.cwd, configDir: req.configDir, model: req.model, env,
+        standing: req.standing, servers: req.servers, skillsOff: req.skillsOff,
+      });
     } catch (e) {
       out.error = `OpenCode could not be started: ${String((e as Error)?.message ?? e).slice(0, 600)}`;
       return out;

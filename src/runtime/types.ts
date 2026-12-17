@@ -52,6 +52,26 @@ export interface OfficeTool {
 
 export const toolId = (name: string) => `mcp__office__${name}`;
 
+/** The office's tools as a tool server lists them (MCP tools/list), for the bridge client inside Codex and OpenCode. */
+export function toolList(tools: OfficeTool[]): { name: string; description: string; inputSchema: Record<string, unknown> }[] {
+  return tools.map((t) => ({
+    name: t.name, description: t.description,
+    inputSchema: {
+      type: "object",
+      properties: Object.fromEntries(Object.entries(t.params).map(([k, p]) => [k, { type: p.type, description: p.description, ...(p.enum ? { enum: p.enum } : {}) }])),
+      required: Object.entries(t.params).filter(([, p]) => !p.optional).map(([k]) => k),
+    },
+  }));
+}
+
+/** One call of an office tool through the bridge client: its answer, or the reason it could not run. */
+export async function runTool(tools: OfficeTool[], name: unknown, args: unknown): Promise<{ text: string; isError?: boolean }> {
+  const tool = tools.find((t) => t.name === name);
+  if (!tool) return { text: `No such office tool: ${String(name)}`, isError: true };
+  try { return await tool.run(args && typeof args === "object" && !Array.isArray(args) ? (args as Record<string, unknown>) : {}); }
+  catch (e) { return { text: `The office tool failed: ${String((e as Error)?.message ?? e)}`, isError: true }; }
+}
+
 export type RuntimeEvent =
   | { type: "session"; sessionId: string; model: string; login: string }
   | { type: "spawned"; pid: number }
