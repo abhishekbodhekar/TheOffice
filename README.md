@@ -135,7 +135,8 @@ again. Either way it keeps the data folder and the saved login, and does not ask
 
 More in `docs/install.md`: backups, moving to another machine, and what to do before you put
 the office on the internet. Employees on OpenAI's Codex (chosen at hire, on the Team page or with
-`office hire --engine codex`): `docs/codex.md`.
+`office hire --engine codex`): `docs/codex.md`. Employees on OpenCode, on the office's own OpenCode
+login (`office hire --engine opencode`): `docs/opencode.md`.
 
 ## Versions
 

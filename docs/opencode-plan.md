@@ -1,7 +1,7 @@
 # OpenCode employees: analysis and plan
 
-Status: steps 0 (the trial) to 7 (the terminal) done, and with step 5 OpenCode is switched on in the running office;
-step 8 (the pages) built: Settings shows the office's OpenCode, and the hire form offers it. Owner asked 17 Dec: "start building opencode integration; plan the work, with a
+Status: steps 0 (the trial) to 8 (the pages) done, and with step 5 OpenCode is switched on in the running office;
+step 9 (record, backups, docs) built. How OpenCode employees work, for the owner: `docs/opencode.md`. Owner asked 17 Dec: "start building opencode integration; plan the work, with a
 detailed analysis of the OpenCode agent and how it can be integrated into the office." Michael accepted the plan
 on 17 Dec with conditions (m-mxr8a9naaa9e2e), written into step 0, the known limits and steps 4 and 5 below.
 **Step 0, the trial, was run on 17 Dec on the owner's install: `docs/opencode-trial.md`.** Its answers are written
@@ -585,7 +585,21 @@ Each step is its own commit on my branch, reviewed by Michael before the next. T
      states, hire, edit, the list, phone width); the real 1.19.6 in a pty (wheel, older wheel reports, PageUp); the
      Terminal tab in a browser given the real app's screen copy (wheel up and down, finger drag).
 9. **Record, backups, boundary list, docs.** Transcript view, database backups, the boundary additions,
-   `docs/opencode.md` written like `docs/codex.md`.
+   `docs/opencode.md` written like `docs/codex.md`. *Built 17 Dec:*
+   - **The record view needs no OpenCode reading**: it shows the office's own record (`employees/<id>/events/`), which
+     holds every office turn and every turn typed in the terminal app, as for Codex. An outside tool server's call is
+     recorded `mcp__<server>__<tool>`, as Claude's record has it.
+   - **Backups**: each employee's `opencode-home/db/<id>.db`, copied with SQLite's `VACUUM INTO` (read-only, a
+     separate node, so the server never loads Node's experimental SQLite), staged in `opencode-db/` and removed after;
+     a restore moves the copies back. **OpenCode's database also has sign-in tables** (`account` and `control_account`
+     with access and refresh tokens, `credential`, `account_state`, `session_share` with its secret): they are emptied
+     in the copy with secure delete and a vacuum. Seen on the real 1.19.6: a backup taken while the kept server held
+     the database open (WAL) restored with its session, messages and parts.
+   - **A cleared session's `last-session.md`** lists the office's record files for an OpenCode employee (OpenCode's
+     own copy is in `opencode-home`, which employees do not open); the restore's check counts the database as the
+     transcript.
+   - **The boundary list** was already in force from steps 2 and 4 (`opencode-home` refused, the owner's folders a
+     question, the server's variables and `/proc` environments refused) and is written down in `docs/opencode.md`.
 10. **Live check with the owner.** One OpenCode employee does a real job: mail, a file edit, a skill, a refused
     write into a colleague's folder, a question at "ask", the terminal. Close every "not yet seen". Also apply_patch
     on a real `gpt-` model, if the owner's login offers one (moved here from step 6).
