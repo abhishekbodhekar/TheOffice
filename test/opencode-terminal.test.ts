@@ -198,6 +198,33 @@ test("a question answered by the office (the everyday rules or the owner) reache
   await o.rt.close();
 });
 
+test("a question in a typed turn answered in the terminal app first: the office's copy is closed and it sends no answer of its own", async () => {
+  const o = office();
+  let reason: unknown = null;
+  let asked = 0;
+  const s = o.spec("oscar", {
+    permissions: "ask",
+    // The owner never answers on the Asks page: the question waits until it is closed.
+    askPermission: (tool, _input, signal) => new Promise((resolve) => {
+      if (tool !== "Bash") return resolve({ allow: true });
+      asked++;
+      signal.addEventListener("abort", () => { reason = signal.reason; resolve({ allow: false, message: "closed" }); }, { once: true });
+    }),
+  });
+  await kept(o, s);
+  o.rt.input("oscar", "Typed.\\nASK\r");
+  await until(() => asked === 1, 10_000, "the typed turn's question did not reach the office");
+  o.rt.input("oscar", "ALLOW\r");
+  await until(() => reason !== null, 5_000, "the office's copy of the question was not closed");
+  assert.equal(reason, ANSWERED_IN_TERMINAL, "closed as answered in the terminal");
+  await until(() => o.of("oscar").some((e) => e.type === "idle"), 10_000, "the typed turn did not end");
+  await until(() => o.views().some((v) => v.reply === "once"), 5_000, "the terminal app's answer was not the one taken");
+  await wait(200);
+  assert.ok(!lines(o.home, "fake-replies.log").some((r) => r.permission && r.reply === "reject"), "the office sent no answer of its own after it");
+  await o.rt.close();
+  nothingLeft(o);
+});
+
 test("settings: a new level starts the kept server again once it is idle; a new standing text does not, and reaches the next turn", async () => {
   const o = office();
   const s = o.spec("meredith");
