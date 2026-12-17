@@ -109,7 +109,10 @@ export class Store {
   /** OpenCode's folder for the office: its login, the OpenCode employees' settings, databases and logs. */
   opencodeHome(): string { return this.p("opencode-home"); }
   transcript(id: string, sessionId: string): string {
-    if (this.employee(id)?.engine === "codex") return this.codexTranscript(sessionId);
+    const engine = this.employee(id)?.engine;
+    if (engine === "codex") return this.codexTranscript(sessionId);
+    // OpenCode keeps every session of an employee in one database (opencode-home/db/<id>.db, as the runtime names it).
+    if (engine === "opencode") return path.join(this.opencodeHome(), "db", `${id}.db`);
     return this.p("claude-home", "projects", id, `${sessionId}.jsonl`);
   }
   /** Codex keeps a conversation in codex-home/sessions/<year>/<month>/<day>/rollout-<time>-<thread id>.jsonl.
@@ -497,6 +500,8 @@ export class Store {
   }
 
   // ---- conversation record ----
+  /** The office's own record of one of an employee's sessions: every turn it saw, whatever the engine. */
+  recordPath(id: string, sessionId: string): string { return this.recordFile(id, sessionId); }
   private recordFile(id: string, sessionId: string | null): string {
     return path.join(this.employeeDir(id), "events", `${sessionId ?? NEW_SESSION}.jsonl`);
   }

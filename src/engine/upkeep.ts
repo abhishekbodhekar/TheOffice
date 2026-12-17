@@ -140,9 +140,28 @@ const MAX_SUMMARY_CHARS = 200_000;
  * It holds the ended session's newest compact summary, if it was ever compacted, and where the transcripts are.
  */
 export function writeLastSession(store: Store, id: string, sessionId: string, earlier: string[]): void {
-  const summary = lastCompactSummary(store.transcript(id, sessionId));
   const all = [sessionId, ...[...earlier].reverse()].filter((s, i, a) => a.indexOf(s) === i).slice(0, 10);
-  const text = [
+  // OpenCode keeps its conversations in a database in the office's OpenCode folder, which employees do not open: an
+  // OpenCode employee is pointed at the office's own record of its sessions instead.
+  const opencode = store.employee(id)?.engine === "opencode";
+  const text = opencode ? [
+    "# Last session",
+    "",
+    `Written by The Office when session ${sessionId} was cleared, at ${nowIso()}. Your handoff.md is the record of your work; open this only when it is not enough.`,
+    "",
+    "## The office's record of your sessions, newest first",
+    "",
+    "Every line is one step of the conversation as the office saw it (your words, your tool calls and their results), as JSON. Search them (Grep) for a word, never read one whole. OpenCode's own copy is in the office's OpenCode folder, which is not for employees.",
+    "",
+    ...all.map((s) => `- ${store.recordPath(id, s)}`),
+    "",
+  ].join("\n") : lastSessionText(store, id, sessionId, all);
+  writeAtomic(path.join(store.employeeDir(id), "last-session.md"), text);
+}
+
+function lastSessionText(store: Store, id: string, sessionId: string, all: string[]): string {
+  const summary = lastCompactSummary(store.transcript(id, sessionId));
+  return [
     "# Last session",
     "",
     `Written by The Office when session ${sessionId} was cleared, at ${nowIso()}. Your handoff.md is the record of your work; open this only when it is not enough.`,
@@ -160,7 +179,6 @@ export function writeLastSession(store: Store, id: string, sessionId: string, ea
       : "That session was never compacted, so Claude Code wrote no summary of it. The transcript above has everything.",
     "",
   ].join("\n");
-  writeAtomic(path.join(store.employeeDir(id), "last-session.md"), text);
 }
 
 /** Trim the notes of everyone who is not in a turn. */

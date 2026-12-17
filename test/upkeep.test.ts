@@ -178,3 +178,18 @@ test("a clear leaves last-session.md: the cleared session's compact summary and 
   const listed = again.split("\n").filter((l) => l.startsWith("- ")).map((l) => path.basename(l, ".jsonl"));
   assert.deepEqual(listed, ["sess-new", "old-11", "old-10", "old-9", "old-8", "old-7", "old-6", "old-5", "old-4", "old-3"]);
 });
+
+test("an OpenCode employee's last-session.md points at the office's own record of its sessions, not OpenCode's database", () => {
+  const { store } = office();
+  const oscar = store.addEmployee({ name: "Oscar", role: "Accountant", engine: "opencode" });
+  // OpenCode keeps all of an employee's sessions in one database: that is its transcript, for a restore's check.
+  assert.equal(store.transcript(oscar.id, "ses_1"), path.join(store.opencodeHome(), "db", `${oscar.id}.db`));
+  store.record(oscar.id, "ses_2", { type: "text", text: "the ledger is balanced", at: "2026-12-17T00:00:00Z" } as never);
+  writeLastSession(store, oscar.id, "ses_2", ["ses_1"]);
+  const text = fs.readFileSync(path.join(store.employeeDir(oscar.id), "last-session.md"), "utf8");
+  const listed = text.split("\n").filter((l) => l.startsWith("- ")).map((l) => l.slice(2));
+  assert.deepEqual(listed, [store.recordPath(oscar.id, "ses_2"), store.recordPath(oscar.id, "ses_1")]);
+  assert.ok(fs.readFileSync(listed[0]!, "utf8").includes("the ledger is balanced"), "a listed record is the real one");
+  assert.ok(!text.includes("opencode-home"), "no path into OpenCode's folder");
+  assert.doesNotMatch(text, /Claude Code/);
+});
