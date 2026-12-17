@@ -177,7 +177,9 @@ Why the HTTP server, not the alternatives:
 - The boundary adds `opencode-home`, `~/.config/opencode` and `~/.local/share/opencode` to the folders no
   employee may touch, as `codex-home` and `.codex` are now. It also adds the new variable names to the words it
   refuses. **This comes in step 4, not step 9**: the config file holds keys from step 6 on, and every employee runs
-  as the same user.
+  as the same user. *(Done before step 2, 17 Dec: the owner's login already sits in `opencode-home`, so the three
+  folders are in the boundary now: `opencode-home` refused, the owner's own two a question, as `.codex` is. Step 4
+  adds the variable names.)*
 - Unattended network work is switched off *(trial, the full list is in the trial doc)*:
   - `OPENCODE_DISABLE_MODELS_FETCH=1` (the built-in models list is used);
   - `lsp: false`, `formatter: false`, `autoupdate: false`, `share: "disabled"`;
@@ -269,7 +271,8 @@ the model empty, the office takes the first entry of `GET /config/providers` `de
 - The record view reads a conversation with `GET /session/:id/message`, or `opencode export <session>` when the
   server is down *(trial: both give the same shapes; export works while the server runs)*.
 - A backup keeps `opencode-home/db/*.db`, copied safely (`VACUUM INTO`, not a raw copy of a live WAL database),
-  and never `auth.json` or the config.
+  and never `auth.json` or the config. *(Until then `opencode-home` is left out of every backup whole, since 17 Dec
+  before step 2.)*
 
 ### Known limits, decided up front
 

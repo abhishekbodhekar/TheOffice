@@ -106,6 +106,8 @@ export class Store {
   claudeHome(): string { return this.p("claude-home"); }
   /** Codex's own folder for the office (CODEX_HOME): its login, settings and conversations. */
   codexHome(): string { return this.p("codex-home"); }
+  /** OpenCode's folder for the office: its login, the OpenCode employees' settings, databases and logs. */
+  opencodeHome(): string { return this.p("opencode-home"); }
   transcript(id: string, sessionId: string): string {
     if (this.employee(id)?.engine === "codex") return this.codexTranscript(sessionId);
     return this.p("claude-home", "projects", id, `${sessionId}.jsonl`);

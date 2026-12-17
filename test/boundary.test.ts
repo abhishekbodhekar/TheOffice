@@ -223,3 +223,20 @@ test("Codex's login and conversations are the office's secrets, for every employ
   assert.equal(boundary(store, emp, "Bash", { command: "cat $CODEX_HOME/auth.json" }).kind, "deny");
   assert.equal(boundary(store, emp, "Bash", { command: "ls" }).kind, "pass");
 });
+
+test("OpenCode's folder is the office's secret for every employee; the owner's own OpenCode folders are a question", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "office-bnd-opencode-"));
+  const store = new Store(root);
+  store.init();
+  const emp = store.addEmployee({ name: "Oscar", role: "Accountant" });
+  const login = path.join(store.opencodeHome(), "data", "opencode", "auth.json");
+  const config = path.join(store.opencodeHome(), "employees", emp.id, "opencode.json");
+  for (const file of [login, config]) {
+    assert.equal(boundary(store, emp, "Read", { file_path: file }).kind, "deny", file);
+    assert.equal(boundary(store, emp, "Bash", { command: `cat ${file}` }).kind, "deny", file);
+    assert.equal(boundary(store, emp, "Write", { file_path: file, content: "x" }).kind, "deny", file);
+  }
+  assert.equal(boundary(store, emp, "Grep", { pattern: "key", path: root }).kind, "deny", "a search over the data folder sweeps over it");
+  for (const own of [path.join(os.homedir(), ".config", "opencode", "opencode.json"), path.join(os.homedir(), ".local", "share", "opencode", "auth.json")])
+    assert.equal(boundary(store, emp, "Read", { file_path: own }).kind, "ask", own);
+});

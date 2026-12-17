@@ -124,6 +124,9 @@ export function listFiles(root: string, rules: SkipRules = NO_RULES): { files: s
     for (const d of fs.readdirSync(path.join(root, rel), { withFileTypes: true })) {
       const r = rel ? `${rel}/${d.name}` : d.name;
       if (!rel && (SKIP_TOP.has(d.name) || d.name === "projects")) continue; // project code is never in a backup
+      // OpenCode's folder holds its login (data/opencode/auth.json), the employees' settings with their keys, caches
+      // and logs: none of it goes in a backup. (Its conversations will, once they are copied safely.)
+      if (!rel && d.name === "opencode-home") continue;
       if (d.name.endsWith(".tmp") && /\.\d+\.[0-9a-f]{8}\.tmp$/.test(d.name)) continue; // a half-written file from a crash
       if (d.name.includes("\n")) { skipped.push(r); continue; }
       // Of Claude Code's own folder only the transcripts are the office's: the rest is per-process and

@@ -420,3 +420,17 @@ test("a reviewer's checkout under review/ is left out of a backup; other things 
   assert.match(left.why, /review checkout/);
   assert.equal(left.bytes, 4010);
 });
+
+test("OpenCode's folder never goes in a backup (its login, settings, caches); of Codex's folder only the conversations", async () => {
+  const store = new Store(path.join(tmp("tool-homes"), "data"));
+  store.init();
+  const put = (rel: string) => { const f = store.p(rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, "x"); };
+  for (const f of ["opencode-home/data/opencode/auth.json", "opencode-home/employees/e1/opencode.json", "opencode-home/db/e1.db",
+    "opencode-home/config/opencode/node_modules/@opencode-ai/plugin/package.json", "opencode-home/logs/e1.log",
+    "codex-home/auth.json", "codex-home/config.toml", "codex-home/sessions/2026/12/17/rollout-1.jsonl"]) put(f);
+  const { manifest } = await backup(store, { pidStarted: () => null });
+  const files = Object.keys(manifest.files);
+  assert.ok(!files.some((f) => f.startsWith("opencode-home")), files.filter((f) => f.startsWith("opencode-home")).join(", "));
+  assert.ok(files.includes("codex-home/sessions/2026/12/17/rollout-1.jsonl"));
+  assert.ok(!files.includes("codex-home/auth.json") && !files.includes("codex-home/config.toml"));
+});

@@ -68,8 +68,9 @@ export function ownDirs(store: Store, emp: Employee): string[] {
 
 /** Folders and files no employee may read or write. */
 function secrets(store: Store): string[] {
-  // codex-home holds the office's ChatGPT login (auth.json) and every Codex employee's conversations.
-  const list = [store.claudeHome(), store.codexHome(), store.p("auth.json"), "/etc/the-office"];
+  // codex-home holds the office's ChatGPT login (auth.json) and every Codex employee's conversations;
+  // opencode-home holds the office's OpenCode login (data/opencode/auth.json) and its employees' settings.
+  const list = [store.claudeHome(), store.codexHome(), store.opencodeHome(), store.p("auth.json"), "/etc/the-office"];
   if (process.env.OFFICE_ENV_FILE) list.push(path.resolve(process.env.OFFICE_ENV_FILE));
   list.push(path.join(os.homedir(), ".the-office"));
   return list;
@@ -78,7 +79,7 @@ function secrets(store: Store): string[] {
 /** Places outside the data folder that hold keys: reading them is a question to the owner. */
 function sensitive(file: string): boolean {
   const home = os.homedir();
-  if ([".ssh", ".aws", ".gnupg", ".claude", ".codex", ".config/gh", ".netrc", ".npmrc"].some((d) => inside(path.join(home, d), file))) return true;
+  if ([".ssh", ".aws", ".gnupg", ".claude", ".codex", ".config/gh", ".config/opencode", ".local/share/opencode", ".netrc", ".npmrc"].some((d) => inside(path.join(home, d), file))) return true;
   return /(^|\/)(\.env(\.[\w.-]+)?|id_(rsa|ed25519|ecdsa)|[\w.-]+\.(pem|key))$/.test(file);
 }
 
