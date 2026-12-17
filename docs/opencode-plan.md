@@ -1,7 +1,7 @@
 # OpenCode employees: analysis and plan
 
-Status: steps 0 (the trial), 1 (engine plumbing), 2 (the server host) and 3 (the background turn) done; step 4 (the
-boundary plugin) built. Not yet switched on in the running office (until step 5). Owner asked 17 Dec: "start building opencode integration; plan the work, with a
+Status: steps 0 (the trial) to 4 (the boundary plugin) done; step 5 (the levels) built, and with it OpenCode
+switched on in the running office. Until step 6 an OpenCode employee has no office tools and no standing text. Owner asked 17 Dec: "start building opencode integration; plan the work, with a
 detailed analysis of the OpenCode agent and how it can be integrated into the office." Michael accepted the plan
 on 17 Dec with conditions (m-mxr8a9naaa9e2e), written into step 0, the known limits and steps 4 and 5 below.
 **Step 0, the trial, was run on 17 Dec on the owner's install: `docs/opencode-trial.md`.** Its answers are written
@@ -441,6 +441,34 @@ Each step is its own commit on my branch, reviewed by Michael before the next. T
    - a test shows that the office's reject always carries a message, so the turn goes on;
    - a test shows that a reject without one, such as from the terminal, ends the turn and the office records
      it as ended, not hung.
+
+   **Built 17 Dec:** `opencodePermission` in `src/runtime/opencode-home.ts`, the answers in `src/runtime/opencode.ts`,
+   `test/opencode-levels.test.ts`; `src/cli.ts` now gives the router the OpenCode runtime. Notes:
+   - **"ask" now matches Claude's "ask"**, not the first table above. A Claude employee at "ask" runs Read, Write,
+     Edit, Glob, Grep, Skill, the office's and the tool servers' tools without a question (`acceptEdits` and
+     `allowedTools`). So OpenCode allows `read`, `glob`, `grep`, `list`, `edit`, `todowrite`, `todoread`, `skill`,
+     `external_directory`, `office_*` and `<server>_*`, and asks about the rest (`"*": "ask"`): commands, the web,
+     subagents. The guard still judges every file path first.
+   - Each `permission.asked` gets the office's answer, as a Claude question does: `askPermission` (the boundary, the
+     everyday commands, what the owner allowed for good, then the owner). OpenCode asks about every command at
+     "ask", `ls` too, because it does not know the everyday list; the office answers those itself.
+   - **No double question:** the guard remembers each call by its call id. When the owner already said yes to a call
+     there, OpenCode's own question about it is answered "once" without asking again (Michael's note on step 4).
+   - At "auto", reading outside the working copy is answered by the office (as Codex's "auto" reads anywhere); the
+     employee's own folder is not "outside"; a write outside the data folder is the owner's question once.
+   - Every no carries words, so the turn goes on. A question the office is still answering when OpenCode reports
+     it answered (another client), or when the turn ends, is closed before the turn is recorded.
+   - The turn counts as started only once OpenCode shows the office's own message (Michael's note on step 3).
+   - The boundary now refuses reading a process's environment file with any tool, and a search from `/proc` or a
+     process folder, for every engine (Michael's note on step 4). Before, only a shell command naming one was refused.
+   - The question tool is denied at every level, so it is not offered.
+   - **Checked on the real 1.19.6** (stub model, through the office's runtime, boundary and `askPermission`):
+     - each level's rules were taken: no "invalid JSON" line in the log;
+     - at "ask", OpenCode asked about `ls` (the office said yes) and `rm` (the owner's no, with words; the turn went on);
+     - at "auto", one question, about the folder outside, answered by the office; none about the employee's own folder;
+     - at "all", none;
+     - `question` was offered at no level.
+   - A level changed during a turn holds from the next turn (one server per turn).
 6. **Tools, skills, standing text.** The office MCP server, outside tool servers, `skills.paths` and skills off,
    the standing file, restart on change. *Done when* tests show an office tool call, a skill switched off, and
    the standing text in the config. Also tried for real, as the trial could not (Michael's condition on step 0):

@@ -40,8 +40,19 @@
 //   HANG             busy for good: an abort changes nothing
 //   DIE              the server ends in the middle of the turn
 //   CHILD            a task tool call whose subagent session (parentID: the turn's) spends its own tokens
-//   ASK              a bash permission.asked, waiting for the reply; a reject fails the call with its message
-//   QUESTION         a question.asked, waiting for it to be answered or dismissed
+//   ASK              a bash call `rm -rf build`, which the level decides about like any call (below)
+//   QUESTION         a call of the question tool (refused when the level denies it, else question.asked, waiting)
+//   LOOP             a doom_loop question (no call id); a reject ends the turn with session.error UnknownError
+//   OTHER-REJECTS    every permission question of this turn is rejected without words by another client after
+//                    300 ms (as from a terminal), before the office answers
+//   STALE            a session.idle for the session before the prompt's own message, as a terminal's last turn
+//                    would leave on the stream
+// OpenCode's own permissions, after the plugins' check: OPENCODE_PERMISSION read as 1.19.6 reads it (each key a
+// permission, a string or {pattern: action}; the last matching rule wins; with none, the build agent's defaults).
+// A file outside the folder asks external_directory ({dir}/* patterns) first; then the tool's own permission (bash
+// with the command, edit for write/edit/apply_patch with the relative path, the others by name). "ask" emits
+// permission.asked as recorded and waits; a reject with words fails the call and the turn goes on, without words it
+// ends the turn. "deny" fails the call. Questions go to <home>/fake-asks.log.
 //   COMPACTED        a session.compacted event before the answer
 // The answer is "fake answer: <the line after ANSWER:, else the prompt's first line>".
 // Each model step reports input 100, output 7, reasoning 3, cache read 40, write 5, total 155, cost 0.0123.
@@ -249,6 +260,78 @@ async function runTool(tool, args, sessionID, callID) {
   }
 }
 
+// --- OpenCode's own permissions: OPENCODE_PERMISSION, as 1.19.6 reads it (the last matching rule wins) ---
+let RULES = [];
+try {
+  for (const [k, v] of Object.entries(JSON.parse(env.OPENCODE_PERMISSION || "{}"))) {
+    if (typeof v === "string") RULES.push({ permission: k, pattern: "*", action: v });
+    else for (const [pattern, action] of Object.entries(v)) RULES.push({ permission: k, pattern, action });
+  }
+} catch {
+  process.stderr.write(`level=WARN message="OPENCODE_PERMISSION contains invalid JSON, skipping"\n`);
+  RULES = [];
+}
+const wild = (s, pat) => new RegExp(`^${pat.split("*").map((x) => x.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`, "s").test(s);
+// With no rule that matches: the build agent's own defaults (everything runs; leaving the folder and loops ask).
+const evaluate = (permission, pattern) => [...RULES].reverse().find((r) => wild(permission, r.permission) && wild(pattern, r.pattern))?.action
+  ?? (permission === "external_directory" || permission === "doom_loop" ? "ask" : "allow");
+const PERMISSION_OF = { write: "edit", edit: "edit", apply_patch: "edit" };
+const ended = new Set(); // sessions whose turn a reject without words ended
+const otherRejects = new Set(); // sessions whose questions another client (a terminal) rejects first, without words
+
+/** One permission question, as recorded: asked, answered (POST /permission/:id/reply), then permission.replied. */
+async function askPermission(props) {
+  const body = clone(T.asked.properties);
+  Object.assign(body, { id: id("per"), ...props });
+  if (!props.tool) delete body.tool; // doom_loop has none
+  fs.appendFileSync(path.join(home, "fake-asks.log"), `${JSON.stringify({ id: body.id, permission: body.permission, patterns: body.patterns, session: body.sessionID, callID: body.tool?.callID ?? null })}\n`);
+  emit("permission.asked", body);
+  const answered = replyTo(body.id);
+  if (otherRejects.has(props.sessionID)) {
+    setTimeout(() => {
+      const r = waiting.get(body.id);
+      waiting.delete(body.id);
+      fs.appendFileSync(path.join(home, "fake-replies.log"), `${JSON.stringify({ permission: body.id, reply: "reject", by: "another client" })}\n`);
+      r?.({ reply: "reject" });
+    }, 300);
+  }
+  const reply = await answered;
+  const done = clone(T.replied.properties);
+  Object.assign(done, { sessionID: props.sessionID, requestID: body.id, reply: reply.reply });
+  emit("permission.replied", done);
+  return reply;
+}
+
+const rejected = (message) => (message ? `The user rejected permission to use this specific tool call with the following feedback: ${message}` : "The user rejected permission to use this specific tool call.");
+
+/** OpenCode's own checks for one call, after the plugins': leaving the folder, then the tool's permission. Null: it runs. */
+async function permit(tool, args, sessionID, callID, messageID) {
+  const cwd = process.cwd();
+  const checks = [];
+  const target = typeof args.filePath === "string" ? path.resolve(cwd, args.filePath) : tool === "bash" && typeof args.workdir === "string" ? path.resolve(cwd, args.workdir) : null;
+  if (target && target !== cwd && !target.startsWith(cwd + path.sep)) {
+    const dir = tool === "bash" ? target : path.dirname(target);
+    checks.push({ permission: "external_directory", patterns: [`${dir}/*`], always: [`${dir}/*`], metadata: { filepath: target, parentDir: dir } });
+  }
+  const permission = PERMISSION_OF[tool] ?? tool;
+  const pattern = tool === "bash" ? String(args.command ?? "") : permission === "edit" && target ? path.relative(cwd, target) : target ?? "*";
+  checks.push({
+    permission, patterns: [pattern], always: [tool === "bash" ? `${pattern.split(" ")[0]} *` : "*"],
+    metadata: tool === "bash" ? { command: args.command } : permission === "edit" ? { filepath: target } : {},
+  });
+  for (const c of checks) {
+    const action = evaluate(c.permission, c.patterns[0]);
+    if (action === "allow") continue;
+    if (action === "deny") return { error: `The user has specified a rule which prevents you from using this specific tool call. Here are some of the relevant rules ${JSON.stringify(RULES.filter((r) => wild(c.permission, r.permission)))}` };
+    const reply = await askPermission({ ...c, sessionID, tool: { messageID, callID } });
+    if (reply.reply === "reject") {
+      if (!reply.message) ended.add(sessionID); // as recorded: without words the turn ends
+      return { error: rejected(reply.message) };
+    }
+  }
+  return null;
+}
+
 /** A tool call: pending, running, then completed with `output` or failed with `error`. `between` runs while it runs. */
 function toolPart(sessionID, tool, input, end, between = async () => {}) {
   return async (messageID) => {
@@ -264,7 +347,10 @@ function toolPart(sessionID, tool, input, end, between = async () => {}) {
     // The plugins' check comes first: a throw fails the call, which is then not run.
     const blocked = await before(tool, sessionID, callID, input);
     if (blocked !== null) fs.appendFileSync(path.join(home, "fake-tools.log"), `${JSON.stringify({ tool, args: input, session: sessionID, blocked })}\n`);
-    const result = blocked !== null ? { error: blocked } : { ...(await end(between, callID, messageID)) };
+    // Then OpenCode's own permission for it (the level the office gave): allowed, refused, or a question.
+    const refused = blocked === null ? await permit(tool, input, sessionID, callID, messageID) : null;
+    if (refused) fs.appendFileSync(path.join(home, "fake-tools.log"), `${JSON.stringify({ tool, args: input, session: sessionID, refused: refused.error })}\n`);
+    const result = blocked !== null ? { error: blocked } : refused ?? { ...(await end(between, callID, messageID)) };
     const last = clone(result.error !== undefined ? T.toolError.properties.part : T.toolDone.properties.part);
     Object.assign(last, { id: partID, messageID, sessionID, callID, tool });
     last.state.input = input;
@@ -283,7 +369,11 @@ const replyTo = (askID) => new Promise((r) => waiting.set(askID, r));
 
 async function turn(sessionID, body) {
   abortAsked.delete(sessionID); // an abort from before this prompt is not for it
+  ended.delete(sessionID);
   const text = (body.parts ?? []).filter((p) => p.type === "text").map((p) => p.text).join("\n");
+  if (/\bOTHER-REJECTS\b/.test(text)) otherRejects.add(sessionID); else otherRejects.delete(sessionID);
+  // A quiet session from before this prompt, as a terminal's last turn would leave on the stream.
+  if (/\bSTALE\b/.test(text)) { idle(sessionID); await sleep(20); }
   const model = body.model ?? { providerID: "opencode", modelID: "big-pickle" };
   const userInfo = clone(T.userMessage.properties.info);
   Object.assign(userInfo, { id: body.messageID ?? id("msg"), sessionID, model });
@@ -349,18 +439,17 @@ async function turn(sessionID, body) {
     }));
   }
   if (/\bASK\b/.test(text)) {
-    toolStep.push(toolPart(sessionID, "bash", { command: "rm -rf build", description: "clean" }, async (_b, callID, messageID) => {
-      const ask = clone(T.asked.properties);
-      Object.assign(ask, { id: id("per"), sessionID, patterns: ["rm -rf build"], always: ["rm *"], metadata: { command: "rm -rf build" }, tool: { messageID, callID } });
-      emit("permission.asked", ask);
-      const reply = await replyTo(ask.id);
-      const done = clone(T.replied.properties);
-      Object.assign(done, { sessionID, requestID: ask.id, reply: reply.reply });
-      emit("permission.replied", done);
-      if (reply.reply === "reject") {
-        return { error: reply.message ? `The user rejected permission to use this specific tool call with the following feedback: ${reply.message}` : "The user rejected permission to use this specific tool call." };
-      }
-      return { output: "ran rm -rf build" };
+    // A command the level decides about (the question, if any, comes from permit like every call's).
+    toolStep.push(toolPart(sessionID, "bash", { command: "rm -rf build", description: "clean" }, async () => ({ output: "ran rm -rf build" })));
+  }
+  if (/\bLOOP\b/.test(text)) {
+    // The same call a third time: OpenCode asks doom_loop (no call id); a no ends the turn, even with words.
+    toolStep.push(toolPart(sessionID, "read", { filePath: "notes.txt" }, async () => {
+      const reply = await askPermission({ permission: "doom_loop", patterns: ["read"], always: ["read"], metadata: { tool: "read", input: { filePath: "notes.txt" } }, sessionID });
+      if (reply.reply !== "reject") return { output: "read notes.txt" };
+      emit("session.error", { sessionID, error: { name: "UnknownError", data: { message: reply.message ?? "" } } });
+      ended.add(sessionID);
+      return { error: rejected(reply.message) };
     }));
   }
   if (/\bQUESTION\b/.test(text)) {
@@ -376,8 +465,11 @@ async function turn(sessionID, body) {
   if (/\bCOMPACTED\b/.test(text)) emit("session.compacted", { sessionID });
   const said = /^ANSWER: (.+)$/m.exec(text)?.[1] ?? text.split("\n")[0];
   steps.push([textPart(sessionID, `fake answer: ${said}`)]);
-  // One assistant message for each model step, as recorded.
-  for (const step of steps) await assistantMessage(sessionID, userInfo.id, [step], model);
+  // One assistant message for each model step, as recorded. A reject without words ends the turn: no next step.
+  for (const step of steps) {
+    await assistantMessage(sessionID, userInfo.id, [step], model);
+    if (ended.has(sessionID)) break;
+  }
   idle(sessionID);
 }
 

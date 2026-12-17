@@ -8,8 +8,8 @@ export class RouterRuntime implements Runtime {
   private readonly opencode: Runtime | null;
 
   /**
-   * `opencode` is null in the running office until OpenCode employees are held by the office's boundary and
-   * permission levels (steps 4 and 5 of docs/opencode-plan.md): until then their turns are refused, never run.
+   * Without a `codex` or `opencode` runtime, that engine's turns are refused, never run on another. The running
+   * office gives both (src/cli.ts); OpenCode's since its guard and levels exist (steps 4 and 5 of docs/opencode-plan.md).
    */
   constructor(sdk: Runtime, terminal: Runtime, codex: Runtime | null = null, opencode: Runtime | null = null) {
     this.sdk = sdk;

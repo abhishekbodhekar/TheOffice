@@ -8,6 +8,7 @@ import { NO_END, Store, type PlanHold } from "./store/store.ts";
 import { ENGINE_FOLK, Engine } from "./engine/engine.ts";
 import { ClaudeRuntime } from "./runtime/claude.ts";
 import { CodexRuntime } from "./runtime/codex.ts";
+import { OpenCodeRuntime } from "./runtime/opencode.ts";
 import { TerminalRuntime } from "./runtime/terminal.ts";
 import { joinViews } from "./runtime/pty-view.ts";
 import { RouterRuntime } from "./runtime/router.ts";
@@ -428,7 +429,9 @@ async function main() {
       let web: WebServer | null = null;
       const terminals = new TerminalRuntime();
       const codex = new CodexRuntime();
-      const engine = new Engine(store, new RouterRuntime(new ClaudeRuntime(), terminals, codex), {
+      // OpenCode employees: their turns run on their own `opencode serve`, held by the office's guard and levels.
+      const opencode = new OpenCodeRuntime();
+      const engine = new Engine(store, new RouterRuntime(new ClaudeRuntime(), terminals, codex, opencode), {
         onEvent: (id, ev) => {
           web?.onRecord(id, ev);
           if (ev.type !== "text" && ev.type !== "tool_result") console.log(`${id} ${showEvent(ev).trim().split("\n")[0]}`);

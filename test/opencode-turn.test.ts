@@ -13,7 +13,7 @@ import { Engine } from "../src/engine/engine.ts";
 import { FakeRuntime } from "../src/runtime/fake.ts";
 import { RouterRuntime } from "../src/runtime/router.ts";
 import { OpenCodeServers } from "../src/runtime/opencode-server.ts";
-import { NOT_YET, OpenCodeRuntime, opencodeId, toolName } from "../src/runtime/opencode.ts";
+import { OpenCodeRuntime, opencodeId, toolName } from "../src/runtime/opencode.ts";
 import { OPENCODE_TESTED, PLUGIN_PACKAGE } from "../src/runtime/opencode-home.ts";
 import { pidStarted, type Procs } from "../src/engine/proc.ts";
 import { readLines } from "../src/store/files.ts";
@@ -74,7 +74,8 @@ function request(store: Store, employeeId: string, prompt: string, more: Partial
   return {
     employeeId, runtime: "sdk", engine: "opencode", cwd: store.employeeDir(employeeId), configDir: store.claudeHome(), prompt, resume: null,
     model: "", allowedTools: [], standing: "", signal: new AbortController().signal, tools: [], servers: {}, skillsOff: [], extraDirs: [],
-    permissions: "ask", askPermission: async () => ({ allow: false, message: "no" }), ...more,
+    // "all": these tests are about the turn; the levels have their own (opencode-levels.test.ts).
+    permissions: "all", askPermission: async () => ({ allow: false, message: "no" }), ...more,
   };
 }
 
@@ -260,19 +261,18 @@ test("a subagent's tokens and cost count in the turn's; the record keeps the tur
   allStopped(o);
 });
 
-test("until the permission levels exist, OpenCode's questions are declined with a message, so the turn goes on", async () => {
+test("OpenCode's question tool is off at every level: a call of it is refused by OpenCode's own rule, nothing waits, the turn goes on", async () => {
   const o = office();
   const emp = o.store.addEmployee({ name: "Meredith", role: "Supplies", engine: "opencode" });
-  const events: RuntimeEvent[] = [];
-  const out = await o.opencode.runTurn(request(o.store, emp.id, "ASK\nQUESTION\nANSWER: went on"), (e) => events.push(e));
-  assert.equal(out.ok, true, out.error ?? "");
-  assert.equal(out.result, "fake answer: went on");
-  const replies = lines(o.home, "fake-replies.log");
-  const perm = replies.find((r) => r.permission);
-  assert.deepEqual([perm.reply, perm.message], ["reject", NOT_YET], "a reject always carries its message");
-  assert.ok(replies.some((r) => r.question && r.reject), "the question was dismissed");
-  const refused = events.find((e) => e.type === "tool_result" && e.isError && e.content.includes(NOT_YET));
-  assert.ok(refused, "the model was told why");
+  for (const permissions of ["ask", "auto", "all"] as const) {
+    const events: RuntimeEvent[] = [];
+    const out = await o.opencode.runTurn(request(o.store, emp.id, "QUESTION\nANSWER: went on", { permissions }), (e) => events.push(e));
+    assert.equal(out.ok, true, out.error ?? "");
+    assert.equal(out.result, "fake answer: went on");
+    const refused = events.find((e) => e.type === "tool_result" && e.isError);
+    assert.match((refused as { content: string } | undefined)?.content ?? "", /prevents you from using this specific tool call/, permissions);
+  }
+  assert.equal(lines(o.home, "fake-asks.log").length, 0, "nothing was asked");
   allStopped(o);
 });
 
@@ -306,7 +306,7 @@ test("a server an earlier run of the office left behind is ended before the firs
   allStopped(o);
 });
 
-test("the router hands an OpenCode turn to the OpenCode runtime when there is one, a terminal-set one too; the running office is given none yet", async () => {
+test("the router hands an OpenCode turn to the OpenCode runtime when there is one, a terminal-set one too; the running office is given one", async () => {
   const opencode = new FakeRuntime();
   const claude = new FakeRuntime();
   const router = new RouterRuntime(claude, claude, null, opencode);
@@ -318,10 +318,14 @@ test("the router hands an OpenCode turn to the OpenCode runtime when there is on
   }
   assert.equal(opencode.calls.length, 2);
   assert.equal(claude.calls.length, 0);
-  // Until the boundary plugin (step 4) and the levels (step 5): src/cli.ts builds its router with no OpenCode runtime.
+  // Since the guard (step 4) and the levels (step 5): src/cli.ts gives its router the OpenCode runtime.
   const cli = fs.readFileSync(path.join(HERE, "..", "src", "cli.ts"), "utf8");
-  assert.match(cli, /new RouterRuntime\(new ClaudeRuntime\(\), terminals, codex\)/);
-  assert.doesNotMatch(cli, /OpenCodeRuntime/);
+  assert.match(cli, /const opencode = new OpenCodeRuntime\(\);/);
+  assert.match(cli, /new RouterRuntime\(new ClaudeRuntime\(\), terminals, codex, opencode\)/);
+  // Without one, the router refuses an OpenCode turn rather than run it on another engine.
+  const bare = await new RouterRuntime(claude, claude).runTurn(request(store, "oscar", "hi"), () => {});
+  assert.deepEqual([bare.ok, bare.error], [false, "this office runs no OpenCode"]);
+  assert.equal(claude.calls.length, 0);
 });
 
 test("names and ids: OpenCode's tools as the record knows them; the office's message ids in OpenCode's form", () => {

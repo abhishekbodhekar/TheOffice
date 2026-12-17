@@ -39,8 +39,15 @@ const SECRET_WORDS = [
   ".office-token", ".credentials.json", "CLAUDE_CODE_OAUTH_TOKEN", "OFFICE_PASSWORD", "CODEX_HOME",
   "OPENCODE_SERVER_PASSWORD", "OPENCODE_CONFIG", "OPENCODE_DB",
 ];
-/** The environment of a running process, as Linux shows it in a file. */
-const PROC_ENVIRON = /\/proc\/[^\s/]+\/environ\b/;
+/** The environment of a running process, as Linux shows it in a file (a thread's too: /proc/<pid>/task/<tid>/environ). */
+const PROC_ENVIRON = /\/proc\/\S*\/environ\b/;
+/**
+ * A file that is a running process's environment, or a folder a search from which would read one. An OpenCode
+ * server's holds its password and the key to the office's bridge, Claude Code's and Codex's what they were started
+ * with: no tool may read one, by any path (/proc/self is a link to the reader's own).
+ */
+const procEnviron = (file: string) => /^\/proc\/(.+\/)?environ$/.test(file);
+const procSweep = (dir: string) => dir === "/proc" || /^\/proc\/[^/]+(\/task(\/[^/]+)?)?$/.test(dir.replace(/\/+$/, ""));
 /** macOS disks do not tell upper from lower case, so paths are compared without it there. */
 const fold = (p: string) => (process.platform === "darwin" ? p.toLowerCase() : p);
 
@@ -118,11 +125,12 @@ export function boundary(store: Store, emp: Employee, tool: string, input: Recor
       for (const start of [typeof raw === "string" && raw ? raw : null, pattern]) {
         if (!start) continue;
         const top = real(path.resolve(base, start));
-        if (secrets(store).some((s) => inside(top, real(s)))) return deny("that search would sweep over the office's login and keys. Search a narrower folder: your working copy or your own folder.");
+        if (secrets(store).some((s) => inside(top, real(s))) || procSweep(top) || procEnviron(top)) return deny("that search would sweep over the office's login and keys. Search a narrower folder: your working copy or your own folder.");
       }
     }
     if (typeof raw !== "string" || !raw) return { kind: "pass" }; // no path: the working copy
     const file = real(path.resolve(base, raw));
+    if (procEnviron(file)) return deny("that file is a running program's environment, which holds the office's keys.");
     return fileVerdict(store, emp, file, WRITE_TOOLS.has(tool));
   }
   if (tool !== "Bash" || typeof input.command !== "string") return { kind: "pass" };

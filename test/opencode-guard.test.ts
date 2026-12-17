@@ -126,7 +126,8 @@ async function tidy(store: Store, engine: Engine, id: string, dir: string, cwd: 
 test("a write into a colleague's folder is refused through every tool shape, a subagent's too; the same writes into the employee's own folder land", async () => {
   const o = office();
   const { store, engine } = o;
-  const oscar = store.addEmployee({ name: "Oscar", role: "Accountant", engine: "opencode" });
+  // "all": only the guard decides here (the levels have their own tests); its questions still go to the owner.
+  const oscar = store.addEmployee({ name: "Oscar", role: "Accountant", engine: "opencode", permissions: "all" });
   const kevin = store.addEmployee({ name: "Kevin", role: "Accountant" });
   const own = store.employeeDir(oscar.id);
   const theirs = store.employeeDir(kevin.id);

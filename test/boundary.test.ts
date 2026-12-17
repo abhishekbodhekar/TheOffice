@@ -255,3 +255,24 @@ test("an OpenCode server's password, settings file and database named in a comma
   assert.equal(boundary(store, emp, "Bash", { command: "cat /proc/$PPID/environ" }).kind, "deny");
   assert.equal(boundary(store, emp, "Bash", { command: "echo $OPENCODE" }).kind, "pass", "OpenCode's own harmless switch is not a secret");
 });
+
+test("a running program's environment cannot be read by any tool, nor swept by a search, for every employee", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "office-bnd-environ-"));
+  const store = new Store(root);
+  store.init();
+  const emp = store.addEmployee({ name: "Oscar", role: "Accountant" });
+  const k = (tool: string, input: Record<string, unknown>) => boundary(store, emp, tool, input).kind;
+  for (const file of [`/proc/${process.pid}/environ`, "/proc/self/environ", `/proc/${process.pid}/task/${process.pid}/environ`, "/proc/1/environ"]) {
+    assert.equal(k("Read", { file_path: file }), "deny", file);
+    assert.equal(k("Grep", { pattern: "PASSWORD", path: file }), "deny", file);
+  }
+  for (const dir of ["/proc", "/proc/", `/proc/${process.pid}`, "/proc/self", `/proc/${process.pid}/task/${process.pid}`]) {
+    assert.equal(k("Grep", { pattern: "KEY", path: dir }), "deny", dir);
+  }
+  assert.equal(k("Glob", { pattern: "/proc/*/environ" }), "deny");
+  assert.equal(k("Bash", { command: `cat /proc/${process.pid}/task/${process.pid}/environ` }), "deny", "a thread's too");
+  // The rest of /proc stays readable: what a program is, how much memory it takes.
+  assert.equal(k("Read", { file_path: "/proc/meminfo" }), "pass");
+  assert.equal(k("Read", { file_path: "/proc/self/status" }), "pass");
+  assert.equal(k("Grep", { pattern: "x", path: "/proc/sys/kernel" }), "pass");
+});

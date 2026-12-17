@@ -7,16 +7,18 @@
 // this runtime's bridge before it runs; the office judges it as the employee whose server it is, with the same
 // boundary as for Claude and Codex, and the call runs only on its yes. No turn goes to a server whose guard has not
 // said hello.
-// Not yet here: the permission levels (step 5). Until they exist the running office is given no OpenCode runtime
-// (src/cli.ts), so no OpenCode turn runs with OpenCode's own permissions; this runs under tests only.
+// The levels (step 5): the employee's level is given to OpenCode as its own rules (opencodePermission). What they
+// leave to "ask" comes as permission.asked, and the office answers it as it answers a Claude employee's question
+// (askPermission: the boundary, the everyday commands, what the owner allowed for good, then the owner), with a
+// message on every no so the turn goes on. A call the owner already allowed in the guard is not asked again.
 import crypto from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { patchFiles } from "./codex.ts";
 import { authHeader, bodyText, ocRequest, OpenCodeServers, type OpenCodeServer } from "./opencode-server.ts";
-import { opencodeHomeOf, opencodeModel } from "./opencode-home.ts";
-import type { LooseEvent, Runtime, RuntimeEvent, TurnOutcome, TurnRequest } from "./types.ts";
+import { mcpSafe, opencodeHomeOf, opencodeModel, opencodePermission } from "./opencode-home.ts";
+import { ANSWERED_IN_TERMINAL, type LooseEvent, type Runtime, type RuntimeEvent, type TurnOutcome, type TurnRequest } from "./types.ts";
 
 /** How long a cut turn may go on after OpenCode was asked to stop it, before its server is stopped. */
 const CUT_GRACE_MS = 5_000;
@@ -27,9 +29,11 @@ const HELLO_MS = 10_000;
 export const NO_GUARD =
   "The office's guard did not load in OpenCode, so no turn was sent (opencode-home/config/opencode/plugins/office-guard.js).";
 
-/** Until the office's permission levels exist (step 5), every question OpenCode asks is declined with this. */
-export const NOT_YET =
-  "The office cannot put this to the owner yet: permission questions from OpenCode employees come in a later step. Carry on without it.";
+/**
+ * Said with a no that came without words. OpenCode ends the turn on a reject without a message, so the office's
+ * reject always has one.
+ */
+export const NOT_ALLOWED = "The office did not allow this. Find another way, or ask your manager.";
 
 /** What the owner runs to log OpenCode in for the office. */
 export const loginHelp = (home: string) => `OpenCode has no login for the office. Run: XDG_DATA_HOME=${home}/data opencode auth login`;
@@ -54,15 +58,12 @@ const TOOL_NAMES: Record<string, string> = {
 };
 export const toolName = (tool: string): string => TOOL_NAMES[tool] ?? (tool.startsWith("office_") ? `mcp__office__${tool.slice(7)}` : tool);
 
-/** A name as OpenCode writes it into an MCP tool's name: anything but letters, digits, _ and - made _. */
-const mcpSafe = (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, "_");
-
 /**
  * One OpenCode tool call as the office's boundary judges it (boundary.ts knows Claude's tool names and input
  * shapes). A patch is judged as a write to each file it names, from the working copy; a shell command given a folder
  * to run in, as run after `cd` there. An MCP tool `<server>_<tool>` is named `mcp__<server>__<tool>`, as for Claude.
  */
-export function officeCalls(tool: string, args: Record<string, unknown>, cwd: string, servers: string[] = []): { tool: string; input: Record<string, unknown> }[] {
+export function officeCalls(tool: string, args: Record<string, unknown>, cwd: string, servers: string[] = []): OfficeCall[] {
   const str = (v: unknown): string => (typeof v === "string" ? v : "");
   switch (tool) {
     case "bash": {
@@ -99,6 +100,9 @@ export function officeCalls(tool: string, args: Record<string, unknown>, cwd: st
 /** What the office answers the guard for one tool call. */
 export type GuardAnswer = { allow: true } | { allow: false; message: string };
 
+/** One OpenCode call as the office judges it. */
+export type OfficeCall = { tool: string; input: Record<string, unknown> };
+
 /** A turn the bridge is open to: its guard proves itself with the key its server was started with. */
 interface Live {
   key: string;
@@ -106,6 +110,24 @@ interface Live {
   /** Settled when this server start's guard said hello. */
   hello: Promise<void>;
   said(): void;
+  /** Each call the guard sent, by call id: how the office judged it, and whether the owner already said yes to it. */
+  calls: Map<string, { calls: OfficeCall[]; ownerYes: boolean }>;
+}
+
+/** The office's tools that only read: OpenCode asks about them only for a place outside the working copy. */
+const READS = new Set(["Read", "Glob", "Grep"]);
+
+/** An OpenCode permission question as a call the office judges, when the guard never sent that call. */
+function callOfAsk(ask: Record<string, any>, cwd: string): OfficeCall {
+  const m = (ask.metadata ?? {}) as Record<string, unknown>;
+  const first = String((ask.patterns ?? [])[0] ?? "");
+  switch (ask.permission) {
+    case "bash": return { tool: "Bash", input: { command: typeof m.command === "string" ? m.command : (ask.patterns ?? []).join(" && ") } };
+    case "edit": return { tool: "Edit", input: { file_path: path.resolve(cwd, typeof m.filepath === "string" ? m.filepath : first) } };
+    case "external_directory": return { tool: "Read", input: { file_path: typeof m.filepath === "string" ? m.filepath : first.replace(/\/\*$/, "") } };
+    case "read": return { tool: "Read", input: { file_path: typeof m.filepath === "string" ? m.filepath : first } };
+    default: return { tool: toolName(String(ask.permission ?? "")), input: { ...m, patterns: ask.patterns ?? [] } };
+  }
 }
 
 const blankOutcome = (sessionId: string | null): TurnOutcome => ({
@@ -115,7 +137,10 @@ const blankOutcome = (sessionId: string | null): TurnOutcome => ({
 
 /** What the follower asks of the server while it follows: replies to OpenCode's questions. */
 export interface Replies {
-  permission(id: string): void;
+  /** A permission question (the whole permission.asked body): the office answers it. */
+  permission(ask: Record<string, any>): void;
+  /** OpenCode says a permission question was answered (by the office, or by another client first). */
+  replied(id: string): void;
   question(id: string): void;
 }
 
@@ -132,6 +157,9 @@ export function followTurn(out: TurnOutcome, emit: (e: RuntimeEvent) => void, se
   const said = new Set<string>(); // text parts already in the record
   const calls = new Map<string, boolean>(); // call id -> has its result
   const steps = new Set<string>(); // step-finish parts already counted
+  // The turn has begun once OpenCode shows the office's own message (or reports an error after it was sent): a
+  // session.idle before that is not this turn's end.
+  let sentYet = false;
   let started = false;
   let over = false;
   return {
@@ -143,8 +171,8 @@ export function followTurn(out: TurnOutcome, emit: (e: RuntimeEvent) => void, se
       const all = [...texts.values()].flatMap((m) => [...m.values()]).filter(Boolean);
       return all.at(-1) ?? "";
     },
-    /** The office's prompt is in: from here a quiet session means the turn is over. */
-    sent(): void { started = true; },
+    /** The office's prompt is on its way. The turn starts when OpenCode shows it. */
+    sent(): void { sentYet = true; },
     event(e: { type?: string; properties?: any }): void {
       if (over) return;
       const p = e.properties ?? {};
@@ -205,6 +233,7 @@ export function followTurn(out: TurnOutcome, emit: (e: RuntimeEvent) => void, se
           break;
         case "session.error": {
           if (p.sessionID && p.sessionID !== sessionId) break; // a subagent's error reaches the turn as its task's result
+          if (sentYet) started = true;
           const err = p.error ?? {};
           const name = String(err.name ?? "error");
           const msg = String(err.data?.message ?? "").slice(0, 600);
@@ -213,7 +242,10 @@ export function followTurn(out: TurnOutcome, emit: (e: RuntimeEvent) => void, se
           break;
         }
         case "permission.asked":
-          if (mine.has(p.sessionID) && p.id) replies.permission(String(p.id));
+          if (mine.has(p.sessionID) && p.id) replies.permission(p);
+          break;
+        case "permission.replied":
+          if (mine.has(p.sessionID) && p.requestID) replies.replied(String(p.requestID));
           break;
         case "question.asked":
           if (mine.has(p.sessionID) && p.id) replies.question(String(p.id));
@@ -350,7 +382,7 @@ export class OpenCodeRuntime implements Runtime {
         // The guard gone before the office answered (its server stopped): nobody waits for this answer any more.
         const gone = new AbortController();
         s.on("close", () => { if (!s.writableEnded) gone.abort(); });
-        return reply(200, await this.onHook(live.req, body ?? {}, AbortSignal.any([live.req.signal, gone.signal])));
+        return reply(200, await this.onHook(live, body ?? {}, AbortSignal.any([live.req.signal, gone.signal])));
       }
       reply(404, { error: "no such route" });
     } catch (e) {
@@ -363,15 +395,50 @@ export class OpenCodeRuntime implements Runtime {
    * goes to the owner (a colleague's folder, a write outside the data folder), anything else may run. The call is
    * judged as the turn's employee: the guard sends no session, so a subagent's calls are judged the same way.
    */
-  private async onHook(req: TurnRequest, body: Record<string, unknown>, signal: AbortSignal): Promise<GuardAnswer> {
+  private async onHook(live: Live, body: Record<string, unknown>, signal: AbortSignal): Promise<GuardAnswer> {
+    const req = live.req;
     const args = body.args && typeof body.args === "object" && !Array.isArray(body.args) ? (body.args as Record<string, unknown>) : {};
-    const each = officeCalls(String(body.tool ?? ""), args, req.cwd, Object.keys(req.servers)).map((c) => ({ c, v: req.checkTool?.(c.tool, c.input) ?? null }));
+    const calls = officeCalls(String(body.tool ?? ""), args, req.cwd, Object.keys(req.servers));
+    // Kept for OpenCode's own question about the same call, which comes after this (by its call id).
+    const seen = { calls, ownerYes: false };
+    if (typeof body.callID === "string" && body.callID) live.calls.set(body.callID, seen);
+    const each = calls.map((c) => ({ c, v: req.checkTool?.(c.tool, c.input) ?? null }));
     const no = each.find((x) => x.v?.decision === "deny");
     if (no) return { allow: false, message: no.v!.reason };
     for (const { c, v } of each) {
       if (v?.decision !== "ask") continue;
       const d = await req.askPermission(c.tool, c.input, signal);
       if (!d.allow) return { allow: false, message: d.message };
+      seen.ownerYes = true;
+    }
+    return { allow: true };
+  }
+
+  /**
+   * The office's answer to one of OpenCode's own permission questions: the question the level leaves open, answered
+   * as for a Claude employee (askPermission), never twice for one call. A no always carries words: OpenCode ends
+   * the turn on a reject without them.
+   */
+  private async answer(live: Live, ask: Record<string, any>, signal: AbortSignal): Promise<GuardAnswer> {
+    const req = live.req;
+    const no = (message: string): GuardAnswer => ({ allow: false, message: message || NOT_ALLOWED });
+    // The same call over and over: the owner says whether it may go on (a no ends the turn, as OpenCode does).
+    if (ask.permission === "doom_loop") {
+      const d = await req.askPermission("doom_loop", { tool: ask.metadata?.tool, input: ask.metadata?.input }, signal);
+      return d.allow ? { allow: true } : no(d.message);
+    }
+    const callID = typeof ask.tool?.callID === "string" ? ask.tool.callID : "";
+    const seen = callID ? live.calls.get(callID) : undefined;
+    // The owner already said yes to this very call, when the guard put it to them.
+    if (seen?.ownerYes) return { allow: true };
+    const all = seen?.calls ?? [callOfAsk(ask, req.cwd)];
+    // A patch is its files: the call itself is no question of its own.
+    const calls = all.length > 1 ? all.filter((c) => c.tool !== "apply_patch") : all;
+    // At "auto" reading anywhere the boundary lets it is no question (Codex's "auto" reads anywhere too).
+    if (ask.permission === "external_directory" && req.permissions === "auto" && calls.every((c) => READS.has(c.tool))) return { allow: true };
+    for (const c of calls) {
+      const d = await req.askPermission(c.tool, c.input, signal);
+      if (!d.allow) return no(d.message);
     }
     return { allow: true };
   }
@@ -405,10 +472,15 @@ export class OpenCodeRuntime implements Runtime {
     }
     // A key for this server start only: the guard proves with it that it runs in this employee's server.
     let said: () => void = () => {};
-    const live: Live = { key: crypto.randomBytes(24).toString("hex"), req, hello: new Promise<void>((r) => { said = r; }), said: () => said() };
+    const live: Live = { key: crypto.randomBytes(24).toString("hex"), req, hello: new Promise<void>((r) => { said = r; }), said: () => said(), calls: new Map() };
     this.live.set(req.employeeId, live);
+    const env = {
+      OFFICE_BRIDGE_URL: url, OFFICE_BRIDGE_KEY: live.key,
+      // The level, as OpenCode's own rules; merged over every other setting. The employee's own folder is not "outside".
+      OPENCODE_PERMISSION: JSON.stringify(opencodePermission(req.permissions, req.extraDirs, Object.keys(req.servers))),
+    };
     try {
-      return await this.turn(req, emit, out, home, { OFFICE_BRIDGE_URL: url, OFFICE_BRIDGE_KEY: live.key }, live);
+      return await this.turn(req, emit, out, home, env, live);
     } finally {
       if (this.live.get(req.employeeId) === live) this.live.delete(req.employeeId);
     }
@@ -440,8 +512,30 @@ export class OpenCodeRuntime implements Runtime {
       graceTimer = setTimeout(finished, this.cutGraceMs);
       graceTimer.unref();
     };
+    // OpenCode's questions the office is still answering, by id; all of them end with the turn.
+    const asking = new Map<string, AbortController>();
+    const answering = new Set<Promise<unknown>>();
+    const turnOver = new AbortController();
     const replies: Replies = {
-      permission: (id) => { void api("POST", `/permission/${encodeURIComponent(id)}/reply`, { reply: "reject", message: NOT_YET }).catch(() => {}); },
+      permission: (ask) => {
+        const id = String(ask.id);
+        if (asking.has(id)) return;
+        const ctl = new AbortController();
+        asking.set(id, ctl);
+        const p = this.answer(live, ask, AbortSignal.any([req.signal, turnOver.signal, ctl.signal]))
+          .catch((e): GuardAnswer => ({ allow: false, message: `${NOT_ALLOWED} (${why(e).slice(0, 200)})` }))
+          .then((a) => {
+            asking.delete(id);
+            if (ctl.signal.aborted || turnOver.signal.aborted) return; // answered elsewhere, or the turn is over
+            const body = a.allow ? { reply: "once" } : { reply: "reject", message: a.message || NOT_ALLOWED };
+            return api("POST", `/permission/${encodeURIComponent(id)}/reply`, body);
+          })
+          .catch(() => {})
+          .finally(() => answering.delete(p));
+        answering.add(p);
+      },
+      // Answered first by another client (the terminal): the office's own question about it is closed.
+      replied: (id) => { asking.get(id)?.abort(ANSWERED_IN_TERMINAL); },
       question: (id) => { void api("POST", `/question/${encodeURIComponent(id)}/reject`, {}).catch(() => {}); },
     };
     let follow: ReturnType<typeof followTurn> | null = null;
@@ -507,6 +601,14 @@ export class OpenCodeRuntime implements Runtime {
     } finally {
       req.signal.removeEventListener("abort", onAbort);
       if (graceTimer) clearTimeout(graceTimer);
+      // A question still waiting on the owner is closed with the turn, not left on the Asks page: by the time the
+      // turn is over, each one has been closed (the owner's question notices within a poll).
+      turnOver.abort();
+      if (answering.size) {
+        let t: NodeJS.Timeout | undefined;
+        await Promise.race([Promise.allSettled([...answering]), new Promise((r) => { t = setTimeout(r, 3_000); t.unref(); })]);
+        clearTimeout(t);
+      }
       events.stop();
       await this.servers.stop(req.employeeId);
     }

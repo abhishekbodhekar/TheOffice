@@ -113,6 +113,36 @@ export function writeGuard(p: OpenCodePaths, source = GUARD_SOURCE): void {
   fs.renameSync(tmp, p.guardFile);
 }
 
+/** A name as OpenCode writes it into an MCP tool's name: anything but letters, digits, _ and - made _. */
+export const mcpSafe = (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, "_");
+
+/**
+ * An employee's permission level as OpenCode's own rules, given as OPENCODE_PERMISSION: OpenCode merges it over every
+ * other setting, and the last rule that matches a call wins. The office's guard has judged each call before these
+ * are looked at; what they leave to "ask" comes to the office as permission.asked, and the office answers it.
+ *   all   everything runs.
+ *   auto  everything runs, except leaving the working copy (the employee's own folder is not leaving) and the same
+ *         call over and over (doom_loop): those are asked. OpenCode has no checker like Claude Code's "auto".
+ *   ask   what a Claude employee runs without a question at "ask" runs (reading, searching and editing files,
+ *         skills, the todo list, the office's tools and the tool servers'); everything else is asked: commands,
+ *         the web, subagents.
+ * The question tool is off at every level: a background turn would wait on it for good. Employees ask through the
+ * office's ask_owner.
+ */
+export function opencodePermission(level: "ask" | "auto" | "all", ownFolders: string[], servers: string[]): Record<string, unknown> {
+  if (level === "all") return { "*": "allow", question: "deny" };
+  if (level === "auto") {
+    return {
+      "*": "allow",
+      external_directory: { "*": "ask", ...Object.fromEntries(ownFolders.map((d) => [`${d}/*`, "allow"])) },
+      doom_loop: "ask",
+      question: "deny",
+    };
+  }
+  const allow = ["read", "glob", "grep", "list", "edit", "todowrite", "todoread", "skill", "external_directory", "office_*", ...servers.map((s) => `${mcpSafe(s)}_*`)];
+  return { "*": "ask", ...Object.fromEntries(allow.map((p) => [p, "allow"])), question: "deny" };
+}
+
 /** How `opencode serve` is started: on this machine only, on a free port, its log on its own output. */
 export const SERVE_ARGS = ["serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs", "--log-level", "WARN"];
 
