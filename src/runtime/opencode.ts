@@ -166,10 +166,21 @@ interface Host {
   busy: boolean;
   /** Turns typed in the terminal app, by the id of the owner's message, and when each was last heard from. */
   typed: Map<string, { follow: ReturnType<typeof followTurn>; heard: number; told: boolean }>;
+  /**
+   * The user messages already followed on it, the office's and typed ones. OpenCode sends a turn's message once more
+   * just after the turn ends (with its summary): that is no new typed turn.
+   */
+  known: Set<string>;
   /** Called when the last typed turn ends. */
   quiet: (() => void)[];
   /** The office's answers to OpenCode's questions outside the office's turns, by question id. */
   asking: Map<string, AbortController>;
+}
+
+/** A user message followed on a kept server: never a new typed turn again. The last 500 are kept. */
+function know(host: Host, messageId: string): void {
+  host.known.add(messageId);
+  if (host.known.size > 500) host.known.delete(host.known.values().next().value!);
 }
 
 /** OpenCode's terminal app, viewing an employee's kept server: what the Terminal tab shows. */
@@ -601,7 +612,7 @@ export class OpenCodeRuntime implements Runtime, TerminalViews {
     const live = this.newLive(req);
     const host: Host = {
       employeeId: id, launchKey: this.launchKeyOf(spec), req, abort, live, server: null, sessionId: null, madeSession: null,
-      started: Promise.resolve(), up: false, stopping: null, events: null, office: null, busy: false, typed: new Map(), quiet: [], asking: new Map(),
+      started: Promise.resolve(), up: false, stopping: null, events: null, office: null, busy: false, typed: new Map(), known: new Set(), quiet: [], asking: new Map(),
     };
     this.hosts.set(id, host);
     this.live.set(id, live);
@@ -665,7 +676,7 @@ export class OpenCodeRuntime implements Runtime, TerminalViews {
     const inSession = (s: unknown) => typeof s === "string" && s === sid;
     if (e.type === "message.updated" && p.info?.role === "user" && inSession(p.info.sessionID)) {
       const mid = String(p.info.id ?? "");
-      if (mid && mid !== host.office?.messageId && !host.typed.has(mid)) this.typedTurn(host, mid).event(e);
+      if (mid && !host.known.has(mid)) this.typedTurn(host, mid).event(e);
     }
     if (e.type === "message.part.updated") {
       const part = p.part ?? {};
@@ -712,6 +723,7 @@ export class OpenCodeRuntime implements Runtime, TerminalViews {
       if (!host.typed.size) for (const w of host.quiet.splice(0)) w();
     }, Object.keys(host.req.servers));
     host.typed.set(messageId, { follow, heard: Date.now(), told: false });
+    know(host, messageId);
     return follow;
   }
 
@@ -1050,7 +1062,7 @@ export class OpenCodeRuntime implements Runtime, TerminalViews {
       const messageId = opencodeId("msg");
       follow = followTurn(out, emit, sessionId, messageId, replies, () => { idleSeen = true; finished(); }, Object.keys(req.servers));
       // The kept server's own event stream knows this message as the office's, not as typed in the terminal.
-      if (host) host.office = { messageId };
+      if (host) { host.office = { messageId }; know(host, messageId); }
       await Promise.race([events.connected, events.closed.then((why) => { throw new Error(why || "OpenCode's event stream closed"); })]);
       if (req.signal.aborted) onAbort();
       req.signal.addEventListener("abort", onAbort, { once: true });

@@ -611,6 +611,18 @@ Each step is its own commit on my branch, reviewed by Michael before the next. T
 10. **Live check with the owner.** One OpenCode employee does a real job: mail, a file edit, a skill, a refused
     write into a colleague's folder, a question at "ask", the terminal. Close every "not yet seen". Also apply_patch
     on a real `gpt-` model, if the owner's login offers one (moved here from step 6).
+   - **Found on 17 Dec, fixed as step 10a:**
+     - **What happened.** On the real floor, Pocode's mail turn waited 15 minutes for a typed turn that had long
+       ended. The record also showed a typed turn's reply twice.
+     - **The cause.** Just after `session.idle`, real 1.19.6 sends the turn's user message once more, now with its
+       summary. The office took that for a new typed turn, and it never ended: no idle comes for a turn nobody runs.
+       - Such a ghost held the next office turn until the 15-minute quiet limit.
+       - When the next turn came first, the ghost recorded the office's turn into the loose record as well.
+     - **The fix.** The kept server remembers the user messages it has already followed, the office's and the typed
+       ones. A message sent again is no new typed turn.
+     - **Checked.** The stand-in now sends the message again, as 1.19.6 does: the step 7 typed-turn test fails
+       without the fix. A new test runs office, office, typed, office with no wait. The real 1.19.6 with a scripted
+       model: before the fix, a ghost after every turn and a 14 s wait at a 20 s limit; after it, none, and 0.1 s.
 
 Out of scope for now: the OpenCode desktop/web app, `opencode web`, sharing, OpenCode's own
 GitHub/GitLab agents, ACP, Claude Pro/Max through plugins, and one server for many employees.

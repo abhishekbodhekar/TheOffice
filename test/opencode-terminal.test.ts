@@ -142,6 +142,33 @@ test("a turn typed in the terminal app is recorded as the owner's, not inside an
   nothingLeft(o);
 });
 
+test("OpenCode sends a turn's message once more after the turn ends: no typed turn, and the next office turn starts at once", async () => {
+  const o = office({ typedQuietMs: 5_000 });
+  const s = o.spec("phyllis");
+  await kept(o, s);
+  const t1 = await o.turn(s, "From the office.\nRUN: pwd", o.session("phyllis"));
+  assert.equal(t1.error, null);
+  await wait(300); // the message again, with its summary, is on the stream by now
+  let start = Date.now();
+  const t2 = await o.turn(s, "Again from the office.\nRUN: date", t1.sessionId);
+  assert.equal(t2.error, null);
+  assert.ok(Date.now() - start < 2_000, `the second office turn did not wait for a typed turn: ${Date.now() - start} ms`);
+  const loose = () => o.of("phyllis").filter((e) => e.type !== "session");
+  assert.deepEqual(loose(), [], "nothing of the office's turns in the loose record");
+
+  o.rt.input("phyllis", "Typed by the owner.\\nRUN: echo typed\r");
+  await until(() => loose().some((e) => e.type === "idle"));
+  await wait(300);
+  start = Date.now();
+  const t3 = await o.turn(s, "And once more.\nRUN: whoami", t1.sessionId);
+  assert.equal(t3.error, null);
+  assert.ok(Date.now() - start < 2_000, `the office turn after a typed one did not wait: ${Date.now() - start} ms`);
+  assert.deepEqual(loose().filter((e) => e.type !== "idle").map((e) => e.type), ["typed", "tool_use", "tool_result", "text"], "the typed turn once, and nothing of the office's");
+  assert.ok(loose().at(-1)?.type === "idle", "it ended");
+  await o.rt.close();
+  nothingLeft(o);
+});
+
 test("a typed turn's calls go through the office's guard as the employee's: a write into a colleague's folder is refused and does not land", async () => {
   const o = office();
   const theirs = fs.mkdtempSync(path.join(TMP, "theirs-"));

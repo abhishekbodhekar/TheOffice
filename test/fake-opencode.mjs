@@ -721,6 +721,9 @@ async function turn(sessionID, body) {
     if (ended.has(sessionID)) break;
   }
   idle(sessionID);
+  // As real 1.19.6 does: right after session.idle, the turn's user message once more, now with its summary.
+  await sleep(5);
+  emit("message.updated", { sessionID, info: { ...userInfo, summary: { diffs: [] } } });
 }
 
 // --- the routes ---
