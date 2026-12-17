@@ -735,9 +735,27 @@ export class WebServer {
     });
 
     // The office's OpenCode: installed at the tried version, the providers its login has, their models and its default
-    // model. The owner logs in on the server's command line (the commands are in the answer); no key passes through here.
+    // model. The owner logs the office in to a provider here with an API key, or on the command line (the commands are
+    // in the answer). A key goes from the page through OpenCode into its own auth.json: never logged, kept or sent back.
     const opencode = (this.opencodeInfo = this.opts.opencode ?? new OpenCodeInfo({ servers: new OpenCodeServers(), configDir: () => store.claudeHome() }));
+    const opencodeFailed = (e: unknown): never => bad(`OpenCode: ${String((e as Error)?.message ?? e).slice(0, 300)}`);
     R("GET", "/api/opencode", ({ url }) => opencode.status(url.searchParams.get("fresh") === "1"));
+    R("GET", "/api/opencode/providers", async () => {
+      try { return { providers: await opencode.providers(), problem: null }; }
+      catch (e) { return { providers: [], problem: String((e as Error)?.message ?? e).slice(0, 300) }; }
+    });
+    R("POST", "/api/opencode/login", async ({ body }) => {
+      const provider = String(body.provider ?? "");
+      const st = await opencode.login(provider, body.key).catch(opencodeFailed);
+      store.log("opencode-login", { by: "owner", provider });
+      return st;
+    });
+    R("POST", "/api/opencode/logout", async ({ body }) => {
+      const provider = String(body.provider ?? "");
+      const st = await opencode.logout(provider).catch(opencodeFailed);
+      store.log("opencode-logout", { by: "owner", provider });
+      return st;
+    });
 
     R("GET", "/api/skills", skillsView);
     R("PUT", "/api/skills/:name", ({ params, body }) => {

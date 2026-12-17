@@ -245,6 +245,25 @@ test("settings: a new level starts the kept server again once it is idle; a new 
   nothingLeft(o);
 });
 
+test("a login changed in Settings starts the kept server again once it is idle, so it has the new login; the conversation goes on", async () => {
+  const o = office();
+  const s = o.spec("phyllis");
+  const sid = await kept(o, s);
+  const first = o.starts()[0].pid;
+  o.rt.keep([s]);
+  await wait(300);
+  assert.equal(o.starts().length, 1, "nothing changed, nothing started");
+  o.rt.loginChanged();
+  o.rt.keep([s]);
+  await until(() => o.starts().length === 2 && o.rt.has("phyllis"), 10_000, "not started again after the login changed");
+  assert.ok(!alive(first), "the old server is gone");
+  const t = await o.turn(s, "Go on.", sid);
+  assert.equal(t.error, null);
+  assert.equal(t.sessionId, sid, "the same conversation");
+  await o.rt.close();
+  nothingLeft(o);
+});
+
 test("a kept server that dies is reported and started again; a cut office turn that does not stop has its server stopped", async () => {
   const o = office();
   const s = o.spec("creed");

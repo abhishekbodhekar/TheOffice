@@ -11,6 +11,12 @@
 //   ignoreTerm  does not end on SIGTERM
 //   noLogin     no provider is connected: /config/providers lists none and has no default
 //   freeOnly    no login: only OpenCode's own free offer, as 1.19.6 gives it then (provider "opencode" with no key)
+// Logins, as 1.19.6 keeps them: PUT /auth/:id {type:"api",key} and DELETE /auth/:id change
+// $XDG_DATA_HOME/opencode/auth.json (any id is taken, as the real one does); a server reads it when it starts, so a
+// login shows in /config/providers of the next server only (source "api", with its key, as the real one gives it).
+// GET /provider lists a small catalogue (the recording's provider, OpenCode Go, OpenAI, OpenRouter, Copilot); GET
+// /provider/auth the sign-in methods of OpenAI and GitHub Copilot. Each login change is one line in
+// <home>/fake-auth.log: the id, the type and the key's length.
 //   noPlugins   loads no plugin (as if the office's guard were missing)
 //   port        listens on this port, as the real `--port 0` takes 4096 whenever it is free (default: any free one)
 // Each start appends one JSON line to <home>/fake-starts.log: its pid, working folder, arguments, the
@@ -206,6 +212,21 @@ const env = process.env;
 const home = path.dirname(env.XDG_CONFIG_HOME ?? ".");
 let how = {};
 try { how = JSON.parse(fs.readFileSync(path.join(home, "fake-opencode.json"), "utf8")); } catch { /* defaults */ }
+
+const authFile = path.join(env.XDG_DATA_HOME ?? ".", "opencode", "auth.json");
+const readAuth = () => { try { return JSON.parse(fs.readFileSync(authFile, "utf8")); } catch { return {}; } };
+const loginsAtStart = readAuth();
+const CATALOGUE = [
+  ...providers.providers.map((x) => ({ id: x.id, name: x.name, models: x.models })),
+  { id: "opencode-go", name: "OpenCode Go", models: { "gpt-5.6-luna": { id: "gpt-5.6-luna", name: "GPT 5.6 Luna" }, "kimi-k3": { id: "kimi-k3", name: "Kimi K3" } } },
+  { id: "openai", name: "OpenAI", models: { "gpt-6": { id: "gpt-6", name: "GPT-6" } } },
+  { id: "openrouter", name: "OpenRouter", models: { "some/model": { id: "some/model", name: "Some Model" } } },
+  { id: "github-copilot", name: "GitHub Copilot", models: { "gpt-6": { id: "gpt-6", name: "GPT-6" } } },
+];
+const AUTH_METHODS = {
+  openai: [{ type: "oauth", label: "ChatGPT Pro/Plus (browser)" }, { type: "oauth", label: "ChatGPT Pro/Plus (headless)" }, { type: "api", label: "Manually enter API Key" }],
+  "github-copilot": [{ type: "oauth", label: "Login with GitHub Copilot" }],
+};
 
 const shown = {};
 for (const [k, v] of Object.entries(env)) shown[k] = k === "OPENCODE_SERVER_PASSWORD" || k === "OFFICE_BRIDGE_KEY" ? `<${v.length} chars>` : v;
@@ -716,9 +737,27 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "GET" && p === "/global/health") return json(res, 200, { ...recorded, version: how.version ?? recorded.version });
   await plugins(); // the first request for the folder loads them
   if (req.method === "GET" && p === "/config/providers") {
-    if (how.noLogin) return json(res, 200, { providers: [], default: {} });
-    if (how.freeOnly) return json(res, 200, { ...providers, providers: providers.providers.map((x) => ({ ...x, source: "custom", key: undefined })) });
-    return json(res, 200, providers);
+    const base = how.noLogin ? { providers: [], default: {} }
+      : how.freeOnly ? { ...providers, providers: providers.providers.map((x) => ({ ...x, source: "custom", key: undefined })) }
+      : providers;
+    // The logins this server found when it started, first, as the real one lists them.
+    const logged = Object.entries(loginsAtStart).filter(([id]) => !base.providers.some((x) => x.id === id) && CATALOGUE.some((c) => c.id === id))
+      .map(([id, a]) => ({ ...CATALOGUE.find((c) => c.id === id), source: "api", env: [], key: a.key, options: {} }));
+    return json(res, 200, { providers: [...logged, ...base.providers], default: { ...Object.fromEntries(logged.map((x) => [x.id, Object.keys(x.models)[0]])), ...base.default } });
+  }
+  if (req.method === "GET" && p === "/provider") {
+    return json(res, 200, { all: CATALOGUE.map((c) => ({ ...c, source: "custom", env: [], options: {} })), default: providers.default, connected: Object.keys(loginsAtStart) });
+  }
+  if (req.method === "GET" && p === "/provider/auth") return json(res, 200, AUTH_METHODS);
+  if ((req.method === "PUT" || req.method === "DELETE") && p.startsWith("/auth/")) {
+    const id = decodeURIComponent(p.slice(6));
+    const body = req.method === "PUT" ? await readBody(req) : null;
+    const all = readAuth();
+    if (req.method === "PUT") all[id] = body; else delete all[id];
+    fs.mkdirSync(path.dirname(authFile), { recursive: true });
+    fs.writeFileSync(authFile, JSON.stringify(all), { mode: 0o600 });
+    fs.appendFileSync(path.join(home, "fake-auth.log"), `${JSON.stringify({ id, method: req.method, type: body?.type ?? null, keyLength: typeof body?.key === "string" ? body.key.length : null })}\n`);
+    return json(res, 200, true);
   }
   if (req.method === "GET" && p === "/event") {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });

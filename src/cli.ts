@@ -454,7 +454,8 @@ async function main() {
           // Claude Code's terminals, Codex's terminal app viewing a Codex employee's own app-server, and OpenCode's
           // viewing an OpenCode employee's kept server.
           terminals: joinViews(terminals, codex, opencode),
-          opencode: new OpenCodeInfo({ servers: opencodeServers, configDir: () => store.claudeHome() }),
+          // A login made in Settings reaches the kept terminal servers too: each starts again once it is idle.
+          opencode: new OpenCodeInfo({ servers: opencodeServers, configDir: () => store.claudeHome(), onLoginChanged: () => opencode.loginChanged() }),
           host: process.env.OFFICE_HOST ?? "127.0.0.1", port,
           staticDir: path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "web", "dist"),
         });

@@ -36,7 +36,7 @@ async function fakeInstall(dir: string): Promise<void> {
   fs.writeFileSync(path.join(mod, "package.json"), JSON.stringify({ name: PLUGIN_PACKAGE, version: OPENCODE_TESTED }));
 }
 
-async function office(o: { bin?: string | null; how?: Record<string, unknown> } = {}) {
+async function office(o: { bin?: string | null; how?: Record<string, unknown>; onLoginChanged?: () => void } = {}) {
   const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "office-ocset-")));
   store.init();
   const home = store.opencodeHome();
@@ -45,7 +45,7 @@ async function office(o: { bin?: string | null; how?: Record<string, unknown> } 
   if (o.how) fs.writeFileSync(path.join(home, "fake-opencode.json"), JSON.stringify(o.how));
   const servers = new OpenCodeServers({ bin: () => (o.bin === undefined ? FAKE : o.bin), install: fakeInstall, startMs: 5_000, stopMs: 2_000 });
   const engine = new Engine(store, new FakeRuntime(), { procs: noProcs, pollMs: 10 });
-  const web = new WebServer(store, engine, { port: 0, outsideCheckMs: 1_000, opencode: new OpenCodeInfo({ servers, configDir: () => store.claudeHome() }) });
+  const web = new WebServer(store, engine, { port: 0, outsideCheckMs: 1_000, opencode: new OpenCodeInfo({ servers, configDir: () => store.claudeHome(), onLoginChanged: o.onLoginChanged }) });
   web.auth.setOwner("abhi", "correct horse");
   const at = await web.listen();
   let cookie = "";
@@ -164,4 +164,71 @@ test("providersOf takes ids, names and models only, tells OpenCode's free offer 
   assert.deepEqual([alone.defaultModel, alone.loggedIn], ["opencode/big-pickle", false]);
   assert.deepEqual(providersOf(null), { providers: [], defaultModel: null, loggedIn: false });
   assert.deepEqual(providersOf({ providers: "x", default: { zen: "" } }), { providers: [], defaultModel: null, loggedIn: false });
+});
+
+/** Every file under a folder whose bytes hold `word`, as paths relative to it. */
+function filesHolding(root: string, word: string): string[] {
+  const out: string[] = [];
+  const walk = (rel: string) => {
+    for (const d of fs.readdirSync(path.join(root, rel), { withFileTypes: true })) {
+      const r = rel ? `${rel}/${d.name}` : d.name;
+      if (d.isDirectory()) walk(r);
+      else if (d.isFile() && fs.readFileSync(path.join(root, r)).includes(word)) out.push(r);
+    }
+  };
+  walk("");
+  return out;
+}
+
+test("the owner logs the office in to OpenCode Go from Settings with an API key, and out again; the key goes to OpenCode only", async () => {
+  let told = 0;
+  const o = await office({ how: { freeOnly: true }, onLoginChanged: () => { told++; } });
+  const choices = (await o.api("GET", "/api/opencode/providers")).body;
+  assert.equal(choices.problem, null);
+  assert.deepEqual(choices.providers.slice(0, 2).map((p: any) => [p.id, p.name, p.apiKey]), [["opencode-go", "OpenCode Go", true], ["opencode", "OpenCode", true]]);
+  const openai = choices.providers.find((p: any) => p.id === "openai");
+  assert.deepEqual([openai.apiKey, openai.other], [true, ["ChatGPT Pro/Plus (browser)", "ChatGPT Pro/Plus (headless)"]]);
+  assert.equal(choices.providers.find((p: any) => p.id === "github-copilot").apiKey, false);
+
+  const KEY = "go-key-PLANTED-0123456789";
+  const r = await o.api("POST", "/api/opencode/login", { provider: "opencode-go", key: KEY });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual([r.body.loggedIn, r.body.defaultModel, r.body.providers.map((p: any) => [p.id, p.free])], [true, "opencode-go/gpt-5.6-luna", [["opencode-go", false], ["opencode", true]]]);
+  assert.equal(told, 1, "running servers are told the login changed");
+  // The key is in OpenCode's own login file and nowhere else in the office: not in an answer, the log or any file.
+  assert.ok(!JSON.stringify(r.body).includes(KEY));
+  assert.deepEqual(filesHolding(o.store.root, KEY), ["opencode-home/data/opencode/auth.json"]);
+  assert.ok(lines(o.home, "fake-auth.log").some((l) => l.id === "opencode-go" && l.method === "PUT" && l.type === "api" && l.keyLength === KEY.length));
+  assert.ok(fs.readFileSync(o.store.p("log.jsonl"), "utf8").includes('"opencode-login"'), "the login is in the office's log, by provider");
+  assert.equal((await o.api("GET", "/api/opencode")).body.loggedIn, true, "kept as the status");
+
+  // What the page cannot take: said plainly, and never with the key in it.
+  for (const [body, why] of [
+    [{ provider: "opencode-go", key: "" }, /key is empty/],
+    [{ provider: "opencode-go", key: "two words" }, /spaces/],
+    [{ provider: "no-such-one", key: "x1" }, /no provider named "no-such-one"/],
+    [{ provider: "github-copilot", key: "x2" }, /signs in another way.*command line/],
+  ] as const) {
+    const bad = await o.api("POST", "/api/opencode/login", body);
+    assert.equal(bad.status, 400, JSON.stringify(body));
+    assert.match(bad.body.error, why);
+    assert.ok(!bad.body.error.includes(String(body.key) || "\u0000"), "the key is not repeated");
+  }
+  assert.equal(told, 1, "a refused login changes nothing");
+
+  const out = await o.api("POST", "/api/opencode/logout", { provider: "opencode-go" });
+  assert.equal(out.status, 200, JSON.stringify(out.body));
+  assert.deepEqual([out.body.loggedIn, out.body.defaultModel], [false, "opencode/big-pickle"]);
+  assert.equal(told, 2);
+  assert.deepEqual(filesHolding(o.store.root, KEY), [], "logged out, the key is gone");
+  assert.equal((await o.api("POST", "/api/opencode/logout", { provider: "../x" })).status, 400);
+  assert.deepEqual(o.servers.pids(), {}, "no server left");
+  await o.stop();
+
+  // No OpenCode on the machine: the login is refused plainly.
+  const none = await office({ bin: null });
+  const r2 = await none.api("POST", "/api/opencode/login", { provider: "opencode-go", key: KEY });
+  assert.equal(r2.status, 400);
+  assert.match(r2.body.error, /not installed/);
+  await none.stop();
 });

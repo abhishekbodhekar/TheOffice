@@ -401,6 +401,8 @@ export class OpenCodeRuntime implements Runtime, TerminalViews {
   private readonly typedQuietMs: number;
   private closed = false;
   /** Kept servers, by employee (those that run as a terminal). */
+  /** Counts the office's OpenCode login changes: part of every kept server's launch key. */
+  private loginGen = 0;
   private readonly hosts = new Map<string, Host>();
   private readonly starting = new Map<string, Promise<Host>>();
   /** A kept server that keeps failing to start is not tried again at once, by employee. */
@@ -547,7 +549,7 @@ export class OpenCodeRuntime implements Runtime, TerminalViews {
     for (const s of want.values()) {
       const h = this.hosts.get(s.employeeId);
       // Started with other settings (model, level, tools, skills, folders): started again once it is idle.
-      if (h && !h.stopping && h.launchKey !== hostKey(s) && idle(h)) {
+      if (h && !h.stopping && h.launchKey !== this.launchKeyOf(s) && idle(h)) {
         void this.stopHost(s.employeeId).then(() => { if (!this.closed && !this.hosts.has(s.employeeId)) this.keep([...want.values()]); });
         continue;
       }
@@ -598,7 +600,7 @@ export class OpenCodeRuntime implements Runtime, TerminalViews {
     const req: TurnRequest = { ...spec, prompt: "", signal: abort.signal };
     const live = this.newLive(req);
     const host: Host = {
-      employeeId: id, launchKey: hostKey(spec), req, abort, live, server: null, sessionId: null, madeSession: null,
+      employeeId: id, launchKey: this.launchKeyOf(spec), req, abort, live, server: null, sessionId: null, madeSession: null,
       started: Promise.resolve(), up: false, stopping: null, events: null, office: null, busy: false, typed: new Map(), quiet: [], asking: new Map(),
     };
     this.hosts.set(id, host);
@@ -1104,6 +1106,15 @@ export class OpenCodeRuntime implements Runtime, TerminalViews {
     if (!model) throw new Error(loginHelp(home));
     return model;
   }
+
+  /**
+   * The office's OpenCode login changed (Settings logged a provider in or out). Running servers read the login when
+   * they started, so each kept server starts again once it is idle; a background turn starts a fresh one anyway.
+   */
+  loginChanged(): void { this.loginGen++; }
+
+  /** What a kept server was started with: its settings, and the login as it was then. */
+  private launchKeyOf(spec: SessionSpec): string { return `${this.loginGen}|${hostKey(spec)}`; }
 
   async close(): Promise<void> {
     this.closed = true;
