@@ -22,14 +22,14 @@ import { ownerSay, sendMessage } from "./engine/mail.ts";
 import { answerAsk, approveHire, declineHire, rosterLine } from "./engine/team.ts";
 import { addProject, isGit, projects, repoDir, retireWorkspace } from "./engine/projects.ts";
 import { answerPermission } from "./engine/permissions.ts";
-import type { Engine as EngineName, RecordEvent } from "./types.ts";
+import { ENGINES, type Engine as EngineName, type RecordEvent } from "./types.ts";
 
 const HELP = `office: run a lasting team of AI agents.
 
   office init                               make the data folder, with Michael the floor manager in it
   office project add NAME [--git URL | --plain]   make a project: clone, new git repository, or plain folder
   office project list
-  office hire --name N --role "R" [--model M] [--reports-to ID] [--project P] [--instructions "T"] [--runtime terminal|sdk] [--engine claude|codex] [--permissions ask|auto|all]   (terminal unless you say sdk; codex runs in the background)
+  office hire --name N --role "R" [--model M] [--reports-to ID] [--project P] [--instructions "T"] [--runtime terminal|sdk] [--engine claude|codex|opencode] [--permissions ask|auto|all]   (terminal unless you say sdk; codex and opencode run in the background)
   office hire --request HIRE_ID [--name N] [--model M]   create the employee a hire request asked for
   office decline HIRE_ID ["reason"]         turn a hire request down
   office asks                               everything waiting on the owner
@@ -75,10 +75,10 @@ function runtimeOf(v: string | undefined): "sdk" | "terminal" | undefined {
   return v;
 }
 
-function engineOf(v: string | undefined): "claude" | "codex" | undefined {
+function engineOf(v: string | undefined): EngineName | undefined {
   if (v === undefined) return undefined;
-  if (v !== "claude" && v !== "codex") fail("--engine is claude or codex");
-  return v;
+  if (!(ENGINES as readonly string[]).includes(v)) fail("--engine is claude, codex or opencode");
+  return v as EngineName;
 }
 
 function fail(msg: string): never {

@@ -1,4 +1,4 @@
-// Sends each employee's turns to the runtime it is set to: the Agent SDK, a live terminal, or Codex.
+// Sends each employee's turns to the runtime it is set to: the Agent SDK, a live terminal, Codex, or OpenCode.
 import type { LooseEvent, Runtime, RuntimeEvent, SessionSpec, TurnOutcome, TurnRequest } from "./types.ts";
 
 export class RouterRuntime implements Runtime {
@@ -19,15 +19,17 @@ export class RouterRuntime implements Runtime {
 
   runTurn(req: TurnRequest, emit: (e: RuntimeEvent) => void): Promise<TurnOutcome> {
     if (req.engine === "codex") {
-      if (!this.codex) return Promise.resolve({ ok: false, sessionId: req.resume, result: "", error: "this office runs no Codex", costUsd: 0, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null });
+      if (!this.codex) return Promise.resolve(refused(req, "this office runs no Codex"));
       return this.codex.runTurn(req, emit);
     }
+    // OpenCode is not built yet (docs/opencode-plan.md, step 3): its turn fails, and never falls through to Claude.
+    if (req.engine === "opencode") return Promise.resolve(refused(req, "this office runs no OpenCode"));
     return (req.runtime === "terminal" ? this.terminal : this.sdk).runTurn(req, emit);
   }
 
   keep(specs: SessionSpec[]): void {
     // A Codex employee's terminal is its own app-server, which Codex's terminal app views: the Codex runtime keeps it.
-    this.terminal.keep?.(specs.filter((s) => s.runtime === "terminal" && s.engine !== "codex"));
+    this.terminal.keep?.(specs.filter((s) => s.runtime === "terminal" && (s.engine ?? "claude") === "claude"));
     this.codex?.keep?.(specs.filter((s) => s.runtime === "terminal" && s.engine === "codex"));
   }
 
@@ -40,4 +42,8 @@ export class RouterRuntime implements Runtime {
     await this.sdk.close?.();
     await this.codex?.close?.();
   }
+}
+
+function refused(req: TurnRequest, error: string): TurnOutcome {
+  return { ok: false, sessionId: req.resume, result: "", error, costUsd: 0, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null };
 }

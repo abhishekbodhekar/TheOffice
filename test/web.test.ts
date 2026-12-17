@@ -243,7 +243,7 @@ test("delete an employee, pause and resume the floor, and make, list and downloa
   assert.equal(limits[0].engine, "codex");
   assert.equal(limits[0].who, "Codex employees");
   assert.equal(limits[0].until, until);
-  assert.equal((await o.api("POST", "/api/floor/lift", { engine: "opencode" })).status, 400);
+  assert.equal((await o.api("POST", "/api/floor/lift", { engine: "gpt" })).status, 400);
   assert.deepEqual((await o.api("POST", "/api/floor/lift", { engine: "codex" })).body.limits, []);
   o.store.setPlanHold("claude", { until, reason: "the Claude plan's usage limit was reached", employee: jim.id });
   o.store.setPlanHold("codex", { until, reason: "the ChatGPT plan's usage limit was reached", employee: jim.id });

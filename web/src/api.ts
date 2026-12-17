@@ -1,7 +1,7 @@
 // Calls to the server: one helper that sends JSON with the right headers, the shapes the server answers with,
 // and small helpers to show times and numbers.
 import type {
-  AskRequest, Attachment, Employee, HireRequest, Message, OfficeSettings, PermissionRequest, RecordEvent, Schedule, Task,
+  AskRequest, Attachment, Employee, Engine, HireRequest, Message, OfficeSettings, PermissionRequest, RecordEvent, Schedule, Task,
 } from "../../src/types.ts";
 
 export type { AskRequest, Attachment, Employee, HireRequest, Message, OfficeSettings, PermissionRequest, RecordEvent, Schedule, Task };
@@ -61,7 +61,7 @@ export interface Floor {
   /** `by: "owner"` is a pause the owner set; it has no end until the owner resumes. */
   pause: { until: string; reason: string; by?: "owner" } | null;
   /** Plans at their usage limit: only the employees on that plan wait; the others work on. */
-  limits?: { engine: "claude" | "codex"; plan: string; who: string; until: string; reason: string }[];
+  limits?: { engine: Engine; plan: string; who: string; until: string; reason: string }[];
   tokenSet: boolean;
   /** Where the token comes from: saved in the browser, set on the server, or not there. */
   tokenSource: "saved" | "server" | "none";

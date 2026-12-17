@@ -1,6 +1,7 @@
 // Shared shapes. Every path stored in the data folder is relative to it.
 
-export type Engine = "claude" | "codex";
+export type Engine = "claude" | "codex" | "opencode";
+export const ENGINES: readonly Engine[] = ["claude", "codex", "opencode"];
 
 export type EmployeeStatus = "active" | "paused" | "stopped" | "archived";
 

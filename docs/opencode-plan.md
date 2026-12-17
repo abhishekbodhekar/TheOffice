@@ -1,6 +1,6 @@
 # OpenCode employees: analysis and plan
 
-Status: plan; step 0 (the trial) done, nothing built. Owner asked 17 Dec: "start building opencode integration; plan the work, with a
+Status: step 0 (the trial) done; step 1 (engine plumbing) built. Owner asked 17 Dec: "start building opencode integration; plan the work, with a
 detailed analysis of the OpenCode agent and how it can be integrated into the office." Michael accepted the plan
 on 17 Dec with conditions (m-mxr8a9naaa9e2e), written into step 0, the known limits and steps 4 and 5 below.
 **Step 0, the trial, was run on 17 Dec on the owner's install: `docs/opencode-trial.md`.** Its answers are written
@@ -287,7 +287,8 @@ the model empty, the office takes the first entry of `GET /config/providers` `de
     **not a sandbox**.
 - **Plugins run in-process.** If OpenCode changes how `tool.execute.before` works, the boundary weakens. So the
   office pins the version it supports, checks `/global/health` against it, and refuses to start an employee on
-  an untested version until the owner accepts it.
+  an untested version until the owner accepts it. Before the pin moves, the trial scripts in
+  `test/fixtures/opencode/trial/` are run again on the new version (Michael's condition on step 0).
 - **Memory**: one OpenCode process per OpenCode employee *(trial: about 270 MB idle, 350 MB loaded, 550 MB after
   a dozen turns; ten employees take 3.5 to 5.5 GB)*.
 - **Two server routes run commands without the hook** *(trial)*: `POST /session/:id/shell` (the TUI's `!command`)
@@ -354,7 +355,12 @@ Each step is its own commit on my branch, reviewed by Michael before the next. T
    OpenCode employee. *Done when*:
    - tests show a write into a colleague's folder refused through each tool shape (bash, write, edit,
      apply_patch, an MCP tool);
-   - the mutation: with the plugin removed, the same writes succeed on the stand-in.
+   - the mutation: with the plugin removed, the same writes succeed on the stand-in;
+   - the plugin judges every call as the employee whose server it runs in, never by session id: a subagent's
+     call (a child session) is judged the same way (Michael's condition on step 0);
+   - the server password stays out of the employee's reach, because `/session/:id/shell` and the pty routes run
+     commands without the hook: tests show it blank in a command's environment, and the boundary's refusal of a
+     process's environment file holding for the server's process (Michael's condition on step 0).
 5. **Permission levels.** `OPENCODE_PERMISSION` per level, `permission.asked` → `askPermission` → reply,
    `doom_loop`, `question` denied. *Done when*:
    - each level's table row is a test;
@@ -363,7 +369,8 @@ Each step is its own commit on my branch, reviewed by Michael before the next. T
      it as ended, not hung.
 6. **Tools, skills, standing text.** The office MCP server, outside tool servers, `skills.paths` and skills off,
    the standing file, restart on change. *Done when* tests show an office tool call, a skill switched off, and
-   the standing text in the config.
+   the standing text in the config. Also tried for real, as the trial could not (Michael's condition on step 0):
+   apply_patch on a real `gpt-` model, and an MCP server's environment (the server password must not be in it).
 7. **Terminal.** The kept server, `opencode attach` in the pty, typed turns, questions answered in the TUI,
    restart rules. *Done when* tests with the stand-in cover a typed turn, then mail, and a question answered on
    either side.

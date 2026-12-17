@@ -26,7 +26,7 @@ import { askedBackup } from "../backup-asked.ts";
 import type { TerminalViews } from "../runtime/pty-view.ts";
 import { CodexLogin, codexLogout, codexModels, codexStatus } from "../runtime/codex-info.ts";
 import { codexBin, sandboxProblem } from "../runtime/codex-home.ts";
-import type { Attachment, Employee, Engine as EngineName, OfficeSettings, RecordEvent, Schedule } from "../types.ts";
+import { ENGINES, type Attachment, type Employee, type Engine as EngineName, type OfficeSettings, type RecordEvent, type Schedule } from "../types.ts";
 
 const COOKIE = "office_session";
 const TYPES: Record<string, string> = {
@@ -63,6 +63,7 @@ class HttpError extends Error {
   }
 }
 const bad = (msg: string): never => { throw new HttpError(400, msg); };
+const engineOf = (v: unknown): EngineName => (ENGINES as readonly unknown[]).includes(v) ? (v as EngineName) : bad("engine is claude, codex or opencode");
 
 interface Ctx {
   req: http.IncomingMessage;
@@ -463,17 +464,18 @@ export class WebServer {
     R("POST", "/api/employees", ({ body }) => {
       if (!String(body.name ?? "").trim() || !String(body.role ?? "").trim()) bad("a name and a role are needed");
       if (body.isFloorManager) bad("there is one floor manager, Michael; another cannot be created");
-      if (body.engine !== undefined && body.engine !== "claude" && body.engine !== "codex") bad("engine is claude or codex");
-      const codex = body.engine === "codex";
+      const engineName = body.engine === undefined ? "claude" : engineOf(body.engine);
+      // Codex and OpenCode have their own logins: only a Claude employee in the background needs the Claude token.
+      const codex = engineName !== "claude";
       if (!codex && body.runtime === "sdk" && !hasToken()) bad(NEEDS_TOKEN);
       const e = store.addEmployee({
         name: String(body.name).trim(), role: String(body.role).trim(), instructions: String(body.instructions ?? ""),
-        // No model on Codex: Codex's own default, not the office's Claude one.
+        // No model on Codex or OpenCode: their own default, not the office's Claude one.
         model: body.model || (codex ? "" : undefined), reportsTo: body.reportsTo || "owner", project: body.project || null,
-        // A Codex employee runs in the background unless a terminal is asked for; a Claude one in a terminal unless SDK is.
+        // A Codex or OpenCode employee runs in the background unless a terminal is asked for; a Claude one in a terminal unless SDK is.
         runtime: codex ? (body.runtime === "terminal" ? "terminal" : "sdk") : body.runtime === "sdk" ? "sdk" : "terminal",
         permissions: ["ask", "auto", "all"].includes(body.permissions) ? body.permissions : undefined,
-        ...(codex ? { engine: "codex" as const } : {}),
+        ...(codex ? { engine: engineName } : {}),
       });
       const budget = Number(body.tokensPerDay);
       if (body.tokensPerDay !== undefined && body.tokensPerDay !== "" && Number.isFinite(budget) && budget >= 0) return this.view(store.updateEmployee(e.id, { tokensPerDay: budget }));
@@ -488,11 +490,11 @@ export class WebServer {
       }
       if ("project" in body) change.project = body.project || null;
       // The engine is set at hire: naming another one is refused by the store.
-      if ("engine" in body) change.engine = body.engine === "codex" ? "codex" : body.engine === "claude" ? undefined : bad("engine is claude or codex");
+      if ("engine" in body) { const named = engineOf(body.engine); change.engine = named === "claude" ? undefined : named; }
       if ("runtime" in body) {
         if (body.runtime !== "sdk" && body.runtime !== "terminal") bad("runtime is sdk or terminal");
-        // Codex in the background needs no Claude token.
-        if (body.runtime === "sdk" && e.engine !== "codex" && !hasToken()) bad(NEEDS_TOKEN);
+        // Codex or OpenCode in the background needs no Claude token.
+        if (body.runtime === "sdk" && (e.engine ?? "claude") === "claude" && !hasToken()) bad(NEEDS_TOKEN);
         change.runtime = body.runtime;
       }
       if ("permissions" in body) {
@@ -564,7 +566,7 @@ export class WebServer {
     });
     // Ends one plan's hold before its reset ("Try now"). If the plan is still at its limit, the next turn holds it again.
     R("POST", "/api/floor/lift", ({ body }) => {
-      const eng = body.engine === "codex" ? "codex" : body.engine === "claude" ? "claude" : bad("engine is claude or codex");
+      const eng = engineOf(body.engine);
       this.lift(eng);
       engine.tick();
       return { limits: this.limits() };

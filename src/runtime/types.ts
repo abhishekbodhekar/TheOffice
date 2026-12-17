@@ -1,12 +1,12 @@
 // The runtime adapter boundary. The engine knows only these shapes, never the Agent SDK.
-import type { Usage } from "../types.ts";
+import type { Engine, Usage } from "../types.ts";
 
 export interface TurnRequest {
   employeeId: string;
   /** How this employee runs: through the Agent SDK, or as a live Claude Code terminal. */
   runtime: "sdk" | "terminal";
-  /** Which agent runs the turn: Claude Code, or Codex. */
-  engine?: "claude" | "codex";
+  /** Which agent runs the turn: Claude Code, Codex or OpenCode. */
+  engine?: Engine;
   /** Folder the session works in. */
   cwd: string;
   /** Claude Code's own folder inside the data folder. */

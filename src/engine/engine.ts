@@ -27,9 +27,9 @@ const MAX_FAILURES = 5;
 const MAX_ITEM_CHARS = 16_000;
 
 /** Whose plan each engine's employees run on, as the owner knows it. */
-export const PLAN_NAME: Record<EngineName, string> = { claude: "the Claude plan", codex: "the ChatGPT plan" };
+export const PLAN_NAME: Record<EngineName, string> = { claude: "the Claude plan", codex: "the ChatGPT plan", opencode: "the OpenCode login" };
 /** The employees a plan's usage limit holds. */
-export const ENGINE_FOLK: Record<EngineName, string> = { claude: "Claude employees", codex: "Codex employees" };
+export const ENGINE_FOLK: Record<EngineName, string> = { claude: "Claude employees", codex: "Codex employees", opencode: "OpenCode employees" };
 
 export interface EngineOptions {
   pollMs?: number;
