@@ -1,0 +1,323 @@
+# OpenCode employees: analysis and plan
+
+Status: plan, nothing built. Owner asked 17 Dec: "start building opencode integration; plan the work, with a
+detailed analysis of the OpenCode agent and how it can be integrated into the office."
+
+Everything below was read from OpenCode **1.19.6** (latest release, 17 Nov 2026): its published SDK and plugin
+packages (`@opencode-ai/sdk`, `@opencode-ai/plugin`), its source at tag `v1.19.6`
+(github.com/anomalyco/opencode, formerly sst/opencode) and its docs at that tag. OpenCode is **not installed**
+on this machine, so nothing here has been run. Items marked *(trial)* are read from the source but still need
+a live check before code depends on them.
+
+## 1. What OpenCode is
+
+An open-source (MIT) coding agent, much like Claude Code or Codex, written in TypeScript and shipped as one
+compiled binary (`opencode`, installed with `npm i -g opencode-ai` or its install script). It is not tied to one
+model company: it talks to some 75 providers through the AI SDK and models.dev.
+
+**Client and server.** Running `opencode` starts a server and a terminal UI (TUI) that is only a client of that
+server. Both halves can be run apart:
+
+| Command | What it is |
+|---|---|
+| `opencode serve --hostname 127.0.0.1 --port N` | Headless HTTP server. OpenAPI 3.1 spec at `/doc`. Events as a server-sent stream at `/event`. |
+| `opencode attach http://127.0.0.1:N --session S --dir D` | The TUI as a viewer of a running server. Typing there makes turns on the server. |
+| `opencode run [--attach URL] [--format json] "..."` | One-shot, non-interactive turn. |
+| `opencode acp` | The Agent Client Protocol over stdio (JSON-RPC), for editors. |
+
+**The API surface that matters to the office** (all over HTTP, from the SDK's generated types):
+- Sessions: `POST /session` (create; takes a per-session `permission` ruleset), `POST /session/:id/prompt_async`
+  (send a turn, return at once), `POST /session/:id/message` (send and wait), `POST /session/:id/abort`,
+  `GET /session/:id/message` (the conversation), `GET /session/status`.
+- A prompt body takes `parts` (text, files), `model {providerID, modelID}`, `agent`, `system`, `tools`, and a
+  caller-chosen `messageID`.
+- Questions: `GET /permission`, `POST /permission/:requestID/reply {reply: once|always|reject, message?}`.
+- Logins: `GET /provider/auth` (methods), `POST /provider/:id/oauth/authorize` and `/oauth/callback`,
+  `PUT /auth/:id` (an API key). Models: `GET /provider`, `GET /config/providers`.
+- Health: `GET /global/health` gives `{healthy, version}`.
+- The server can be locked with HTTP basic auth: `OPENCODE_SERVER_PASSWORD` (user `opencode`). Without it,
+  `serve` prints "server is unsecured". It listens on TCP only: no unix socket.
+
+**Events** (`/event`): `session.status` (busy/idle/retry), `session.idle`, `session.error`,
+`message.updated` (a message, with its tokens and cost once done), `message.part.updated` (text, tool calls and
+their results as they happen), `permission.asked`, `permission.replied`, `question.asked`, `session.compacted`,
+`todo.updated`, and more.
+
+**Tokens and cost.** Every finished assistant message carries `tokens {input, output, reasoning, cache {read,
+write}}` and `cost` in dollars (from models.dev prices; 0 on a subscription login). That maps one-to-one onto the
+office's `Usage`.
+
+**Plugins.** JavaScript/TypeScript modules run *inside* the OpenCode process. They are loaded from the global
+config folder's `plugins/`, a project's `.opencode/plugins/`, or npm. Hooks that matter here:
+- `tool.execute.before (input {tool, sessionID, callID}, output {args})`. Read in `session/tools.ts`: it runs
+  before **every** tool: built-in ones (bash, read, edit, write, apply_patch, glob, grep, list, task, skill,
+  webfetch…), every MCP tool, MCP resource reads, and a subagent's task (`session/prompt.ts`). It runs *before*
+  OpenCode's own permission check. A hook that throws stops the call (the docs' `.env` example does this;
+  `Plugin.trigger` awaits each hook, so the throw ends the tool's run) *(trial: what the model sees)*.
+- `tool.execute.after`, `shell.env` (the environment of every shell command it runs; a plugin can set or
+  override variables), `experimental.chat.system.transform` (add system text), `event` (every bus event),
+  `permission.ask`.
+
+**Permissions.** Per tool, `allow | ask | deny`, with wildcard patterns where the last match wins:
+`bash: {"*": "ask", "git *": "allow"}`, `edit: {"src/**": "allow"}`. Keys: read, edit (covers write and
+apply_patch), glob, grep, list, bash, task, skill, lsp, question, webfetch, websearch, `external_directory`
+(any path outside the working folder), `doom_loop` (the same call three times). **Defaults are permissive**:
+almost everything is `allow`; only `external_directory` and `doom_loop` ask. An `ask` becomes a
+`permission.asked` event and waits for a reply on the HTTP API; the TUI shows it too, and the first answer wins.
+Two details from the source (`permission/index.ts`, `session/processor.ts`):
+- A **reject with a message** is fed back to the model as a correction and the turn carries on. A reject
+  *without* a message stops the whole turn. So the office must always give a reason, as it does for Claude.
+- One reject also rejects every other open question of the same session.
+
+**No sandbox.** Unlike Codex, OpenCode runs commands straight on the machine, as Claude Code does. Only the
+permission rules and plugins stand in the way. So for the office, an OpenCode employee is held like a Claude
+employee (hook plus levels), not like a Codex one (hook plus OS sandbox).
+
+**Config, and its order** (`config/config.ts`; later wins, objects merge deeply, arrays are joined): remote
+well-known config, then the global `~/.config/opencode/opencode.json`, then `OPENCODE_CONFIG` (a file), then
+the project's `opencode.json` files (walking up from the working folder), then `.opencode/` folders (global,
+the project's, `OPENCODE_CONFIG_DIR`), then `OPENCODE_CONFIG_CONTENT` (inline JSON), then managed config
+(`/etc/opencode`), then **`OPENCODE_PERMISSION`** (JSON merged into `permission`, last of all).
+`OPENCODE_DISABLE_PROJECT_CONFIG=1` drops the project's `opencode.json` and its `.opencode/` folder, plugins
+included.
+
+**Where it keeps things** (`core/global.ts`, XDG folders):
+- `$XDG_DATA_HOME/opencode/auth.json` (0600): provider logins and keys.
+- `$XDG_DATA_HOME/opencode/opencode.db`: **all sessions, in SQLite** (WAL). It can be moved per process with
+  `OPENCODE_DB`.
+- `$XDG_CONFIG_HOME/opencode/`: global config, plugins, skills, `AGENTS.md`.
+- `$XDG_CACHE_HOME/opencode/`: npm plugins, the models list.
+- `$XDG_STATE_HOME/opencode/`.
+
+So pointing the four `XDG_*` variables at a folder in the office's data folder isolates OpenCode completely
+from the owner's own OpenCode, as `CODEX_HOME` does for Codex.
+
+**Instructions and skills.**
+- It reads `AGENTS.md` walking up from the working folder. If there is none, it reads `CLAUDE.md`, so a project
+  written for Claude employees works.
+- It reads the global `AGENTS.md`, or failing that `~/.claude/CLAUDE.md`, plus any files listed in config
+  `instructions`.
+- Skills (`SKILL.md`, the same format as Claude's) come from `~/.claude/skills`, `~/.agents/skills`, the
+  project's `.claude/skills` and `.agents/skills`, the config folders' `skill(s)/`, and config `skills.paths`.
+  A skill can be denied per name with the `skill` permission.
+- Each is switched off with `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT` and `OPENCODE_DISABLE_CLAUDE_CODE_SKILLS`
+  (`OPENCODE_DISABLE_CLAUDE_CODE` for all) *(trial: these are named in the docs but not in the core flag file)*.
+
+**MCP.** Local (`command` array plus `environment`) and remote (`url` plus `headers`) servers. Their tools show
+to the model as `<server>_<tool>`.
+
+**Logins and models.** This decides what an OpenCode employee costs:
+- **ChatGPT Plus/Pro**: built in, including a **headless device-code login**, the same kind as the office's
+  Codex login.
+- GitHub Copilot and GitLab Duo subscriptions.
+- **OpenCode Zen** (pay as you go) and **OpenCode Go** (a low-cost subscription for open models).
+- API keys for any provider: OpenRouter, DeepSeek, Moonshot, Z.ai, Groq, Bedrock, Vertex, Azure…
+- Local models (Ollama, LM Studio).
+- **Not the owner's Claude plan.** OpenCode dropped Claude Pro/Max login in 1.3.0 because Anthropic prohibits
+  using that plan in other tools. Claude models in OpenCode need an Anthropic API key, billed per token. I will
+  not wire in the third-party plugins that bring it back.
+
+## 2. How it fits the office
+
+The office already has two engines. **Claude** runs through the Agent SDK or a Claude Code terminal, its
+boundary a PreToolUse hook. **Codex** runs through `codex app-server`, its boundary a hook plus Codex's sandbox.
+The engine plumbing exists end to end: `Engine` in `src/types.ts`, `TurnRequest.engine`, `RouterRuntime`, hire
+and the CLI's `--engine`, the model picker, Settings login, backups, the boundary's secret folders.
+
+OpenCode slots in as a third engine. Its shape is closest to Codex's: one server process per employee that the
+office drives over a protocol, plus an attached viewer for the terminal. Its holding is closest to Claude's:
+no sandbox, so a hook plus levels.
+
+### Recommended design
+
+**One `opencode serve` per OpenCode employee**, started by the office:
+- `--hostname 127.0.0.1 --port 0`, a fresh random `OPENCODE_SERVER_PASSWORD` per start, the employee's working
+  copy as the folder *(trial: port 0 prints the real port)*.
+- **Background**: started for a turn, stopped after it (as Codex's background turn).
+- **Terminal**: kept running; the Terminal tab runs `opencode attach <url> --session <id> --dir <working copy>`
+  in the pty, with the password in its environment, not on the command line.
+- One server could in fact serve many folders, but the office's tools, keys and rules are per employee, so one
+  per employee is simpler and safer.
+
+Why the HTTP server, not the alternatives:
+- `opencode run` is one process per turn: no way to put a question to the owner mid-turn, and no terminal to
+  attach.
+- `opencode acp` (stdio JSON-RPC) would do background turns, but gives no TUI to attach and carries less (no
+  cost, no reply-with-reason). ACP is worth remembering for a later engine that only speaks ACP, such as Gemini
+  CLI or Goose.
+- The HTTP server gives both runtimes on one connection, full events, tokens and cost, and question replies
+  with a reason.
+
+**Its own folder: `opencode-home/` in the data folder.**
+- `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `XDG_STATE_HOME` point there, so the owner's own
+  OpenCode is never touched. The login (`auth.json`) is shared by all OpenCode employees, as Codex's is.
+- `OPENCODE_DB=<opencode-home>/db/<employee>.db`: one database per employee. There is no lock contention between
+  employees, and an employee's conversations can be deleted or backed up on their own.
+- Per employee, a config file `opencode-home/employees/<id>/opencode.json` (0600), given as `OPENCODE_CONFIG`.
+  It holds the model, MCP servers (with key values), skills paths, instructions, `share: "disabled"`,
+  `autoupdate: false`, and `question: deny`. It is a file, not `OPENCODE_CONFIG_CONTENT`, because every command
+  the model runs inherits the server's environment and could print keys from it.
+- `OPENCODE_DISABLE_PROJECT_CONFIG=1`, so a project's own `opencode.json` or `.opencode/plugins` can neither
+  loosen the office's rules nor run code inside OpenCode. The project's `AGENTS.md`/`CLAUDE.md` is still read
+  *(trial)*. Trade-off: a project's own OpenCode settings are ignored for office employees.
+- The office's own plugin restores the real `XDG_*` variables and blanks the password in `shell.env`, so the
+  commands the model runs (git, npm…) see the machine as usual *(trial)*.
+- The boundary adds `opencode-home`, `~/.config/opencode` and `~/.local/share/opencode` to the folders no
+  employee may touch, as `codex-home` and `.codex` are now. It also adds the new variable names to the words it
+  refuses.
+
+**The boundary: an office plugin, `office-guard.js`**, written into `opencode-home/config/opencode/plugins/`
+(the global plugin folder, which is still loaded when project config is off).
+- In `tool.execute.before`, it sends the call to the office's existing bridge (the same `/hook` that Claude's
+  terminal hooks and Codex's hook reach, with the employee's key). It throws on "deny", fail-closed if the
+  bridge does not answer.
+- It maps OpenCode's tools onto the shapes `boundary.ts` already judges:
+  - `bash {command}` → Bash;
+  - `read/edit/write {filePath}` → Read/Edit/Write;
+  - `apply_patch {patchText}` → each file in the patch, reusing the Codex patch reading (same patch format);
+  - `glob/grep/list {path}` → Read of that folder;
+  - `office_*` → the office's own tools.
+- An "ask" from the boundary (a colleague's folder) goes to the owner as for the other engines.
+- At start the plugin says hello to the bridge. The office sends no turn to a server whose plugin has not said
+  hello, as a Codex turn does not start without its trusted hook.
+
+**Permission levels**, written into `OPENCODE_PERMISSION` (merged last, so nothing can override it):
+
+| Level | OpenCode employee |
+|---|---|
+| ask | Reads (read, glob, grep, list), the todo list and allowed skills: allow. Everything else (bash, edit, webfetch, `external_directory`…): `ask`. Each `permission.asked` goes through the office's `askPermission`, the same function Claude uses (boundary, everyday list, "allowed for good", then the owner). The office replies `once`, or `reject` with the owner's reason. |
+| auto | OpenCode has no checker like Claude Code's. Work inside the working copy and the employee's folder runs. Leaving them (`external_directory`) and `doom_loop` are put to the owner. Close to Codex's "auto". |
+| all | Everything allowed. The boundary plugin still holds. |
+
+- The `question` tool is denied. Its use would hang a background turn. Employees ask through the office's
+  `ask_owner`, as Claude employees do.
+- In the terminal, a question shows both in the TUI and on the Asks page. `permission.replied` closes the
+  office's copy whichever side answered first: the lesson of e22a6eb, solved here by an event.
+
+**Office tools**: a local MCP server `office` running `node bridge-client.mjs mcp`, the existing stdio bridge
+with the employee's address and key in its own `environment`. The model sees them as `office_send_message` and
+so on *(trial: the standing text names the tools; check the names read well)*. The owner's outside tool servers
+are converted from Claude's form to OpenCode's `local`/`remote` form.
+
+**Standing text**: written to `opencode-home/employees/<id>/standing.md` and listed in `instructions`, so it
+holds for turns typed in the terminal too. A per-prompt `system` would hold only for the office's own turns.
+*(trial: confirm `instructions` are re-read when the file changes, or restart the server on change, as Codex
+does.)*
+
+**Skills**: `skills.paths` holds the office's starter skills and the owner's skills folder. The skills switched
+off for the employee are `skill: {"<name>": "deny"}`. The owner's personal `~/.claude/skills` and
+`~/.agents/skills` are off.
+
+**A turn** (the runtime, `src/runtime/opencode.ts`):
+1. Make sure the server is up and healthy, and the plugin has said hello.
+2. Create the session, or reuse the employee's session id. Sessions persist in the employee's database, so
+   resume is just the id.
+3. Open `/event`, then send `prompt_async` with an office-chosen `messageID`, so the office knows its own turns
+   from ones typed in the terminal *(trial: the id format OpenCode accepts)*.
+4. Map events to the office's `RuntimeEvent`s:
+   - text parts → `text`;
+   - tool parts → `tool_use`/`tool_result`;
+   - each finished assistant message → `usage` and the summed `Usage`;
+   - `session.compacted` → `compacted`;
+   - `session.status retry` → a logged retry;
+   - `session.error` → the outcome's error.
+5. The turn ends on `session.idle` for its session. A cut turn sends `abort`; if the session is not idle 5 s
+   later, the server is stopped, as for Codex.
+6. Typed turns (terminal): a user message the office did not send becomes a `typed` loose event, and its end an
+   `idle`. The office waits for a typed turn to end before starting its own, with the same 15-minute silence
+   limit as Codex.
+
+**Models**: `GET /provider` lists the connected providers' models. The employee's model is `provider/model`
+(for example `openai/<model>`); the model picker shows that list for OpenCode employees.
+
+**Login (Settings, OpenCode)**:
+- Shows the installed version and the connected providers.
+- **Connect** runs OpenCode's own login methods through a short-lived server in `opencode-home`. A device code
+  (ChatGPT headless) is shown with its link, as the Codex login is. An API-key provider takes the key into
+  `auth.json` through `PUT /auth/:id`. The key is never shown again and never written anywhere else.
+- **Disconnect** removes it.
+
+**Transcript and backups**:
+- The record view reads a conversation with `opencode export <session>` *(trial)*, or from the database through
+  the server.
+- A backup keeps `opencode-home/db/*.db`, copied safely (`VACUUM INTO`, not a raw copy of a live WAL database),
+  and never `auth.json` or the config.
+
+### Known limits, decided up front
+
+- **No sandbox.** An OpenCode employee is held like a Claude employee. The everyday list goes by command name,
+  so the "ask" limit already written in `docs/codex.md` (an everyday command writing outside the data folder)
+  applies here too.
+- **The server is reachable on 127.0.0.1** by anything on the machine. The password keeps others out, but every
+  employee runs as the same user and could read the server's environment from `/proc/<pid>/environ`. This is the
+  same class of gap as the Codex socket. The boundary will refuse `/proc/*/environ`; a command written to get
+  round that is put to the owner at "ask" only.
+- **Plugins run in-process.** If OpenCode changes how `tool.execute.before` works, the boundary weakens. So the
+  office pins the version it supports, checks `/global/health` against it, and refuses to start an employee on
+  an untested version until the owner accepts it.
+- **Memory**: one OpenCode process per OpenCode employee *(trial: measure)*.
+
+## 3. Plan
+
+Each step is its own commit on my branch, reviewed by Michael before the next. Tests use a stand-in
+(`test/fake-opencode.mjs`, a small HTTP server speaking the subset above, events included), as Codex's tests use
+`fake-codex.mjs`.
+
+0. **Trial with the real OpenCode 1.19.6**, in a scratch folder, on the owner's install and one connected
+   provider. Answer in writing every *(trial)* above:
+   - a throwing `tool.execute.before` blocks bash, edit, apply_patch, an MCP tool and a subagent's tool, and
+     what the model sees;
+   - the global plugin loads with project config off;
+   - the shape of `permission.asked` for bash, edit and `external_directory`;
+   - a reject-with-message keeps the turn going;
+   - an office-chosen `messageID` is accepted;
+   - `instructions` reach typed turns;
+   - `attach --session` views the office's session, and typed turns show on `/event`;
+   - `shell.env` resets `XDG_*`;
+   - MCP tool names; `skills.paths` and skill deny; `export`; `--port 0`; memory per server.
+
+   *Done when* `docs/opencode-trial.md` answers each, with the commands used.
+1. **Engine plumbing.** `Engine` gains `"opencode"`. Changes:
+   - hire, the CLI's `--engine opencode`, the router and the store;
+   - the runtime answers "this office runs no OpenCode" until step 3.
+
+   *Done when* an OpenCode employee can be hired and its turn fails with that message, under tests.
+2. **The home and the server host.**
+   - `opencode-home` layout and the config writer;
+   - start, health and stop of `opencode serve` (port, password);
+   - pid and start time written down, and a leftover server ended after a crash, as for Codex;
+   - the stand-in.
+
+   *Done when* tests start, check and stop a server and clean up after a killed one.
+3. **Background turn.** Session create/resume, `prompt_async`, events to `RuntimeEvent`s, usage, cost, context,
+   abort. *Done when* a woken turn reads mail and answers, its tokens reach the budget, and a cut turn stops, all
+   under tests.
+4. **Boundary plugin.** `office-guard.js`, the tool mapping, the hello check, fail-closed. *Done when* tests show
+   a write into a colleague's folder refused through each tool shape (bash, write, edit, apply_patch). A mutation
+   (plugin off) must fail them.
+5. **Permission levels.** `OPENCODE_PERMISSION` per level, `permission.asked` → `askPermission` → reply,
+   `doom_loop`, `question` denied. *Done when* each level's table row is a test.
+6. **Tools, skills, standing text.** The office MCP server, outside tool servers, `skills.paths` and skills off,
+   the standing file, restart on change. *Done when* tests show an office tool call, a skill switched off, and
+   the standing text in the config.
+7. **Terminal.** The kept server, `opencode attach` in the pty, typed turns, questions answered in the TUI,
+   restart rules. *Done when* tests with the stand-in cover a typed turn, then mail, and a question answered on
+   either side.
+8. **Pages.** Settings, OpenCode: version, providers, connect (device code and API key), disconnect. Hire form
+   engine choice and model picker. Checked in a browser (browser-check).
+9. **Record, backups, boundary list, docs.** Transcript view, database backups, the boundary additions,
+   `docs/opencode.md` written like `docs/codex.md`.
+10. **Live check with the owner.** One OpenCode employee does a real job: mail, a file edit, a skill, a refused
+    write into a colleague's folder, a question at "ask", the terminal. Close every "not yet seen".
+
+Out of scope for now: the OpenCode desktop/web app, `opencode web`, sharing, OpenCode's own
+GitHub/GitLab agents, ACP, Claude Pro/Max through plugins, and one server for many employees.
+
+## 4. What only the owner can decide
+
+1. **Which models OpenCode employees should use, on which login**: ChatGPT Plus/Pro (the same plan as Codex),
+   OpenCode Go or Zen, an API key (OpenRouter, DeepSeek, Anthropic…), or local models. Step 8 builds the
+   connect flow for whichever you pick first; the others come at little extra cost.
+2. **Installing OpenCode on the server**, pinned: `npm i -g opencode-ai@1.19.6`. Step 0 needs it, plus one
+   provider connected.
+3. Both runtimes (background and terminal), as for Codex? The plan assumes yes.
