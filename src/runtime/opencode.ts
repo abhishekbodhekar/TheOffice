@@ -26,6 +26,7 @@ import { sessionEnv } from "./claude.ts";
 import { patchFiles } from "./codex.ts";
 import { authHeader, bodyText, ocRequest, OpenCodeServers, type OpenCodeServer } from "./opencode-server.ts";
 import { mcpSafe, opencodeHomeOf, opencodeModel, opencodePaths, opencodePermission, writeStanding } from "./opencode-home.ts";
+import { providersOf } from "./opencode-info.ts";
 import { attachViewer, LAST_OUT_CHARS, newScreen, type Pty, type Shown, type TerminalViews, type Viewer } from "./pty-view.ts";
 import {
   ANSWERED_IN_TERMINAL, runTool, toolList, type LooseEvent, type Runtime, type RuntimeEvent, type SessionSpec, type TurnOutcome, type TurnRequest,
@@ -1088,13 +1089,12 @@ export class OpenCodeRuntime implements Runtime, TerminalViews {
     return out;
   }
 
-  /** The model OpenCode would use by default: the first connected provider's. None means no login. */
+  /** The model OpenCode would use by default: the first connected provider's (as Settings shows it). None means no login. */
   private async defaultModel(api: ReturnType<typeof client>, home: string): Promise<string> {
     const r = await api("GET", "/config/providers");
-    const def = r.status === 200 ? (r.json?.default ?? {}) : {};
-    const [provider, model] = Object.entries(def as Record<string, unknown>)[0] ?? [];
-    if (!provider || typeof model !== "string" || !model) throw new Error(loginHelp(home));
-    return `${provider}/${model}`;
+    const model = r.status === 200 ? providersOf(r.json).defaultModel : null;
+    if (!model) throw new Error(loginHelp(home));
+    return model;
   }
 
   async close(): Promise<void> {

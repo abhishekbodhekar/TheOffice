@@ -202,6 +202,16 @@ export function writeConfig(p: OpenCodePaths, s: EmployeeSettings, standing: str
 }
 
 /**
+ * A settings file with nothing of an employee's in it (no tool servers, instructions or skills), and the same
+ * network and install switches off: for the short-lived server that only tells the Settings page which providers
+ * the office's login has and their models.
+ */
+export function writeBareConfig(p: OpenCodePaths): void {
+  const bare = { $schema: "https://opencode.ai/config.json", autoupdate: false, share: "disabled", lsp: false, formatter: false };
+  writePrivate(p.configFile, `${JSON.stringify(bare, null, 2)}\n`);
+}
+
+/**
  * Write the office's guard into OpenCode's global plugin folder, in full (a hand change is replaced). The folder is
  * shared by every OpenCode employee, so two starts at once each write their own temporary file and rename it.
  */

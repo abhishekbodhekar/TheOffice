@@ -10,6 +10,7 @@
 //   dieAtOnce   writes "boom" to its error output and ends at once
 //   ignoreTerm  does not end on SIGTERM
 //   noLogin     no provider is connected: /config/providers lists none and has no default
+//   freeOnly    no login: only OpenCode's own free offer, as 1.19.6 gives it then (provider "opencode" with no key)
 //   noPlugins   loads no plugin (as if the office's guard were missing)
 //   port        listens on this port, as the real `--port 0` takes 4096 whenever it is free (default: any free one)
 // Each start appends one JSON line to <home>/fake-starts.log: its pid, working folder, arguments, the
@@ -119,7 +120,13 @@ const T = {
 };
 const clone = (e) => JSON.parse(JSON.stringify(e));
 
-if (process.argv[2] === "--version") { console.log(recorded.version); process.exit(0); }
+if (process.argv[2] === "--version") {
+  // The same version the health check reports, from <home>/fake-opencode.json when it names one.
+  let v = recorded.version;
+  try { v = JSON.parse(fs.readFileSync(path.join(path.dirname(process.env.XDG_CONFIG_HOME ?? "."), "fake-opencode.json"), "utf8")).version ?? v; } catch { /* the recording's */ }
+  console.log(v);
+  process.exit(0);
+}
 
 // `attach <url> --session <id> --dir <dir>`: the terminal app, viewing a server (run in a pty by the office). It
 // follows the server's events and prints the session's answers ("opencode: <text>"), its permission questions
@@ -708,7 +715,11 @@ const server = http.createServer(async (req, res) => {
   let m;
   if (req.method === "GET" && p === "/global/health") return json(res, 200, { ...recorded, version: how.version ?? recorded.version });
   await plugins(); // the first request for the folder loads them
-  if (req.method === "GET" && p === "/config/providers") return json(res, 200, how.noLogin ? { providers: [], default: {} } : providers);
+  if (req.method === "GET" && p === "/config/providers") {
+    if (how.noLogin) return json(res, 200, { providers: [], default: {} });
+    if (how.freeOnly) return json(res, 200, { ...providers, providers: providers.providers.map((x) => ({ ...x, source: "custom", key: undefined })) });
+    return json(res, 200, providers);
+  }
   if (req.method === "GET" && p === "/event") {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
     clients.add(res);

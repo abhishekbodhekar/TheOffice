@@ -26,6 +26,9 @@ import { askedBackup } from "../backup-asked.ts";
 import type { TerminalViews } from "../runtime/pty-view.ts";
 import { CodexLogin, codexLogout, codexModels, codexStatus } from "../runtime/codex-info.ts";
 import { codexBin, sandboxProblem } from "../runtime/codex-home.ts";
+import { OpenCodeInfo } from "../runtime/opencode-info.ts";
+import { OpenCodeServers } from "../runtime/opencode-server.ts";
+import { opencodeModel } from "../runtime/opencode-home.ts";
 import { ENGINES, type Attachment, type Employee, type Engine as EngineName, type OfficeSettings, type RecordEvent, type Schedule } from "../types.ts";
 
 const COOKIE = "office_session";
@@ -36,6 +39,9 @@ const TYPES: Record<string, string> = {
   ".md": "text/plain; charset=utf-8", ".pdf": "application/pdf", ".woff2": "font/woff2",
 };
 const NEEDS_TOKEN = "An employee that runs as SDK needs the Claude token, and none is set. Save one in Settings, or choose Terminal.";
+/** OpenCode takes a model as provider/model; anything else would quietly run on its default. */
+const OPENCODE_MODEL = "An OpenCode model is written provider/model, for example opencode/big-pickle. Leave it empty for OpenCode's default.";
+const checkOpenCodeModel = (model: unknown) => { if (typeof model === "string" && model.trim() && !opencodeModel(model.trim())) bad(OPENCODE_MODEL); };
 /** Settings the owner may change from the browser. */
 const SETTING_KEYS: (keyof OfficeSettings)[] = [
   "runSlots", "maxUploadBytes", "defaultModel", "permissions", "permissionTimeoutMs", "allowedCommands", "tempsPerEmployee", "tempsFloor",
@@ -85,6 +91,8 @@ export interface WebOptions {
   outsideCheckMs?: number;
   /** Where the Codex program is, and why its sandbox cannot run (tests give their own). */
   codex?: { bin: () => string | null; sandbox: () => string | null };
+  /** The office's OpenCode as the Settings page and the hire form see it; share the OpenCode runtime's servers (tests give their own). */
+  opencode?: OpenCodeInfo;
 }
 
 export class WebServer {
@@ -100,6 +108,7 @@ export class WebServer {
   private backupTimer: NodeJS.Timeout | null = null;
   private outsideTimer: NodeJS.Timeout | null = null;
   private codexLogin: CodexLogin | null = null;
+  private opencodeInfo: OpenCodeInfo | null = null;
 
   constructor(store: Store, engine: Engine, opts: WebOptions = {}) {
     this.store = store;
@@ -217,6 +226,7 @@ export class WebServer {
     if (this.outsideTimer) clearInterval(this.outsideTimer);
     if (this.backupTimer) clearInterval(this.backupTimer);
     this.codexLogin?.close();
+    await this.opencodeInfo?.close();
     for (const ws of this.sockets) ws.terminate();
     await new Promise<void>((r) => this.server.close(() => r()));
   }
@@ -468,6 +478,7 @@ export class WebServer {
       // Codex and OpenCode have their own logins: only a Claude employee in the background needs the Claude token.
       const codex = engineName !== "claude";
       if (!codex && body.runtime === "sdk" && !hasToken()) bad(NEEDS_TOKEN);
+      if (engineName === "opencode") checkOpenCodeModel(body.model);
       const e = store.addEmployee({
         name: String(body.name).trim(), role: String(body.role).trim(), instructions: String(body.instructions ?? ""),
         // No model on Codex or OpenCode: their own default, not the office's Claude one.
@@ -488,6 +499,7 @@ export class WebServer {
       for (const k of ["name", "role", "instructions", "model", "reportsTo", "status"] as const) {
         if (typeof body[k] === "string") (change as Record<string, unknown>)[k] = body[k];
       }
+      if (e.engine === "opencode") checkOpenCodeModel(body.model);
       if ("project" in body) change.project = body.project || null;
       // The engine is set at hire: naming another one is refused by the store.
       if ("engine" in body) { const named = engineOf(body.engine); change.engine = named === "claude" ? undefined : named; }
@@ -721,6 +733,11 @@ export class WebServer {
       store.log("codex-logout", { by: "owner" });
       return codexStatus(store.codexHome(), codex.bin(), codex.sandbox);
     });
+
+    // The office's OpenCode: installed at the tried version, the providers its login has, their models and its default
+    // model. The owner logs in on the server's command line (the commands are in the answer); no key passes through here.
+    const opencode = (this.opencodeInfo = this.opts.opencode ?? new OpenCodeInfo({ servers: new OpenCodeServers(), configDir: () => store.claudeHome() }));
+    R("GET", "/api/opencode", ({ url }) => opencode.status(url.searchParams.get("fresh") === "1"));
 
     R("GET", "/api/skills", skillsView);
     R("PUT", "/api/skills/:name", ({ params, body }) => {

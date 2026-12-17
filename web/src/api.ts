@@ -30,6 +30,22 @@ export interface CodexLoginView {
 
 export interface CodexModel { model: string; name: string; description: string; isDefault: boolean }
 
+/** The office's OpenCode, as Settings and the hire form show it (`/api/opencode`, src/runtime/opencode-info.ts). */
+export interface OpenCodeStatus {
+  installed: boolean;
+  version: string | null;
+  tested: string;
+  /** A provider other than OpenCode's own free offer is connected. */
+  loggedIn: boolean;
+  /** `free`: OpenCode's own free models, offered with no login. */
+  providers: { id: string; name: string; models: { model: string; name: string }[]; free: boolean }[];
+  /** provider/model; null with no login. */
+  defaultModel: string | null;
+  loginCommand: string;
+  logoutCommand: string;
+  problem: string | null;
+}
+
 /** An employee as `/api/floor` shows it: the saved fields plus live state. */
 export interface EmployeeView extends Employee {
   live: string;

@@ -9,6 +9,8 @@ import { ENGINE_FOLK, Engine } from "./engine/engine.ts";
 import { ClaudeRuntime } from "./runtime/claude.ts";
 import { CodexRuntime } from "./runtime/codex.ts";
 import { OpenCodeRuntime } from "./runtime/opencode.ts";
+import { OpenCodeInfo } from "./runtime/opencode-info.ts";
+import { OpenCodeServers } from "./runtime/opencode-server.ts";
 import { TerminalRuntime } from "./runtime/terminal.ts";
 import { joinViews } from "./runtime/pty-view.ts";
 import { RouterRuntime } from "./runtime/router.ts";
@@ -430,7 +432,9 @@ async function main() {
       const terminals = new TerminalRuntime();
       const codex = new CodexRuntime();
       // OpenCode employees: their turns run on their own `opencode serve`, held by the office's guard and levels.
-      const opencode = new OpenCodeRuntime();
+      // The Settings page asks OpenCode through the same servers, so leftovers and the shutdown cover its short-lived one.
+      const opencodeServers = new OpenCodeServers();
+      const opencode = new OpenCodeRuntime({ servers: opencodeServers });
       const engine = new Engine(store, new RouterRuntime(new ClaudeRuntime(), terminals, codex, opencode), {
         onEvent: (id, ev) => {
           web?.onRecord(id, ev);
@@ -450,6 +454,7 @@ async function main() {
           // Claude Code's terminals, Codex's terminal app viewing a Codex employee's own app-server, and OpenCode's
           // viewing an OpenCode employee's kept server.
           terminals: joinViews(terminals, codex, opencode),
+          opencode: new OpenCodeInfo({ servers: opencodeServers, configDir: () => store.claudeHome() }),
           host: process.env.OFFICE_HOST ?? "127.0.0.1", port,
           staticDir: path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "web", "dist"),
         });

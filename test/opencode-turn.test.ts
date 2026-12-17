@@ -320,7 +320,9 @@ test("the router hands an OpenCode turn to the OpenCode runtime when there is on
   assert.equal(claude.calls.length, 0);
   // Since the guard (step 4) and the levels (step 5): src/cli.ts gives its router the OpenCode runtime.
   const cli = fs.readFileSync(path.join(HERE, "..", "src", "cli.ts"), "utf8");
-  assert.match(cli, /const opencode = new OpenCodeRuntime\(\);/);
+  assert.match(cli, /const opencode = new OpenCodeRuntime\(\{ servers: opencodeServers \}\);/);
+  // The Settings page asks OpenCode through the same servers (step 8).
+  assert.match(cli, /opencode: new OpenCodeInfo\(\{ servers: opencodeServers,/);
   assert.match(cli, /new RouterRuntime\(new ClaudeRuntime\(\), terminals, codex, opencode\)/);
   // Without one, the router refuses an OpenCode turn rather than run it on another engine.
   const bare = await new RouterRuntime(claude, claude).runTurn(request(store, "oscar", "hi"), () => {});

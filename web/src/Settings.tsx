@@ -1,10 +1,10 @@
-// The settings page: limits, the everyday command list, schedules, projects, the password, the Claude token state, Codex,
+// The settings page: limits, the everyday command list, schedules, projects, the password, the Claude token state, Codex, OpenCode,
 // usage per employee, and the shared task list (read-only).
 import { useCallback, useEffect, useState } from "react";
 import { ModelPicker } from "./ModelPicker.tsx";
 import {
   api, cost, errorText, fullTime, tokens, when,
-  type BackupMade, type BackupsView, type CodexLoginView, type CodexStatus, type Floor, type OfficeSettings, type SettingsView, type TaskRow, type UsageView,
+  type BackupMade, type BackupsView, type CodexLoginView, type CodexStatus, type Floor, type OpenCodeStatus, type OfficeSettings, type SettingsView, type TaskRow, type UsageView,
 } from "./api.ts";
 
 // ---- limits ----
@@ -809,6 +809,69 @@ function TokenBox({ floor, refresh }: { floor: Floor; refresh: () => Promise<voi
   );
 }
 
+/**
+ * The office's OpenCode: installed at the version the office was tried with, the providers its login has and the
+ * model OpenCode takes by default. The owner logs in and out on the server's command line; no key passes through the
+ * office. Asking starts a short-lived OpenCode server, so the answer is kept a minute unless Check again is pressed.
+ */
+function OpenCodeBox() {
+  const [st, setSt] = useState<OpenCodeStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const load = useCallback(async (fresh: boolean) => {
+    setBusy(true);
+    setError("");
+    try { setSt(await api.get<OpenCodeStatus>(`/api/opencode${fresh ? "?fresh=1" : ""}`)); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  }, []);
+  useEffect(() => { void load(false); }, [load]);
+  const tried = !!st && st.installed && st.version === st.tested;
+  const ready = tried && !!st.defaultModel && !st.problem;
+  const logins = st ? st.providers.filter((p) => !p.free) : [];
+  const freeOnes = st ? st.providers.filter((p) => p.free) : [];
+  const count = (ps: OpenCodeStatus["providers"]) => { const n = ps.reduce((k, p) => k + p.models.length, 0); return `${n} model${n === 1 ? "" : "s"}`; };
+  return (
+    <div className="form">
+      <p className="muted">Only employees hired on OpenCode need it. OpenCode runs on the office's own login, kept apart from any personal OpenCode login on the machine.</p>
+      {!st ? <p className="muted">{busy ? "Asking OpenCode…" : ""}</p> : (
+        <ul className="codex-status">
+          <li>
+            <span className={`dot ${tried ? "idle" : "stopped"}`} aria-hidden="true" />{" "}
+            {st.installed ? `Installed${st.version ? `: version ${st.version}` : ""}. The office was tested with ${st.tested}.` : "OpenCode is not installed on the server's machine (no `opencode` program found)."}
+          </li>
+          {tried && !st.problem && (
+            <li>
+              <span className={`dot ${st.loggedIn ? "idle" : freeOnes.length ? "waiting" : "stopped"}`} aria-hidden="true" />{" "}
+              {st.loggedIn
+                ? <>The office is logged in: {logins.map((p) => p.name).join(", ")} ({count(logins)}){freeOnes.length ? <>, and OpenCode's free models are offered too</> : null}.</>
+                : freeOnes.length
+                  ? <>The office has no OpenCode login: only OpenCode's free models are offered ({count(freeOnes)}).</>
+                  : "The office is not logged in to any provider."}
+              {st.defaultModel && <> OpenCode's default model: <code>{st.defaultModel}</code></>}
+            </li>
+          )}
+          {st.problem && <li className="error">{st.problem}</li>}
+        </ul>
+      )}
+      {ready && <p className="help">Ready: hire an employee with the engine OpenCode.</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="form-actions">
+        <button type="button" disabled={busy} onClick={() => void load(true)}>{busy && st ? "Checking…" : "Check again"}</button>
+      </div>
+      {st?.installed && (
+        <details className="help" open={tried && !st.loggedIn && !st.problem}>
+          <summary>{st.loggedIn ? "Log in to another provider, or log out, on the server's command line" : "Log in on the server's command line"}</summary>
+          <p>Log in (OpenCode asks which provider, then its key or sign-in):</p>
+          <code className="cmd">{st.loginCommand}</code>
+          <p>Log out:</p>
+          <code className="cmd">{st.logoutCommand}</code>
+          <p>Then press Check again.</p>
+        </details>
+      )}
+      <p className="help">More: docs/opencode-plan.md in the office's code.</p>
+    </div>
+  );
+}
+
 /** The office's Codex: what is missing before an employee can run on it, and the owner's sign-in and log-out by a one-time code. Installing it and its sandbox are fixed on the server. */
 function CodexBox() {
   const [st, setSt] = useState<CodexStatus | null>(null);
@@ -940,6 +1003,11 @@ export function SettingsPage({ floor, tick, refresh }: { floor: Floor; tick: num
       <section>
         <h2>Codex</h2>
         <CodexBox />
+      </section>
+
+      <section>
+        <h2>OpenCode</h2>
+        <OpenCodeBox />
       </section>
 
       <section>

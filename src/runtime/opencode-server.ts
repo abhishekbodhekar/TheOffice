@@ -10,7 +10,8 @@ import path from "node:path";
 import { realProcs, type Procs } from "../engine/proc.ts";
 import { sessionEnv } from "./claude.ts";
 import {
-  OPENCODE_TESTED, SERVE_ARGS, makeHome, npmInstallPlugin, opencodeBin, opencodeHomeOf, opencodePaths, pluginInstalled, serverEnv, writeConfig, writeGuard,
+  OPENCODE_TESTED, SERVE_ARGS, makeHome, npmInstallPlugin, opencodeBin, opencodeHomeOf, opencodePaths, pluginInstalled, serverEnv, writeBareConfig, writeConfig,
+  writeGuard,
 } from "./opencode-home.ts";
 
 /** A running server: where it listens and how to get in. The password is held here only, never written down. */
@@ -34,6 +35,8 @@ export interface ServerSpec {
   servers?: Record<string, Record<string, unknown>>;
   /** Skills switched off for this employee. */
   skillsOff?: string[];
+  /** A server that runs no turn (the Settings page's): a settings file with nothing of an employee's. */
+  bare?: boolean;
 }
 
 export interface ServersOptions {
@@ -153,7 +156,8 @@ export class OpenCodeServers {
     makeHome(p);
     await this.pluginOnce(p.pluginDir, id);
     // The owner's own skills are in the data folder, beside claude-home.
-    writeConfig(p, { model: spec.model, cwd: spec.cwd, servers: spec.servers ?? {}, skillsOff: spec.skillsOff ?? [], ownSkills: path.join(path.dirname(spec.configDir), "skills") }, spec.standing ?? "");
+    if (spec.bare) writeBareConfig(p);
+    else writeConfig(p, { model: spec.model, cwd: spec.cwd, servers: spec.servers ?? {}, skillsOff: spec.skillsOff ?? [], ownSkills: path.join(path.dirname(spec.configDir), "skills") }, spec.standing ?? "");
     writeGuard(p);
     await this.endLeftover(p.pidFile);
     if (this.closed) throw new Error("the office is stopping");
