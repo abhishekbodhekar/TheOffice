@@ -113,7 +113,8 @@ test("an employee set to run as a terminal: turns, a permission question, an off
   assert.equal(store.state(jan.id).sessionId, session, "the same session after the restart");
   // A project's own settings file is never read, and nothing may switch the office's hooks off.
   ownerSay(store, jan.id, "Which setting SOURCES do you read?");
-  await until(() => texts().at(-1)?.startsWith("sources:") === true, "the turn about settings");
+  // The turn's words reach the record before its end does: wait for the end, so the count below is the final one.
+  await until(() => texts().at(-1)?.startsWith("sources:") === true && !store.state(jan.id).lock, "the turn about settings");
   assert.equal(texts().at(-1), "sources: user hooks-off: false");
   const turnsNow = store.state(jan.id).turns;
 
