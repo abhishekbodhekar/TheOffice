@@ -1,6 +1,6 @@
 # OpenCode employees: analysis and plan
 
-Status: step 0 (the trial) done; step 1 (engine plumbing) built. Owner asked 17 Dec: "start building opencode integration; plan the work, with a
+Status: steps 0 (the trial) and 1 (engine plumbing) done; step 2 (the server host) built. Owner asked 17 Dec: "start building opencode integration; plan the work, with a
 detailed analysis of the OpenCode agent and how it can be integrated into the office." Michael accepted the plan
 on 17 Dec with conditions (m-mxr8a9naaa9e2e), written into step 0, the known limits and steps 4 and 5 below.
 **Step 0, the trial, was run on 17 Dec on the owner's install: `docs/opencode-trial.md`.** Its answers are written
@@ -344,12 +344,20 @@ Each step is its own commit on my branch, reviewed by Michael before the next. T
    - start, health and stop of `opencode serve` (port, password);
    - pid and start time written down, and a leftover server ended after a crash, as for Codex;
    - the switches from the trial: `OPENCODE_DISABLE_MODELS_FETCH=1`, `lsp`/`formatter`/`autoupdate` off, sharing
-     off, and the one-time install of `@opencode-ai/plugin@1.19.6` into the config folder at setup;
+     off, and the one-time install of `@opencode-ai/plugin@1.19.6` into the config folder at setup *(checked on
+     1.19.6: after the office's own `npm install --save-exact`, a server start made no connection off the machine
+     and changed no file)*;
    - the server's own log: one `opencode.log` is shared by every server with the same `XDG_DATA_HOME`, so the
-     office starts each server with `--print-logs --log-level WARN` and keeps its output in the employee's own log;
+     office starts each server with `--print-logs --log-level WARN` and keeps its output in the employee's own log
+     *(checked: `--print-logs` copies the lines to the error output, and the shared file still gets them too; at WARN
+     both stay nearly empty. The office's copy is `opencode-home/logs/<id>.log`, moved aside past 1 MB)*;
    - the stand-in, built from the recordings in `test/fixtures/opencode/`.
 
-   *Done when* tests start, check and stop a server and clean up after a killed one.
+   *Done when* tests start, check and stop a server and clean up after a killed one. **Built 17 Dec:**
+   `src/runtime/opencode-home.ts`, `src/runtime/opencode-server.ts`, `test/fake-opencode.mjs`,
+   `test/opencode-server.test.ts`; also run against the real 1.19.6 in a scratch folder (start, health, stop, a
+   leftover ended). A version other than 1.19.6 is refused for now; the owner's way to accept one comes with
+   Settings (step 8). Not yet used by a turn: the router still answers "this office runs no OpenCode" (step 3).
 3. **Background turn.** Session create/resume, `prompt_async`, events to `RuntimeEvent`s, usage, cost, context,
    abort. *Done when* a woken turn reads mail and answers, its tokens reach the budget, and a cut turn stops, all
    under tests.
