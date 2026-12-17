@@ -48,11 +48,27 @@ export function newScreen(cols: number, rows: number): Screen {
   term.loadAddon(ser);
   term.loadAddon(new Unicode11Addon());
   term.unicode.activeVersion = "11";
+  // How the app wants mouse reports written (1006 SGR, 1015 urxvt, 1005 UTF-8, 1016 SGR pixels; none: the oldest
+  // form). The serialize add-on gives a new view the mouse tracking mode but not this, and without it the browser's
+  // terminal writes the oldest form, which it passes on as binary that the view never sends: a full-screen app with
+  // the mouse on (OpenCode's) could not be scrolled from a view opened after it started. So it is followed here.
+  let encoding = 0;
+  const ENCODINGS = new Set([1005, 1006, 1015, 1016]);
+  const follow = (on: boolean) => (params: (number | number[])[]) => {
+    for (const p of params.flat()) {
+      if (!ENCODINGS.has(p)) continue;
+      if (on) encoding = p;
+      else if (encoding === p) encoding = 0;
+    }
+    return false; // the terminal itself handles it as well
+  };
+  term.parser.registerCsiHandler({ prefix: "?", final: "h" }, follow(true));
+  term.parser.registerCsiHandler({ prefix: "?", final: "l" }, follow(false));
   return {
     write: (d, done) => term.write(d, done),
     resize: (c, r) => term.resize(c, r),
     dispose: () => term.dispose(),
-    serialize: () => ser.serialize(),
+    serialize: () => ser.serialize() + (encoding ? `\x1b[?${encoding}h` : ""),
     lines: () => new Promise((resolve) => term.write("", () => {
       const b = term.buffer.active;
       const cell = b.getNullCell();
@@ -72,6 +88,7 @@ export function newScreen(cols: number, rows: number): Screen {
   };
 }
 interface HeadlessTerm {
+  parser: { registerCsiHandler(id: { prefix?: string; final: string }, cb: (params: (number | number[])[]) => boolean): { dispose(): void } };
   write(d: string, cb?: () => void): void;
   resize(c: number, r: number): void;
   dispose(): void;
