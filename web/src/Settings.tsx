@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ModelPicker } from "./ModelPicker.tsx";
 import {
   api, cost, errorText, fullTime, tokens, when,
-  type BackupMade, type BackupsView, type CodexLoginView, type CodexStatus, type Floor, type OpenCodeStatus, type OfficeSettings, type SettingsView, type TaskRow, type UsageView,
+  type BackupMade, type BackupsView, type CodexLoginView, type CodexStatus, type Floor, type OpenCodeChoice, type OpenCodeStatus, type OfficeSettings, type SettingsView, type TaskRow, type UsageView,
 } from "./api.ts";
 
 // ---- limits ----
@@ -811,8 +811,10 @@ function TokenBox({ floor, refresh }: { floor: Floor; refresh: () => Promise<voi
 
 /**
  * The office's OpenCode: installed at the version the office was tried with, the providers its login has and the
- * model OpenCode takes by default. The owner logs in and out on the server's command line; no key passes through the
- * office. Asking starts a short-lived OpenCode server, so the answer is kept a minute unless Check again is pressed.
+ * model OpenCode takes by default. The owner logs the office in to a provider with its API key, and out again; the
+ * key goes through the server into OpenCode's own login file and is never shown again. Sign-ins that are not a key
+ * (ChatGPT, GitHub) are on the server's command line. Asking starts a short-lived OpenCode server, so the answer is
+ * kept a minute unless Check again is pressed.
  */
 function OpenCodeBox() {
   const [st, setSt] = useState<OpenCodeStatus | null>(null);
@@ -829,6 +831,32 @@ function OpenCodeBox() {
   const logins = st ? st.providers.filter((p) => !p.free) : [];
   const freeOnes = st ? st.providers.filter((p) => p.free) : [];
   const count = (ps: OpenCodeStatus["providers"]) => { const n = ps.reduce((k, p) => k + p.models.length, 0); return `${n} model${n === 1 ? "" : "s"}`; };
+  // Logging in: OpenCode's providers are asked for once the office's OpenCode is known to be there.
+  const [choices, setChoices] = useState<OpenCodeChoice[] | null>(null);
+  const [provider, setProvider] = useState("opencode-go");
+  const [key, setKey] = useState("");
+  const usable = tried && !st?.problem;
+  useEffect(() => {
+    if (!usable || choices) return;
+    api.get<{ providers: OpenCodeChoice[]; problem: string | null }>("/api/opencode/providers").then((r) => {
+      setChoices(r.providers);
+      if (r.providers.length && !r.providers.some((p) => p.id === "opencode-go")) setProvider(r.providers[0]!.id);
+    }, () => setChoices([]));
+  }, [usable, choices]);
+  const chosen = choices?.find((p) => p.id === provider) ?? null;
+  const act = async (run: () => Promise<void>) => {
+    setBusy(true);
+    setError("");
+    try { await run(); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  };
+  const logIn = (e: React.FormEvent) => {
+    e.preventDefault();
+    void act(async () => { setSt(await api.post<OpenCodeStatus>("/api/opencode/login", { provider, key: key.trim() })); setKey(""); });
+  };
+  const logOut = (p: OpenCodeStatus["providers"][number]) => {
+    if (!confirm(`Log the office out of ${p.name}? OpenCode employees on its models cannot work until the office logs in to it again.`)) return;
+    void act(async () => { setSt(await api.post<OpenCodeStatus>("/api/opencode/logout", { provider: p.id })); });
+  };
   return (
     <div className="form">
       <p className="muted">Only employees hired on OpenCode need it. OpenCode runs on the office's own login, kept apart from any personal OpenCode login on the machine.</p>
@@ -853,13 +881,44 @@ function OpenCodeBox() {
         </ul>
       )}
       {ready && <p className="help">Ready: hire an employee with the engine OpenCode.</p>}
+      {usable && logins.length > 0 && (
+        <ul className="plain-list">
+          {logins.map((p) => (
+            <li key={p.id}>
+              <span>{p.name} <span className="muted small">({p.id})</span></span>
+              <button type="button" disabled={busy} onClick={() => logOut(p)}>Log out</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {usable && (
+        <form className="opencode-login" onSubmit={logIn}>
+          <label>
+            {st?.loggedIn ? "Log in to another provider" : "Log the office in to"}
+            <select value={provider} onChange={(e) => setProvider(e.target.value)} disabled={!choices?.length}>
+              {!choices && <option value={provider}>Asking OpenCode for its providers…</option>}
+              {choices?.map((p) => <option key={p.id} value={p.id}>{p.name}{p.apiKey ? "" : " (not by key)"}</option>)}
+            </select>
+          </label>
+          <label>
+            API key
+            <input type="password" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" spellCheck={false} placeholder={chosen ? `${chosen.name}'s API key` : "the provider's API key"} disabled={!!chosen && !chosen.apiKey} />
+          </label>
+          {chosen && !chosen.apiKey && <span className="help">{chosen.name} signs in another way ({chosen.other.join(", ")}): use the command line below.</span>}
+          {chosen && chosen.apiKey && chosen.other.length > 0 && <span className="help">By key here; {chosen.other.join(", ")} on the command line below.</span>}
+          <span className="help">The key goes into OpenCode's own login file in the office's data folder. It is never shown again and never in a backup.</span>
+          <div className="form-actions">
+            <button type="submit" className="primary" disabled={busy || !key.trim() || !chosen?.apiKey}>Log in</button>
+          </div>
+        </form>
+      )}
       {error && <p className="error" role="alert">{error}</p>}
       <div className="form-actions">
         <button type="button" disabled={busy} onClick={() => void load(true)}>{busy && st ? "Checking…" : "Check again"}</button>
       </div>
       {st?.installed && (
-        <details className="help" open={tried && !st.loggedIn && !st.problem}>
-          <summary>{st.loggedIn ? "Log in to another provider, or log out, on the server's command line" : "Log in on the server's command line"}</summary>
+        <details className="help">
+          <summary>Or on the server's command line (also for ChatGPT or GitHub sign-ins)</summary>
           <p>Log in (OpenCode asks which provider, then its key or sign-in):</p>
           <code className="cmd">{st.loginCommand}</code>
           <p>Log out:</p>

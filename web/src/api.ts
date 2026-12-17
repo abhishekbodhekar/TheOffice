@@ -30,6 +30,9 @@ export interface CodexLoginView {
 
 export interface CodexModel { model: string; name: string; description: string; isDefault: boolean }
 
+/** A provider the office can be logged in to (`/api/opencode/providers`): by API key here, or another way on the command line. */
+export interface OpenCodeChoice { id: string; name: string; apiKey: boolean; other: string[] }
+
 /** The office's OpenCode, as Settings and the hire form show it (`/api/opencode`, src/runtime/opencode-info.ts). */
 export interface OpenCodeStatus {
   installed: boolean;
