@@ -1,8 +1,7 @@
 # OpenCode employees: analysis and plan
 
-Status: steps 0 (the trial) to 6 (the office's tools, skills and standing text) done, and with step 5 OpenCode is
-switched on in the running office; step 7 (the terminal) built. Hiring an OpenCode employee is from the command
-line only until the pages (step 8). Owner asked 17 Dec: "start building opencode integration; plan the work, with a
+Status: steps 0 (the trial) to 7 (the terminal) done, and with step 5 OpenCode is switched on in the running office;
+step 8 (the pages) built: Settings shows the office's OpenCode, and the hire form offers it. Owner asked 17 Dec: "start building opencode integration; plan the work, with a
 detailed analysis of the OpenCode agent and how it can be integrated into the office." Michael accepted the plan
 on 17 Dec with conditions (m-mxr8a9naaa9e2e), written into step 0, the known limits and steps 4 and 5 below.
 **Step 0, the trial, was run on 17 Dec on the owner's install: `docs/opencode-trial.md`.** Its answers are written
@@ -261,6 +260,9 @@ off for the employee are `skill: {"<name>": "deny"}`. The owner's personal `~/.c
 set, OpenCode uses the model used last on that server, kept in its state folder, not the provider's default. So
 the office always writes `model` into the employee's config and sends it with every prompt. When the owner leaves
 the model empty, the office takes the first entry of `GET /config/providers` `default` and writes that.)*
+*(Step 8, seen on the real 1.19.6: with no login at all OpenCode still offers its own provider `opencode` with its
+free models (no key) and a default, `opencode/big-pickle`. So the office takes the default of a logged-in provider
+first, and the free one only when there is no login; Settings says which it is.)*
 
 **Login (Settings, OpenCode)**:
 - Shows the installed version and the connected providers.
@@ -268,6 +270,9 @@ the model empty, the office takes the first entry of `GET /config/providers` `de
   (ChatGPT headless) is shown with its link, as the Codex login is. An API-key provider takes the key into
   `auth.json` through `PUT /auth/:id`. The key is never shown again and never written anywhere else.
 - **Disconnect** removes it.
+- *(Step 8, 17 Dec: Connect and Disconnect are not built. The owner said the office need not care about the
+  subscription or the model and should use the OpenCode installed on the server; the owner logs in on the server's
+  command line, and Settings shows the exact commands. Proposed to Michael, m-mxrinpylbf52e0.)*
 
 **Transcript and backups**:
 - The record view reads a conversation with `GET /session/:id/message`, or `opencode export <session>` when the
@@ -550,13 +555,35 @@ Each step is its own commit on my branch, reviewed by Michael before the next. T
      the model's reply); the office's next turn ran on the same server and session; its command question showed in the
      app ("Permission required") while the office's copy was open; Enter in the app answered it "once", the office's
      copy was closed as answered there, and the command ran.
-   - **Not yet seen**: how the Terminal tab scrolls OpenCode's full-screen app (wheel, or its own keys). That is a
-     browser check, with the pages (step 8) or the live check (step 10).
+   - **Scrolling** (seen in step 8): OpenCode's app turns the mouse on (any-event tracking, SGR reports) and scrolls its
+     messages on the wheel, on the older wheel reports too, and on PageUp/PageDown. A browser view opened after the
+     app started could not scroll: the server's copy of the screen gave it the mouse mode but not the SGR form, so the
+     browser's terminal wrote the oldest form, as binary the view never sends. Fixed in step 8 (pty-view.ts).
    - **Open, for the owner's eye in step 10**: at "ask" OpenCode asks about every command, `ls` too; the office answers
      the everyday ones at once, but the app may show a dialog for a moment. Rules for the everyday commands in
      `OPENCODE_PERMISSION` would stop that; not done until it is seen to matter.
 8. **Pages.** Settings, OpenCode: version, providers, connect (device code and API key), disconnect. Hire form
-   engine choice and model picker. Checked in a browser (browser-check).
+   engine choice and model picker. Checked in a browser (browser-check). *Built 17 Dec:*
+   - **Settings, OpenCode** (`GET /api/opencode`, src/runtime/opencode-info.ts): the installed version against
+     1.19.6, the providers the office's login has with their models, and OpenCode's default model (the first entry of
+     `default`, as the runtime takes it), from a short-lived `opencode serve` in opencode-home with a settings file
+     that has nothing of an employee's; stopped once it answers, the answer kept a minute ("Check again" asks anew).
+     It shares the OpenCode runtime's servers, so leftovers and the shutdown cover it. Another version is said, and no
+     server is started on it. The login and logout commands are shown; no key passes through the office.
+   - **No login is not "nothing"**: OpenCode offers its own free models with no login (provider `opencode`, no key).
+     Settings says "no OpenCode login: only OpenCode's free models"; the hire form notes it without refusing. A
+     provider with a key (the office's login) counts as logged in, and its default model is the one taken.
+   - **OpenCode's answer holds each provider's key** (`GET /config/providers`): only ids, names and models are taken
+     from it. The step 0 recording had kept the owner's key in a test fixture (aa91e48); it was removed (f78b76d)
+     and the owner was asked to revoke it.
+   - **Hire and edit**: the engine OpenCode; the model from the login's providers, or OpenCode's default (named); in
+     the background or as a terminal (OpenCode's terminal app); a warning when OpenCode is not ready. An OpenCode
+     model must be provider/model (else 400), since anything else would quietly run on the default. The list tags
+     OpenCode employees and shows "OpenCode's default".
+   - **The Terminal tab scrolls** OpenCode's app: wheel and finger drag reach it as wheel reports (see step 7).
+   - **Checked**: tests through the web server with the stand-in; a browser against a stand-in API (Settings in four
+     states, hire, edit, the list, phone width); the real 1.19.6 in a pty (wheel, older wheel reports, PageUp); the
+     Terminal tab in a browser given the real app's screen copy (wheel up and down, finger drag).
 9. **Record, backups, boundary list, docs.** Transcript view, database backups, the boundary additions,
    `docs/opencode.md` written like `docs/codex.md`.
 10. **Live check with the owner.** One OpenCode employee does a real job: mail, a file edit, a skill, a refused
