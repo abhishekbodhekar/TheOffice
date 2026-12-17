@@ -5,16 +5,23 @@ export class RouterRuntime implements Runtime {
   private readonly sdk: Runtime;
   private readonly terminal: Runtime;
   private readonly codex: Runtime | null;
+  private readonly opencode: Runtime | null;
 
-  constructor(sdk: Runtime, terminal: Runtime, codex: Runtime | null = null) {
+  /**
+   * `opencode` is null in the running office until OpenCode employees are held by the office's boundary and
+   * permission levels (steps 4 and 5 of docs/opencode-plan.md): until then their turns are refused, never run.
+   */
+  constructor(sdk: Runtime, terminal: Runtime, codex: Runtime | null = null, opencode: Runtime | null = null) {
     this.sdk = sdk;
     this.terminal = terminal;
     this.codex = codex;
+    this.opencode = opencode;
   }
 
   set onLoose(fn: ((employeeId: string, e: LooseEvent) => void) | undefined) {
     this.terminal.onLoose = fn;
     if (this.codex) this.codex.onLoose = fn;
+    if (this.opencode) this.opencode.onLoose = fn;
   }
 
   runTurn(req: TurnRequest, emit: (e: RuntimeEvent) => void): Promise<TurnOutcome> {
@@ -22,8 +29,12 @@ export class RouterRuntime implements Runtime {
       if (!this.codex) return Promise.resolve(refused(req, "this office runs no Codex"));
       return this.codex.runTurn(req, emit);
     }
-    // OpenCode is not built yet (docs/opencode-plan.md, step 3): its turn fails, and never falls through to Claude.
-    if (req.engine === "opencode") return Promise.resolve(refused(req, "this office runs no OpenCode"));
+    // Without an OpenCode runtime an OpenCode turn fails, and never falls through to Claude. With one, a terminal-set
+    // OpenCode employee's turn runs in the background too until OpenCode's terminal is built (step 7).
+    if (req.engine === "opencode") {
+      if (!this.opencode) return Promise.resolve(refused(req, "this office runs no OpenCode"));
+      return this.opencode.runTurn(req, emit);
+    }
     return (req.runtime === "terminal" ? this.terminal : this.sdk).runTurn(req, emit);
   }
 
@@ -41,6 +52,7 @@ export class RouterRuntime implements Runtime {
     await this.terminal.close?.();
     await this.sdk.close?.();
     await this.codex?.close?.();
+    await this.opencode?.close?.();
   }
 }
 

@@ -1,6 +1,7 @@
 # OpenCode employees: analysis and plan
 
-Status: steps 0 (the trial) and 1 (engine plumbing) done; step 2 (the server host) built. Owner asked 17 Dec: "start building opencode integration; plan the work, with a
+Status: steps 0 (the trial), 1 (engine plumbing) and 2 (the server host) done; step 3 (the background turn) built,
+not yet switched on in the running office (until steps 4 and 5). Owner asked 17 Dec: "start building opencode integration; plan the work, with a
 detailed analysis of the OpenCode agent and how it can be integrated into the office." Michael accepted the plan
 on 17 Dec with conditions (m-mxr8a9naaa9e2e), written into step 0, the known limits and steps 4 and 5 below.
 **Step 0, the trial, was run on 17 Dec on the owner's install: `docs/opencode-trial.md`.** Its answers are written
@@ -360,7 +361,28 @@ Each step is its own commit on my branch, reviewed by Michael before the next. T
    Settings (step 8). Not yet used by a turn: the router still answers "this office runs no OpenCode" (step 3).
 3. **Background turn.** Session create/resume, `prompt_async`, events to `RuntimeEvent`s, usage, cost, context,
    abort. *Done when* a woken turn reads mail and answers, its tokens reach the budget, and a cut turn stops, all
-   under tests.
+   under tests. **Built 17 Dec:** `src/runtime/opencode.ts`, `test/opencode-turn.test.ts`; the stand-in now holds
+   sessions and plays turns cloned from the recordings. Notes:
+   - **Not switched on yet.** The router takes an OpenCode runtime, but `src/cli.ts` gives it none, so the
+     running office still answers "this office runs no OpenCode". Until the boundary plugin (step 4) and the
+     levels (step 5) exist, an OpenCode turn would run unguarded with OpenCode's own permissions. Step 5 switches
+     it on.
+   - One server per turn, stopped after it; leftovers are ended once before the first turn.
+   - The model is the employee's `provider/model`, else the first `default` of `/config/providers`. No default means
+     no login, and the turn fails, naming the login command.
+   - Tokens are counted from each `step-finish` (one per model call, one assistant message each, as recorded).
+     Output includes reasoning; a subagent's steps count; the context is the last step's `total` in the turn's own
+     session.
+   - Until step 5, every `permission.asked` is rejected **with** a message (so the turn goes on), and every
+     `question.asked` is dismissed.
+   - The engine no longer drops an OpenCode session for lack of a transcript file (OpenCode keeps sessions in its
+     database). The runtime asks OpenCode, and starts a new session, saying so in the record, when the old one is
+     gone.
+   - The office's `/compact` is refused plainly for now: OpenCode compacts its own sessions when they fill
+     (`session.compacted` shows in the record). Whether the office should ask for it (`/session/:id/summarize`)
+     is open.
+   - Not done: a usage limit of the login (its shape on `/event` was not seen; needs a Go login), and logging
+     `session.status retry`.
 4. **Boundary plugin.** `office-guard.js`, the tool mapping, the hello check, fail-closed, `shell.env` blanking
    the password, and a test that the boundary's existing refusal of a process's environment file holds for an
    OpenCode employee. *Done when*:
@@ -373,7 +395,8 @@ Each step is its own commit on my branch, reviewed by Michael before the next. T
      commands without the hook: tests show it blank in a command's environment, and the boundary's refusal of a
      process's environment file holding for the server's process (Michael's condition on step 0).
 5. **Permission levels.** `OPENCODE_PERMISSION` per level, `permission.asked` → `askPermission` → reply,
-   `doom_loop`, `question` denied. *Done when*:
+   `doom_loop`, `question` denied. Then `src/cli.ts` gives the router the OpenCode runtime, which step 3 left
+   out. *Done when*:
    - each level's table row is a test;
    - a test shows that the office's reject always carries a message, so the turn goes on;
    - a test shows that a reject without one, such as from the terminal, ends the turn and the office records

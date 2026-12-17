@@ -1,15 +1,33 @@
 #!/usr/bin/env node
 // A stand-in for `opencode serve`, for tests. What it prints and answers is taken from the real OpenCode 1.19.6's
-// recordings in test/fixtures/opencode/: the "listening on" line (serve-stdout.txt) and the health check
-// (global-health.json); every route wants the password as the real server does (user "opencode"), else 401.
+// recordings in test/fixtures/opencode/: the "listening on" line (serve-stdout.txt), the health check
+// (global-health.json), the providers (config-providers.json), and every event of a turn, cloned from the recorded
+// streams with the ids and words replaced. Every route wants the password as the real server does (user "opencode"),
+// else 401.
 // Its opencode-home is the folder above XDG_CONFIG_HOME. How it behaves is read from <home>/fake-opencode.json:
 //   version     the version it reports (default: the recording's)
 //   silent      never says where it listens
 //   dieAtOnce   writes "boom" to its error output and ends at once
 //   ignoreTerm  does not end on SIGTERM
+//   noLogin     no provider is connected: /config/providers lists none and has no default
 // Each start appends one JSON line to <home>/fake-starts.log: its pid, working folder, arguments, the
 // environment (the password only as its length), and whether the plugin package was in its config folder.
+// Each prompt_async appends one JSON line to <home>/fake-prompts.log: the session, the body (messageID, model,
+// parts), and each permission or question reply to <home>/fake-replies.log.
 // It writes one WARN line naming its database to its error output, as OpenCode's log lines look.
+//
+// A turn is driven by words in the prompt:
+//   RUN: <command>   a bash tool call, completed with "ran <command>" (nothing is run); then a second model step
+//   FAIL             session.error APIError "it went wrong", no answer
+//   SLOW             busy until aborted (then MessageAbortedError, as recorded), or 30 s
+//   HANG             busy for good: an abort changes nothing
+//   DIE              the server ends in the middle of the turn
+//   CHILD            a task tool call whose subagent session (parentID: the turn's) spends its own tokens
+//   ASK              a bash permission.asked, waiting for the reply; a reject fails the call with its message
+//   QUESTION         a question.asked, waiting for it to be answered or dismissed
+//   COMPACTED        a session.compacted event before the answer
+// The answer is "fake answer: <the line after ANSWER:, else the prompt's first line>".
+// Each model step reports input 100, output 7, reasoning 3, cache read 40, write 5, total 155, cost 0.0123.
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -18,6 +36,41 @@ import { fileURLToPath } from "node:url";
 const FIX = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "opencode");
 const recorded = JSON.parse(fs.readFileSync(path.join(FIX, "global-health.json"), "utf8"));
 const listening = fs.readFileSync(path.join(FIX, "serve-stdout.txt"), "utf8").trim();
+const providers = JSON.parse(fs.readFileSync(path.join(FIX, "config-providers.json"), "utf8"));
+const stream = (name) => fs.readFileSync(path.join(FIX, `${name}.events.jsonl`), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+
+// The recorded events this stand-in clones.
+const plain = stream("plain-turn");
+const tools = stream("hook-blocks-tools");
+const aborted = stream("abort");
+const child = stream("hook-blocks-subagent");
+const asks = stream("permissions");
+const question = stream("question");
+const first = (list, test, what) => { const e = list.find(test); if (!e) throw new Error(`fake opencode: no recorded ${what}`); return e; };
+const isPart = (kind, more = () => true) => (e) => e.type === "message.part.updated" && e.properties.part.type === kind && more(e.properties.part);
+const T = {
+  sessionUpdated: first(plain, (e) => e.type === "session.updated", "session.updated"),
+  sessionCreated: first(child, (e) => e.type === "session.created", "session.created"),
+  userMessage: first(plain, (e) => e.type === "message.updated" && e.properties.info.role === "user", "user message"),
+  userText: first(plain, isPart("text", (p) => p.messageID === plain.find((x) => x.type === "message.updated" && x.properties.info.role === "user").properties.info.id), "user text"),
+  busy: first(plain, (e) => e.type === "session.status" && e.properties.status.type === "busy", "busy"),
+  idleStatus: first(plain, (e) => e.type === "session.status" && e.properties.status.type === "idle", "idle status"),
+  idle: first(plain, (e) => e.type === "session.idle", "session.idle"),
+  assistant: first(plain, (e) => e.type === "message.updated" && e.properties.info.role === "assistant" && !e.properties.info.finish, "assistant message"),
+  assistantDone: first(plain, (e) => e.type === "message.updated" && e.properties.info.role === "assistant" && e.properties.info.time.completed, "finished assistant message"),
+  stepStart: first(plain, isPart("step-start"), "step-start"),
+  text: first(plain, isPart("text", (p) => p.text && p.time?.end), "text part"),
+  stepFinish: first(plain, isPart("step-finish"), "step-finish"),
+  toolPending: first(tools, isPart("tool", (p) => p.state.status === "pending"), "pending tool"),
+  toolRunning: first(tools, isPart("tool", (p) => p.state.status === "running"), "running tool"),
+  toolDone: first(tools, isPart("tool", (p) => p.state.status === "completed"), "completed tool"),
+  toolError: first(tools, isPart("tool", (p) => p.state.status === "error"), "failed tool"),
+  abortError: first(aborted, (e) => e.type === "session.error", "abort error"),
+  asked: first(asks, (e) => e.type === "permission.asked" && e.properties.permission === "bash", "bash permission"),
+  replied: first(asks, (e) => e.type === "permission.replied", "permission reply"),
+  questionAsked: first(question, (e) => e.type === "question.asked", "question"),
+};
+const clone = (e) => JSON.parse(JSON.stringify(e));
 
 if (process.argv[2] === "--version") { console.log(recorded.version); process.exit(0); }
 if (process.argv[2] !== "serve") { console.error(`fake opencode: only serve, not ${process.argv.slice(2).join(" ")}`); process.exit(2); }
@@ -36,14 +89,235 @@ process.stderr.write(`timestamp=${new Date().toISOString()} level=WARN run=fake 
 if (how.dieAtOnce) { process.stderr.write("boom\n"); process.exit(3); }
 process.on("SIGTERM", () => { if (!how.ignoreTerm) process.exit(0); });
 
+// --- ids, sessions, the event stream ---
+let n = 0;
+const id = (prefix) => `${prefix}_fake${String(Date.now()).slice(-8)}${String(++n).padStart(4, "0")}`;
+// Sessions outlive the server, as in OpenCode's database: here a JSON file at OPENCODE_DB.
+const DB = env.OPENCODE_DB;
+const sessions = new Map(); // id -> info
+try { for (const s of JSON.parse(fs.readFileSync(DB, "utf8"))) sessions.set(s.id, s); } catch { /* a new database */ }
+const saveSessions = () => { if (DB) fs.writeFileSync(DB, JSON.stringify([...sessions.values()])); };
+const clients = new Set();
+const emit = (type, properties) => {
+  const e = { id: id("evt"), type, properties };
+  const line = `data: ${JSON.stringify(e)}\n\n`;
+  for (const c of clients) c.write(line);
+};
+const waiting = new Map(); // permission or question id -> resolve(reply)
+const aborts = new Map(); // session id -> resolve()
+const abortAsked = new Set(); // sessions an abort came for, kept for a turn that has not begun to wait yet
+
+function newSession(title, parentID) {
+  const info = clone(parentID ? T.sessionCreated.properties.info : T.sessionUpdated.properties.info);
+  Object.assign(info, { id: id("ses"), title: title ?? "untitled", directory: process.cwd() });
+  if (parentID) info.parentID = parentID; else delete info.parentID;
+  sessions.set(info.id, info);
+  saveSessions();
+  emit("session.created", { sessionID: info.id, info });
+  emit("session.updated", { sessionID: info.id, info });
+  return info;
+}
+
+const TOKENS = { total: 155, input: 100, output: 7, reasoning: 3, cache: { write: 5, read: 40 } };
+const COST = 0.0123;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** One assistant message: its steps (OpenCode makes one message per step), each a list of parts, then its end. */
+async function assistantMessage(sessionID, parentID, steps, model) {
+  const info = clone(T.assistant.properties.info);
+  Object.assign(info, { id: id("msg"), parentID, sessionID, modelID: model.modelID, providerID: model.providerID });
+  emit("message.updated", { sessionID, info });
+  for (const step of steps) {
+    const start = clone(T.stepStart.properties.part);
+    Object.assign(start, { id: id("prt"), messageID: info.id, sessionID });
+    emit("message.part.updated", { sessionID, part: start, time: Date.now() });
+    for (const make of step) await make(info.id);
+    const fin = clone(T.stepFinish.properties.part);
+    Object.assign(fin, { id: id("prt"), messageID: info.id, sessionID, tokens: clone(TOKENS), cost: COST });
+    emit("message.part.updated", { sessionID, part: fin, time: Date.now() });
+  }
+  const done = clone(T.assistantDone.properties.info);
+  Object.assign(done, { id: info.id, parentID, sessionID, modelID: model.modelID, providerID: model.providerID, cost: COST * steps.length, tokens: clone(TOKENS) });
+  emit("message.updated", { sessionID, info: done });
+  return info.id;
+}
+
+function textPart(sessionID, text) {
+  return async (messageID) => {
+    const part = clone(T.text.properties.part);
+    Object.assign(part, { id: id("prt"), messageID, sessionID, text });
+    emit("message.part.updated", { sessionID, part, time: Date.now() });
+  };
+}
+
+/** A tool call: pending, running, then completed with `output` or failed with `error`. `between` runs while it runs. */
+function toolPart(sessionID, tool, input, end, between = async () => {}) {
+  return async (messageID) => {
+    const callID = `call-${id("c")}`;
+    const partID = id("prt");
+    const pending = clone(T.toolPending.properties.part);
+    Object.assign(pending, { id: partID, messageID, sessionID, callID, tool });
+    emit("message.part.updated", { sessionID, part: pending, time: Date.now() });
+    const running = clone(T.toolRunning.properties.part);
+    Object.assign(running, { id: partID, messageID, sessionID, callID, tool });
+    running.state.input = input;
+    emit("message.part.updated", { sessionID, part: running, time: Date.now() });
+    const result = { ...(await end(between, callID, messageID)) };
+    const last = clone(result.error !== undefined ? T.toolError.properties.part : T.toolDone.properties.part);
+    Object.assign(last, { id: partID, messageID, sessionID, callID, tool });
+    last.state.input = input;
+    if (result.error !== undefined) last.state.error = result.error; else last.state.output = result.output;
+    emit("message.part.updated", { sessionID, part: last, time: Date.now() });
+  };
+}
+
+function idle(sessionID) {
+  emit("session.status", { sessionID, status: { type: "idle" } });
+  emit("session.idle", { sessionID });
+}
+
+/** Wait for a reply to an ask; the reply comes through POST /permission/:id/reply or /question/:id/... */
+const replyTo = (askID) => new Promise((r) => waiting.set(askID, r));
+
+async function turn(sessionID, body) {
+  abortAsked.delete(sessionID); // an abort from before this prompt is not for it
+  const text = (body.parts ?? []).filter((p) => p.type === "text").map((p) => p.text).join("\n");
+  const model = body.model ?? { providerID: "opencode", modelID: "big-pickle" };
+  const userInfo = clone(T.userMessage.properties.info);
+  Object.assign(userInfo, { id: body.messageID ?? id("msg"), sessionID, model });
+  emit("message.updated", { sessionID, info: userInfo });
+  const userText = clone(T.userText.properties.part);
+  Object.assign(userText, { id: id("prt"), messageID: userInfo.id, sessionID, text });
+  emit("message.part.updated", { sessionID, part: userText, time: Date.now() });
+  emit("session.status", { sessionID, status: { type: "busy" } });
+  await sleep(5);
+
+  if (/\bHANG\b/.test(text)) return; // busy for good
+  if (/\bDIE\b/.test(text)) { process.stderr.write("fake opencode: died mid-turn\n"); process.exit(4); }
+  if (/\bSLOW\b/.test(text)) {
+    const cut = abortAsked.has(sessionID) || await Promise.race([new Promise((r) => aborts.set(sessionID, () => r(true))), sleep(30_000).then(() => false)]);
+    aborts.delete(sessionID);
+    if (cut) {
+      const e = clone(T.abortError.properties);
+      e.sessionID = sessionID;
+      emit("session.error", e);
+      idle(sessionID);
+      return;
+    }
+  }
+  if (/\bFAIL\b/.test(text)) {
+    emit("session.error", { sessionID, error: { name: "APIError", data: { message: "it went wrong", statusCode: 500, isRetryable: false } } });
+    idle(sessionID);
+    return;
+  }
+
+  const steps = [];
+  const toolStep = [];
+  for (const m of text.matchAll(/^RUN: (.+)$/gm)) {
+    toolStep.push(toolPart(sessionID, "bash", { command: m[1], description: "run it" }, async () => ({ output: `ran ${m[1]}` })));
+  }
+  if (/\bCHILD\b/.test(text)) {
+    toolStep.push(toolPart(sessionID, "task", { description: "a subagent", prompt: "do it", subagent_type: "general" }, async () => {
+      const kid = newSession("a subagent (@general subagent)", sessionID);
+      emit("session.status", { sessionID: kid.id, status: { type: "busy" } });
+      const kidUser = clone(T.userMessage.properties.info);
+      Object.assign(kidUser, { id: id("msg"), sessionID: kid.id, model });
+      emit("message.updated", { sessionID: kid.id, info: kidUser });
+      await assistantMessage(kid.id, kidUser.id, [[textPart(kid.id, "the subagent's words")]], model);
+      idle(kid.id);
+      return { output: "task done" };
+    }));
+  }
+  if (/\bASK\b/.test(text)) {
+    toolStep.push(toolPart(sessionID, "bash", { command: "rm -rf build", description: "clean" }, async (_b, callID, messageID) => {
+      const ask = clone(T.asked.properties);
+      Object.assign(ask, { id: id("per"), sessionID, patterns: ["rm -rf build"], always: ["rm *"], metadata: { command: "rm -rf build" }, tool: { messageID, callID } });
+      emit("permission.asked", ask);
+      const reply = await replyTo(ask.id);
+      const done = clone(T.replied.properties);
+      Object.assign(done, { sessionID, requestID: ask.id, reply: reply.reply });
+      emit("permission.replied", done);
+      if (reply.reply === "reject") {
+        return { error: reply.message ? `The user rejected permission to use this specific tool call with the following feedback: ${reply.message}` : "The user rejected permission to use this specific tool call." };
+      }
+      return { output: "ran rm -rf build" };
+    }));
+  }
+  if (/\bQUESTION\b/.test(text)) {
+    toolStep.push(toolPart(sessionID, "question", { questions: [{ question: "Which one?" }] }, async (_b, callID, messageID) => {
+      const q = clone(T.questionAsked.properties);
+      Object.assign(q, { id: id("que"), sessionID, tool: { messageID, callID } });
+      emit("question.asked", q);
+      const reply = await replyTo(q.id);
+      return reply.dismissed ? { error: "The user dismissed this question" } : { output: JSON.stringify(reply.answers ?? []) };
+    }));
+  }
+  if (toolStep.length) steps.push(toolStep);
+  if (/\bCOMPACTED\b/.test(text)) emit("session.compacted", { sessionID });
+  const said = /^ANSWER: (.+)$/m.exec(text)?.[1] ?? text.split("\n")[0];
+  steps.push([textPart(sessionID, `fake answer: ${said}`)]);
+  // One assistant message for each model step, as recorded.
+  for (const step of steps) await assistantMessage(sessionID, userInfo.id, [step], model);
+  idle(sessionID);
+}
+
+// --- the routes ---
 const password = env.OPENCODE_SERVER_PASSWORD ?? "";
 const want = `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`;
-const server = http.createServer((req, res) => {
+const readBody = (req) => new Promise((r) => { let b = ""; req.on("data", (c) => { b += c; }); req.on("end", () => { try { r(b ? JSON.parse(b) : {}); } catch { r(null); } }); });
+const json = (res, status, body) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
+
+const server = http.createServer(async (req, res) => {
   if (!password || req.headers.authorization !== want) { res.writeHead(401, { "www-authenticate": "Basic" }); res.end("Unauthorized"); return; }
-  if (req.url === "/global/health") {
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ ...recorded, version: how.version ?? recorded.version }));
+  const url = new URL(req.url, "http://x");
+  const p = url.pathname;
+  let m;
+  if (req.method === "GET" && p === "/global/health") return json(res, 200, { ...recorded, version: how.version ?? recorded.version });
+  if (req.method === "GET" && p === "/config/providers") return json(res, 200, how.noLogin ? { providers: [], default: {} } : providers);
+  if (req.method === "GET" && p === "/event") {
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+    clients.add(res);
+    req.on("close", () => clients.delete(res));
+    res.write(`data: ${JSON.stringify({ id: id("evt"), type: "server.connected", properties: {} })}\n\n`);
     return;
+  }
+  if (req.method === "POST" && p === "/session") {
+    const body = await readBody(req);
+    return json(res, 200, newSession(body?.title, body?.parentID));
+  }
+  if ((m = /^\/session\/([^/]+)$/.exec(p)) && req.method === "GET") {
+    const s = sessions.get(decodeURIComponent(m[1]));
+    return s ? json(res, 200, s) : json(res, 404, { name: "NotFoundError", data: { message: `Session not found: ${m[1]}` } });
+  }
+  if ((m = /^\/session\/([^/]+)\/prompt_async$/.exec(p)) && req.method === "POST") {
+    const sid = decodeURIComponent(m[1]);
+    const body = await readBody(req);
+    if (!sessions.has(sid)) return json(res, 404, { name: "NotFoundError", data: { message: `Session not found: ${sid}` } });
+    fs.appendFileSync(path.join(home, "fake-prompts.log"), `${JSON.stringify({ sessionID: sid, body })}\n`);
+    res.writeHead(204); res.end();
+    void turn(sid, body ?? {});
+    return;
+  }
+  if ((m = /^\/session\/([^/]+)\/abort$/.exec(p)) && req.method === "POST") {
+    const sid = decodeURIComponent(m[1]);
+    fs.appendFileSync(path.join(home, "fake-replies.log"), `${JSON.stringify({ abort: sid })}\n`);
+    abortAsked.add(sid);
+    aborts.get(sid)?.();
+    return json(res, 200, true);
+  }
+  if ((m = /^\/permission\/([^/]+)\/reply$/.exec(p)) && req.method === "POST") {
+    const body = await readBody(req);
+    fs.appendFileSync(path.join(home, "fake-replies.log"), `${JSON.stringify({ permission: m[1], ...body })}\n`);
+    waiting.get(m[1])?.(body ?? {});
+    waiting.delete(m[1]);
+    return json(res, 200, true);
+  }
+  if ((m = /^\/question\/([^/]+)\/(reject|reply)$/.exec(p)) && req.method === "POST") {
+    const body = await readBody(req);
+    fs.appendFileSync(path.join(home, "fake-replies.log"), `${JSON.stringify({ question: m[1], [m[2]]: true, ...body })}\n`);
+    waiting.get(m[1])?.(m[2] === "reject" ? { dismissed: true } : body ?? {});
+    waiting.delete(m[1]);
+    return json(res, 200, true);
   }
   res.writeHead(404); res.end();
 });
