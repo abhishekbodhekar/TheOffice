@@ -14,17 +14,28 @@
 // Tools, skills, standing text (step 6): the employee's settings file, written at each server start, lists the
 // office's tool server (the bridge client, which reaches this runtime's /tools and /tool), the owner's outside tool
 // servers, the office's skills less the ones switched off, and the standing text with the project's AGENTS.md.
+// The terminal (step 7): an employee set to run as a terminal has one server kept for it (keep), which OpenCode's
+// own terminal app views (`opencode attach`) in the Terminal tab. The office's turns go to that server, in the
+// employee's session; what the owner types there is a typed turn, recorded as such, and an office turn waits for it
+// to end. A question shows in the terminal app and on the Asks page: whichever side answers first closes the other.
 import crypto from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
+import { sessionEnv } from "./claude.ts";
 import { patchFiles } from "./codex.ts";
 import { authHeader, bodyText, ocRequest, OpenCodeServers, type OpenCodeServer } from "./opencode-server.ts";
-import { mcpSafe, opencodeHomeOf, opencodeModel, opencodePermission } from "./opencode-home.ts";
-import { ANSWERED_IN_TERMINAL, runTool, toolList, type LooseEvent, type Runtime, type RuntimeEvent, type TurnOutcome, type TurnRequest } from "./types.ts";
+import { mcpSafe, opencodeHomeOf, opencodeModel, opencodePaths, opencodePermission, writeStanding } from "./opencode-home.ts";
+import { attachViewer, LAST_OUT_CHARS, newScreen, type Pty, type Shown, type TerminalViews, type Viewer } from "./pty-view.ts";
+import {
+  ANSWERED_IN_TERMINAL, runTool, toolList, type LooseEvent, type Runtime, type RuntimeEvent, type SessionSpec, type TurnOutcome, type TurnRequest,
+} from "./types.ts";
 
 /** How long a cut turn may go on after OpenCode was asked to stop it, before its server is stopped. */
 const CUT_GRACE_MS = 5_000;
+/** How long a turn typed in the terminal may go with no event before the office's next turn stops waiting for it
+ * (as Codex's: a quiet build or test run sends nothing until it ends). */
+const TYPED_QUIET_MS = 15 * 60_000;
 /** How long a turn waits, once its session is asked for, for the guard of its server to say hello. */
 const HELLO_MS = 10_000;
 
@@ -115,6 +126,50 @@ interface Live {
   said(): void;
   /** Each call the guard sent, by call id: how the office judged it, and whether the owner already said yes to it. */
   calls: Map<string, { calls: OfficeCall[]; ownerYes: boolean }>;
+}
+
+/** What a kept server is started with: when this changes, it is started again once idle. The standing text is not
+ * in it: OpenCode reads that file again for every turn. */
+const hostKey = (s: SessionSpec) =>
+  JSON.stringify([s.cwd, s.model, s.extraDirs, s.permissions, [...s.skillsOff].sort(), s.servers, s.tools.map((t) => t.name)]);
+
+/** An employee's kept server, for an employee that runs as a terminal. */
+interface Host {
+  employeeId: string;
+  launchKey: string;
+  /** What its guard's calls and its questions are judged by between the office's turns: the employee's own rules. */
+  req: TurnRequest;
+  /** Ends its between-turns questions to the owner when it stops. */
+  abort: AbortController;
+  live: Live;
+  server: OpenCodeServer | null;
+  /** The employee's session, which the terminal app views and the office's turns go to. */
+  sessionId: string | null;
+  /** A session the host made itself that no office turn has used yet (a new employee's). */
+  madeSession: string | null;
+  started: Promise<void>;
+  up: boolean;
+  stopping: Promise<void> | null;
+  events: { stop(): void } | null;
+  /** The office turn on it now, by the id of the office's own message. */
+  office: { messageId: string } | null;
+  /** An office turn is running on it (or waiting on it). */
+  busy: boolean;
+  /** Turns typed in the terminal app, by the id of the owner's message, and when each was last heard from. */
+  typed: Map<string, { follow: ReturnType<typeof followTurn>; heard: number; told: boolean }>;
+  /** Called when the last typed turn ends. */
+  quiet: (() => void)[];
+  /** The office's answers to OpenCode's questions outside the office's turns, by question id. */
+  asking: Map<string, AbortController>;
+}
+
+/** OpenCode's terminal app, viewing an employee's kept server: what the Terminal tab shows. */
+interface View extends Shown {
+  host: Host;
+  sessionId: string;
+  spawnedAt: number;
+  /** The office is ending it (its server stops, or it moves to another session): not an app that ended at once. */
+  closing?: boolean;
 }
 
 /** The office's tools that only read: OpenCode asks about them only for a place outside the working copy. */
@@ -325,13 +380,26 @@ export interface OpenCodeOptions {
   cutGraceMs?: number;
   /** How long a turn waits for its server's guard to say hello. */
   helloMs?: number;
+  /** How long a typed turn may be silent before an office turn stops waiting for it. */
+  typedQuietMs?: number;
 }
 
-export class OpenCodeRuntime implements Runtime {
+export class OpenCodeRuntime implements Runtime, TerminalViews {
   onLoose?: ((employeeId: string, e: LooseEvent) => void) | undefined;
   private readonly servers: OpenCodeServers;
   private readonly cutGraceMs: number;
   private readonly helloMs: number;
+  private readonly typedQuietMs: number;
+  private closed = false;
+  /** Kept servers, by employee (those that run as a terminal). */
+  private readonly hosts = new Map<string, Host>();
+  private readonly starting = new Map<string, Promise<Host>>();
+  /** A kept server that keeps failing to start is not tried again at once, by employee. */
+  private readonly failedStarts = new Map<string, { n: number; until: number }>();
+  /** OpenCode's terminal app for each kept server. */
+  private readonly views = new Map<string, View>();
+  private readonly quickExits = new Map<string, { n: number; until: number }>();
+  private spawnPty: ((file: string, args: string[], o: Record<string, unknown>) => Pty) | null = null;
   /** Servers an earlier run of the office left behind, ended once per opencode-home before the first turn there. */
   private readonly leftovers = new Map<string, Promise<void>>();
   /** The bridge the guards reach the office by: on 127.0.0.1, started with the first turn. */
@@ -343,6 +411,7 @@ export class OpenCodeRuntime implements Runtime {
     this.servers = o.servers ?? new OpenCodeServers();
     this.cutGraceMs = o.cutGraceMs ?? CUT_GRACE_MS;
     this.helloMs = o.helloMs ?? HELLO_MS;
+    this.typedQuietMs = o.typedQuietMs ?? TYPED_QUIET_MS;
     this.servers.onProblem = (id, text) => this.onLoose?.(id, { type: "problem", text });
   }
 
@@ -458,9 +527,356 @@ export class OpenCodeRuntime implements Runtime {
     return p;
   }
 
+  // ---- kept servers: one for each employee that runs as a terminal ----
+
+  /** Exactly these employees (OpenCode, as a terminal) have their server kept; the others' are stopped when idle. */
+  keep(specs: SessionSpec[]): void {
+    if (this.closed) return;
+    const want = new Map(specs.map((s) => [s.employeeId, s]));
+    const idle = (h: Host) => !h.busy && h.typed.size === 0;
+    for (const h of [...this.hosts.values()]) if (!want.has(h.employeeId) && idle(h)) void this.stopHost(h.employeeId);
+    for (const s of want.values()) {
+      const h = this.hosts.get(s.employeeId);
+      // Started with other settings (model, level, tools, skills, folders): started again once it is idle.
+      if (h && !h.stopping && h.launchKey !== hostKey(s) && idle(h)) {
+        void this.stopHost(s.employeeId).then(() => { if (!this.closed && !this.hosts.has(s.employeeId)) this.keep([...want.values()]); });
+        continue;
+      }
+      if (h) {
+        if (h.stopping) continue;
+        // The standing text may have changed: OpenCode reads its file again for the next turn, typed ones too.
+        if (!h.busy) { h.req = { ...s, prompt: "", signal: h.abort.signal }; h.live.req = h.req; }
+        this.standing(s);
+        if (h.up) this.showHost(h);
+        continue;
+      }
+      const f = this.failedStarts.get(s.employeeId);
+      if (f && f.until > Date.now()) continue;
+      this.startHost(s).then((nh) => { this.failedStarts.delete(s.employeeId); this.showHost(nh); }).catch((e) => {
+        const n = (this.failedStarts.get(s.employeeId)?.n ?? 0) + 1;
+        // Not tried again in a tight circle: 5 s, 10 s, 20 s… up to 2 minutes.
+        this.failedStarts.set(s.employeeId, { n, until: Date.now() + Math.min(120_000, 5_000 * 2 ** (n - 1)) });
+        this.onLoose?.(s.employeeId, { type: "problem", text: `OpenCode's server for the terminal did not start: ${String((e as Error)?.message ?? e).slice(0, 300)}` });
+      });
+    }
+  }
+
+  private standing(s: SessionSpec): void {
+    try { writeStanding(opencodePaths(opencodeHomeOf(s.configDir), s.employeeId), s.standing); }
+    catch (e) { this.onLoose?.(s.employeeId, { type: "problem", text: `the standing text could not be written for OpenCode: ${why(e).slice(0, 200)}` }); }
+  }
+
+  /** The employee's kept server, started if it is not running. One start at a time for each employee. */
+  private startHost(spec: SessionSpec): Promise<Host> {
+    const id = spec.employeeId;
+    const busy = this.starting.get(id);
+    if (busy) return busy;
+    const p = this.startHostNow(spec).finally(() => { if (this.starting.get(id) === p) this.starting.delete(id); });
+    this.starting.set(id, p);
+    return p;
+  }
+
+  private async startHostNow(spec: SessionSpec): Promise<Host> {
+    const id = spec.employeeId;
+    const had = this.hosts.get(id);
+    if (had && !had.stopping) { await had.started; return had; }
+    if (had?.stopping) await had.stopping;
+    if (this.closed) throw new Error("the office is stopping");
+    const home = opencodeHomeOf(spec.configDir);
+    await this.leftoversOnce(home);
+    const url = await this.ready();
+    const abort = new AbortController();
+    const req: TurnRequest = { ...spec, prompt: "", signal: abort.signal };
+    const live = this.newLive(req);
+    const host: Host = {
+      employeeId: id, launchKey: hostKey(spec), req, abort, live, server: null, sessionId: null, madeSession: null,
+      started: Promise.resolve(), up: false, stopping: null, events: null, office: null, busy: false, typed: new Map(), quiet: [], asking: new Map(),
+    };
+    this.hosts.set(id, host);
+    this.live.set(id, live);
+    host.started = (async () => {
+      // A server of this employee's from a background turn is not this one: it ends first.
+      await this.servers.stop(id);
+      const server = await this.startServer(spec, this.serverEnvOf(spec, url, live));
+      host.server = server;
+      // A server that ends by itself (a crash) is reported; keep starts it again.
+      void server.exited.then(() => {
+        if (host.stopping || this.hosts.get(id) !== host) return;
+        this.onLoose?.(id, { type: "problem", text: "OpenCode's server for the terminal stopped by itself; it is started again" });
+        void this.stopHost(id);
+      });
+      const api = client(server);
+      // Its own event stream, for the server's whole life: what is typed in the terminal app, and its questions.
+      const events = openEvents(server, (e) => this.onHostEvent(host, e));
+      host.events = events;
+      void events.closed.then((w) => {
+        if (host.stopping || this.hosts.get(id) !== host) return;
+        this.onLoose?.(id, { type: "problem", text: `${w || "OpenCode's event stream closed"}; its server is started again` });
+        void this.stopHost(id);
+      });
+      await Promise.race([events.connected, events.closed.then((w) => { throw new Error(w || "OpenCode's event stream closed"); })]);
+      const opened = await this.openSession(api, id, spec.resume);
+      host.sessionId = opened.id;
+      if (opened.fresh) {
+        host.madeSession = opened.id;
+        // The office records what is typed under the employee's session: it is this one from now on.
+        this.onLoose?.(id, { type: "session", sessionId: opened.id, model: opencodeModel(spec.model) ?? "", login: "opencode" });
+      }
+      // The session request loaded the guard, which says hello as it loads: no hello, no terminal.
+      let timer: NodeJS.Timeout | undefined;
+      const greeted = await Promise.race([
+        live.hello.then(() => true),
+        new Promise<boolean>((r) => { timer = setTimeout(() => r(false), this.helloMs); timer.unref(); }),
+        server.exited.then(() => false),
+      ]);
+      clearTimeout(timer);
+      if (!greeted) throw new Error(NO_GUARD);
+      host.up = true;
+    })();
+    try {
+      await host.started;
+    } catch (e) {
+      await this.stopHost(id);
+      throw e;
+    }
+    return host;
+  }
+
   /**
-   * One turn, in the background: the employee's server is started for it and stopped after it. A terminal-set
-   * OpenCode employee runs this way too until the Terminal (step 7).
+   * An event of a kept server: a turn typed in the terminal app becomes the record's typed turn (the office's own
+   * messages are not typed), and OpenCode's questions outside the office's turns are answered by the employee's rules.
+   */
+  private onHostEvent(host: Host, e: { type?: string; properties?: any }): void {
+    if (this.hosts.get(host.employeeId) !== host || host.stopping) return;
+    const p = e.properties ?? {};
+    const sid = host.sessionId;
+    for (const t of host.typed.values()) t.follow.event(e);
+    const inSession = (s: unknown) => typeof s === "string" && s === sid;
+    if (e.type === "message.updated" && p.info?.role === "user" && inSession(p.info.sessionID)) {
+      const mid = String(p.info.id ?? "");
+      if (mid && mid !== host.office?.messageId && !host.typed.has(mid)) this.typedTurn(host, mid).event(e);
+    }
+    if (e.type === "message.part.updated") {
+      const part = p.part ?? {};
+      const t = host.typed.get(String(part.messageID ?? ""));
+      if (t && !t.told && part.type === "text" && part.text && !part.synthetic) {
+        t.told = true;
+        this.onLoose?.(host.employeeId, { type: "typed", text: String(part.text) });
+      }
+    }
+    // Every event of the session keeps its typed turns from counting as silent.
+    const of = p.sessionID ?? p.info?.sessionID ?? p.part?.sessionID;
+    if (inSession(of)) for (const t of host.typed.values()) t.heard = Date.now();
+  }
+
+  /** A turn typed in the terminal app: what is in it goes to the record as the owner's; its end is the typed turn's. */
+  private typedTurn(host: Host, messageId: string): ReturnType<typeof followTurn> {
+    const id = host.employeeId;
+    const out = blankOutcome(host.sessionId);
+    const tell = (e: LooseEvent) => { if (this.hosts.get(id) === host && !host.stopping) this.onLoose?.(id, e); };
+    const api = client(host.server!);
+    // Its questions: answered by the employee's own rules, unless an office turn is running (which answers them).
+    const replies: Replies = {
+      permission: (ask) => {
+        const qid = String(ask.id);
+        if (host.office || host.asking.has(qid)) return;
+        const ctl = new AbortController();
+        host.asking.set(qid, ctl);
+        void this.answer(host.live, ask, AbortSignal.any([host.abort.signal, ctl.signal]))
+          .catch((err): GuardAnswer => ({ allow: false, message: `${NOT_ALLOWED} (${why(err).slice(0, 200)})` }))
+          .then((a) => {
+            host.asking.delete(qid);
+            if (ctl.signal.aborted || host.abort.signal.aborted) return; // answered in the terminal app first
+            return api("POST", `/permission/${encodeURIComponent(qid)}/reply`, a.allow ? { reply: "once" } : { reply: "reject", message: a.message || NOT_ALLOWED });
+          })
+          .catch(() => {});
+      },
+      replied: (qid) => { host.asking.get(qid)?.abort(ANSWERED_IN_TERMINAL); },
+      question: (qid) => { void api("POST", `/question/${encodeURIComponent(qid)}/reject`, {}).catch(() => {}); },
+    };
+    const follow = followTurn(out, (ev) => { if (ev.type !== "usage") tell(ev); }, host.sessionId!, messageId, replies, () => {
+      if (out.contextTokens != null) tell({ type: "idle", contextTokens: out.contextTokens });
+      tell({ type: "idle" });
+      host.typed.delete(messageId);
+      if (!host.typed.size) for (const w of host.quiet.splice(0)) w();
+    });
+    host.typed.set(messageId, { follow, heard: Date.now(), told: false });
+    return follow;
+  }
+
+  /**
+   * Typed turns OpenCode has said nothing about for typedQuietMs: the office stops waiting for them, so a turn whose
+   * end never came cannot hold the employee's mail for ever.
+   */
+  private dropSilent(host: Host): void {
+    const now = Date.now();
+    for (const [mid, t] of [...host.typed]) {
+      if (now - t.heard < this.typedQuietMs) continue;
+      host.typed.delete(mid);
+      this.onLoose?.(host.employeeId, { type: "problem", text: `the office stopped waiting for a turn typed in OpenCode's terminal app, which OpenCode had said nothing about for ${Math.round(this.typedQuietMs / 1000)} s` });
+      this.onLoose?.(host.employeeId, { type: "idle" });
+    }
+    if (!host.typed.size) for (const w of host.quiet.splice(0)) w();
+  }
+
+  /** An office turn of an employee that runs as a terminal: on its kept server, once what was typed there has ended. */
+  private async turnOnHost(req: TurnRequest, emit: (e: RuntimeEvent) => void, out: TurnOutcome, home: string): Promise<TurnOutcome> {
+    let host: Host;
+    try { host = await this.startHost(req); }
+    catch (e) { out.error = `OpenCode could not be started: ${String((e as Error)?.message ?? e).slice(0, 600)}`; return out; }
+    host.busy = true;
+    try {
+      while (host.typed.size && !host.stopping && !req.signal.aborted) {
+        await Promise.race([new Promise<void>((r) => host.quiet.push(r)), new Promise((r) => setTimeout(r, Math.min(2_000, this.typedQuietMs)).unref())]);
+        this.dropSilent(host);
+      }
+      if (req.signal.aborted) { out.error = "the turn was cut"; return out; }
+      if (host.stopping || !host.server) { out.error = "OpenCode's server for the terminal stopped"; return out; }
+      this.standing(req);
+      // During the turn its calls are judged by the turn's request (its signal ends the owner's questions with it).
+      host.live.req = req;
+      return await this.turn(req, emit, out, home, {}, host.live, host);
+    } finally {
+      host.busy = false;
+      if (this.hosts.get(req.employeeId) === host) host.live.req = host.req;
+    }
+  }
+
+  /** Stop an employee's kept server and its terminal app, and wait until they are gone. */
+  private stopHost(employeeId: string): Promise<void> {
+    const h = this.hosts.get(employeeId);
+    if (!h) return Promise.resolve();
+    h.stopping ??= (async () => {
+      h.abort.abort();
+      await h.started.catch(() => {});
+      await this.stopView(employeeId);
+      h.events?.stop();
+      await this.servers.stop(employeeId);
+      if (this.hosts.get(employeeId) === h) this.hosts.delete(employeeId);
+      if (this.live.get(employeeId) === h.live) this.live.delete(employeeId);
+      h.typed.clear();
+      for (const w of h.quiet.splice(0)) w();
+    })();
+    return h.stopping;
+  }
+
+  /** The session an employee's kept server has open, as the engine asks of a terminal. */
+  holds(employeeId: string): string | null {
+    const h = this.hosts.get(employeeId);
+    return h && !h.stopping ? h.sessionId : null;
+  }
+
+  /** The employees whose kept server is up, with its process id. */
+  hostPids(): Record<string, number> {
+    return Object.fromEntries([...this.hosts.values()].filter((h) => h.up && !h.stopping && h.server).map((h) => [h.employeeId, h.server!.pid]));
+  }
+
+  // ---- the view: OpenCode's terminal app, showing the kept server in the Terminal tab ----
+
+  /** Open the kept server's view if it has none fitting it; a failure is reported, not thrown. */
+  private showHost(host: Host): void {
+    this.openView(host).catch((e) => this.onLoose?.(host.employeeId, { type: "problem", text: `OpenCode's terminal app did not start: ${why(e).slice(0, 300)}` }));
+  }
+
+  /**
+   * `opencode attach` in a pseudo-terminal, on the employee's session. It runs no tools itself: what the owner types
+   * there is a turn on the kept server, under the office's guard and level. The password is in its environment,
+   * never on its command line; its folders are the office's OpenCode folders, not the owner's own.
+   */
+  private async openView(host: Host): Promise<void> {
+    const id = host.employeeId;
+    const fits = () => !this.closed && !host.stopping && host.up && host.server && host.sessionId && this.hosts.get(id) === host;
+    if (!fits()) return;
+    const cur = this.views.get(id);
+    if (cur && !cur.exited && cur.host === host && cur.sessionId === host.sessionId) return;
+    const q = this.quickExits.get(id);
+    if (q && q.until > Date.now()) return;
+    const bin = this.servers.bin();
+    if (!bin) return;
+    if (!this.spawnPty) {
+      const pty = await import("@lydell/node-pty");
+      this.spawnPty = (file, args, o) => pty.spawn(file, args, o as never) as unknown as Pty;
+    }
+    if (cur && !cur.exited) await this.stopView(id);
+    if (!fits() || (this.views.get(id) && !this.views.get(id)!.exited)) return;
+    const spec = host.req;
+    const server = host.server!;
+    const p = opencodePaths(opencodeHomeOf(spec.configDir), id);
+    const env: Record<string, string> = {
+      ...sessionEnv(id, spec.configDir),
+      XDG_CONFIG_HOME: p.config, XDG_DATA_HOME: p.data, XDG_CACHE_HOME: p.cache, XDG_STATE_HOME: p.state,
+      OPENCODE_DISABLE_AUTOUPDATE: "1", OPENCODE_DISABLE_MODELS_FETCH: "1",
+      OPENCODE_SERVER_PASSWORD: server.password,
+      TERM: "xterm-256color", COLORTERM: "truecolor",
+    };
+    const sessionId = host.sessionId!;
+    const args = ["attach", server.url, "--session", sessionId, "--dir", spec.cwd];
+    const old = this.views.get(id);
+    const cols = old?.cols ?? 120;
+    const rows = old?.rows ?? 36;
+    const pty = this.spawnPty(bin, args, { name: "xterm-256color", cols, rows, cwd: spec.cwd, env });
+    const v: View = {
+      host, sessionId, spawnedAt: Date.now(), pty, exited: false, screen: newScreen(cols, rows), lastOut: "",
+      viewers: old?.viewers ?? new Set(), owner: old?.owner ?? null, cols, rows,
+    };
+    if (old) old.screen.dispose();
+    this.views.set(id, v);
+    pty.onData((d) => this.printView(v, d));
+    pty.onExit((e) => {
+      v.exited = true;
+      // Ended by the office, or with its server: not an app that keeps ending at once.
+      const quick = !v.closing && !host.stopping && Date.now() - v.spawnedAt < 15_000;
+      const qq = this.quickExits.get(id) ?? { n: 0, until: 0 };
+      // A view that keeps ending at once is not started again in a tight circle.
+      this.quickExits.set(id, quick ? { n: qq.n + 1, until: Date.now() + Math.min(120_000, 5_000 * 2 ** qq.n) } : { n: 0, until: 0 });
+      if (quick) {
+        const plain = v.lastOut.replace(/\x1b\[[0-9;?<>$]*[a-zA-Z~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[>=<][0-9;]*[a-zA-Z]?/g, " ").replace(/\s+/g, " ").trim();
+        this.onLoose?.(id, { type: "problem", text: `OpenCode's terminal app ended at once (exit code ${e.exitCode})${plain ? `: ${plain.slice(-200)}` : ""}` });
+      }
+      this.printView(v, `\r\n\x1b[2m[The Office] OpenCode's terminal app ended (exit code ${e.exitCode}). It is started again while the employee runs as a terminal.\x1b[0m\r\n`);
+    });
+  }
+
+  private printView(v: View, d: string): void {
+    v.lastOut = (v.lastOut + d).slice(-LAST_OUT_CHARS);
+    if (this.views.get(v.host.employeeId) === v) v.screen.write(d);
+    for (const w of v.viewers) w.data(d);
+  }
+
+  /** End an employee's view and wait for it to be gone (a few seconds at most). */
+  private async stopView(employeeId: string): Promise<void> {
+    const v = this.views.get(employeeId);
+    if (!v || v.exited) return;
+    v.closing = true;
+    const gone = (ms: number) => new Promise<void>((r) => {
+      const end = Date.now() + ms;
+      const t = setInterval(() => { if (v.exited || Date.now() > end) { clearInterval(t); r(); } }, 20);
+    });
+    try { v.pty.kill("SIGTERM"); } catch { /* gone */ }
+    await gone(3_000);
+    if (!v.exited) { try { process.kill(v.pty.pid, "SIGKILL"); } catch { /* gone */ } await gone(2_000); }
+  }
+
+  /** Watch an employee's OpenCode terminal. Null when it has none running. */
+  attach(employeeId: string, viewer: Viewer): ReturnType<TerminalViews["attach"]> {
+    const v = this.views.get(employeeId);
+    if (!v) return null;
+    return attachViewer(v, () => this.views.get(employeeId) ?? v, viewer);
+  }
+
+  input(employeeId: string, data: string): void {
+    const v = this.views.get(employeeId);
+    if (v && !v.exited) v.pty.write(data);
+  }
+
+  has(employeeId: string): boolean {
+    const v = this.views.get(employeeId);
+    return Boolean(v && !v.exited);
+  }
+
+  /**
+   * One turn. As a terminal: on the employee's kept server. In the background: on a server started for it and
+   * stopped after it.
    */
   async runTurn(req: TurnRequest, emit: (e: RuntimeEvent) => void): Promise<TurnOutcome> {
     const out = blankOutcome(req.resume);
@@ -476,29 +892,68 @@ export class OpenCodeRuntime implements Runtime {
       out.error = `The office's bridge for OpenCode could not start: ${String((e as Error)?.message ?? e).slice(0, 300)}`;
       return out;
     }
-    // A key for this server start only: the guard proves with it that it runs in this employee's server.
-    let said: () => void = () => {};
-    const live: Live = { key: crypto.randomBytes(24).toString("hex"), req, hello: new Promise<void>((r) => { said = r; }), said: () => said(), calls: new Map() };
+    // As a terminal: the turn goes to the employee's kept server, which OpenCode's terminal app may be viewing.
+    if (req.runtime === "terminal") return this.turnOnHost(req, emit, out, home);
+    // In the background: a server for this turn only, once a kept one is gone (it holds the session).
+    await this.stopHost(req.employeeId);
+    const live = this.newLive(req);
     this.live.set(req.employeeId, live);
-    const env = {
-      OFFICE_BRIDGE_URL: url, OFFICE_BRIDGE_KEY: live.key,
-      // The level, as OpenCode's own rules; merged over every other setting. The employee's own folder is not "outside".
-      OPENCODE_PERMISSION: JSON.stringify(opencodePermission(req.permissions, req.extraDirs, Object.keys(req.servers), req.skillsOff)),
-    };
     try {
-      return await this.turn(req, emit, out, home, env, live);
+      return await this.turn(req, emit, out, home, this.serverEnvOf(req, url, live), live);
     } finally {
       if (this.live.get(req.employeeId) === live) this.live.delete(req.employeeId);
     }
   }
 
-  private async turn(req: TurnRequest, emit: (e: RuntimeEvent) => void, out: TurnOutcome, home: string, env: Record<string, string>, live: Live): Promise<TurnOutcome> {
+  /** A key for one server start only: the guard proves with it that it runs in this employee's server. */
+  private newLive(req: TurnRequest): Live {
+    let said: () => void = () => {};
+    return { key: crypto.randomBytes(24).toString("hex"), req, hello: new Promise<void>((r) => { said = r; }), said: () => said(), calls: new Map() };
+  }
+
+  /** What a server is started with beside its settings file: the way back to the office, and the level. */
+  private serverEnvOf(spec: SessionSpec, url: string, live: Live): Record<string, string> {
+    return {
+      OFFICE_BRIDGE_URL: url, OFFICE_BRIDGE_KEY: live.key,
+      // The level, as OpenCode's own rules; merged over every other setting. The employee's own folder is not "outside".
+      OPENCODE_PERMISSION: JSON.stringify(opencodePermission(spec.permissions, spec.extraDirs, Object.keys(spec.servers), spec.skillsOff)),
+    };
+  }
+
+  private startServer(spec: SessionSpec, env: Record<string, string>): Promise<OpenCodeServer> {
+    return this.servers.start({
+      employeeId: spec.employeeId, cwd: spec.cwd, configDir: spec.configDir, model: spec.model, env,
+      standing: spec.standing, servers: spec.servers, skillsOff: spec.skillsOff,
+    });
+  }
+
+  /**
+   * The employee's session on a server: the one asked for if OpenCode still has it, else a new one with a title of
+   * the office's own (so OpenCode makes no model call to name it). `fresh` is true for a new one.
+   */
+  private async openSession(api: ReturnType<typeof client>, employeeId: string, resume: string | null): Promise<{ id: string; fresh: boolean }> {
+    if (resume) {
+      const had = await api("GET", `/session/${encodeURIComponent(resume)}`);
+      if (had.status === 200 && had.json?.id === resume) return { id: resume, fresh: false };
+      if (had.status !== 404) throw new Error(`OpenCode answered ${had.status} when asked for session ${resume}`);
+    }
+    const made = await api("POST", "/session", { title: `The Office: ${employeeId}` });
+    if (made.status !== 200 || typeof made.json?.id !== "string") throw new Error(`OpenCode did not start a session (${made.status})`);
+    return { id: made.json.id as string, fresh: true };
+  }
+
+  /**
+   * One turn on a server: the background one started for it (and stopped after), or a kept one (`host`), which stays.
+   */
+  private async turn(req: TurnRequest, emit: (e: RuntimeEvent) => void, out: TurnOutcome, home: string, env: Record<string, string>, live: Live, host?: Host): Promise<TurnOutcome> {
     let server: OpenCodeServer;
     try {
-      server = await this.servers.start({
-        employeeId: req.employeeId, cwd: req.cwd, configDir: req.configDir, model: req.model, env,
-        standing: req.standing, servers: req.servers, skillsOff: req.skillsOff,
-      });
+      if (host) {
+        if (!host.server) throw new Error("its kept server is not running");
+        server = host.server;
+      } else {
+        server = await this.startServer(req, env);
+      }
     } catch (e) {
       out.error = `OpenCode could not be started: ${String((e as Error)?.message ?? e).slice(0, 600)}`;
       return out;
@@ -511,6 +966,7 @@ export class OpenCodeRuntime implements Runtime {
     let sessionId: string | null = null;
     let sent = false;
     let cut = false;
+    let idleSeen = false;
     let graceTimer: NodeJS.Timeout | null = null;
     const onAbort = () => {
       cut = true;
@@ -556,17 +1012,15 @@ export class OpenCodeRuntime implements Runtime {
       const providerID = model.slice(0, slash);
       const modelID = model.slice(slash + 1);
 
-      if (req.resume) {
-        const had = await api("GET", `/session/${encodeURIComponent(req.resume)}`);
-        if (had.status === 200 && had.json?.id === req.resume) sessionId = req.resume;
-        else if (had.status !== 404) throw new Error(`OpenCode answered ${had.status} when asked for session ${req.resume}`);
-      }
-      if (!sessionId) {
-        // A title of the office's own, so OpenCode makes no model call to give one.
-        const made = await api("POST", "/session", { title: `The Office: ${req.employeeId}` });
-        if (made.status !== 200 || typeof made.json?.id !== "string") throw new Error(`OpenCode did not start a session (${made.status})`);
-        sessionId = made.json.id as string;
-        if (req.resume) emit({ type: "text", text: `[OpenCode had no session ${req.resume}; a new one was started]` });
+      // A kept server already has the employee's session open: the one it made for a new employee is this turn's.
+      const resume = host?.madeSession && !req.resume ? host.madeSession : req.resume;
+      const opened = host?.sessionId && host.sessionId === resume ? { id: host.sessionId, fresh: false } : await this.openSession(api, req.employeeId, resume);
+      sessionId = opened.id;
+      if (opened.fresh && req.resume) emit({ type: "text", text: `[OpenCode had no session ${req.resume}; a new one was started]` });
+      if (host) {
+        host.madeSession = null;
+        // Another session than the one the terminal app shows (the office began a new one): the app follows it.
+        if (host.sessionId !== sessionId) { host.sessionId = sessionId; this.showHost(host); }
       }
       out.sessionId = sessionId;
       emit({ type: "session", sessionId, model, login: "opencode" });
@@ -583,7 +1037,9 @@ export class OpenCodeRuntime implements Runtime {
       if (!greeted) throw new Error(NO_GUARD);
 
       const messageId = opencodeId("msg");
-      follow = followTurn(out, emit, sessionId, messageId, replies, () => finished());
+      follow = followTurn(out, emit, sessionId, messageId, replies, () => { idleSeen = true; finished(); });
+      // The kept server's own event stream knows this message as the office's, not as typed in the terminal.
+      if (host) host.office = { messageId };
       await Promise.race([events.connected, events.closed.then((why) => { throw new Error(why || "OpenCode's event stream closed"); })]);
       if (req.signal.aborted) onAbort();
       req.signal.addEventListener("abort", onAbort, { once: true });
@@ -619,7 +1075,15 @@ export class OpenCodeRuntime implements Runtime {
         clearTimeout(t);
       }
       events.stop();
-      await this.servers.stop(req.employeeId);
+      if (!host) await this.servers.stop(req.employeeId);
+      else {
+        host.office = null;
+        // A cut turn OpenCode did not end in time: the kept server is stopped, which ends it (keep starts it again).
+        if (cut && sent && !idleSeen && !host.stopping) {
+          this.onLoose?.(req.employeeId, { type: "problem", text: "a cut turn did not stop when OpenCode was asked to; its server was stopped" });
+          void this.stopHost(req.employeeId);
+        }
+      }
     }
     return out;
   }
@@ -634,6 +1098,8 @@ export class OpenCodeRuntime implements Runtime {
   }
 
   async close(): Promise<void> {
+    this.closed = true;
+    await Promise.allSettled([...this.hosts.keys()].map((id) => this.stopHost(id)));
     await this.servers.close();
     const b = await this.bridge?.catch(() => null);
     this.bridge = null;

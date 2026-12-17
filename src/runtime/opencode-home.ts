@@ -187,9 +187,17 @@ function writePrivate(file: string, text: string): void {
   fs.renameSync(tmp, file);
 }
 
+/**
+ * Write the employee's standing text, in full. OpenCode reads it again for every turn, so a kept server (a terminal)
+ * takes a new text without a restart.
+ */
+export function writeStanding(p: OpenCodePaths, standing: string): void {
+  writePrivate(p.standingFile, standing.endsWith("\n") || !standing ? standing : `${standing}\n`);
+}
+
 /** Write the employee's standing text and settings file, in full, on every start. */
 export function writeConfig(p: OpenCodePaths, s: EmployeeSettings, standing: string): void {
-  writePrivate(p.standingFile, standing.endsWith("\n") || !standing ? standing : `${standing}\n`);
+  writeStanding(p, standing);
   writePrivate(p.configFile, `${JSON.stringify(officeConfig(p, s), null, 2)}\n`);
 }
 

@@ -1,8 +1,8 @@
 # OpenCode employees: analysis and plan
 
-Status: steps 0 (the trial) to 5 (the levels) done, and with step 5 OpenCode is switched on in the running office;
-step 6 (the office's tools, skills and standing text) built. Hiring an OpenCode employee is from the command line
-only until the pages (step 8). Owner asked 17 Dec: "start building opencode integration; plan the work, with a
+Status: steps 0 (the trial) to 6 (the office's tools, skills and standing text) done, and with step 5 OpenCode is
+switched on in the running office; step 7 (the terminal) built. Hiring an OpenCode employee is from the command
+line only until the pages (step 8). Owner asked 17 Dec: "start building opencode integration; plan the work, with a
 detailed analysis of the OpenCode agent and how it can be integrated into the office." Michael accepted the plan
 on 17 Dec with conditions (m-mxr8a9naaa9e2e), written into step 0, the known limits and steps 4 and 5 below.
 **Step 0, the trial, was run on 17 Dec on the owner's install: `docs/opencode-trial.md`.** Its answers are written
@@ -521,6 +521,40 @@ Each step is its own commit on my branch, reviewed by Michael before the next. T
 7. **Terminal.** The kept server, `opencode attach` in the pty, typed turns, questions answered in the TUI,
    restart rules. *Done when* tests with the stand-in cover a typed turn, then mail, and a question answered on
    either side.
+
+   **Built 17 Dec:** in `src/runtime/opencode.ts` (the kept servers, their event streams and the view), the router and
+   `src/cli.ts`; `test/opencode-terminal.test.ts`. Notes:
+   - **One kept server** for each OpenCode employee that runs as a terminal, started by `keep` (the engine calls it every
+     few seconds) and stopped when the employee is no longer one (archived, back to the background, office stop). A
+     background turn stops it first, as for Codex. A server that keeps failing to start is tried again after 5 s, 10 s,
+     20 s… up to 2 minutes, not every few seconds.
+   - **Its session**: the employee's, or a new one made at start, which the office adopts at once (a `session` event),
+     so what is typed before the first office turn is recorded under it.
+   - **Typed turns**: the server's own event stream, open for its whole life, finds the owner's messages by their ids
+     (any user message in the employee's session that is not the office's own) and records them and what follows as
+     the owner's typing. An office turn waits for a typed turn to end; one OpenCode says nothing about for 15 minutes is
+     let go and logged, as for Codex. Other sessions the owner opens in the app are not recorded.
+   - **Questions on both sides**: a question in an office turn or a typed one is answered by the office as before
+     (`askPermission`; the everyday commands at once). The terminal app shows it too; when it is answered there first,
+     OpenCode says so (`permission.replied`) and the office's copy is closed, not left on the Asks page.
+   - **Restart rules**: a new model, level, tool, tool server, skill setting or folder starts the server again once it
+     is idle. A new standing text does not: its file is written again and OpenCode reads it for the next turn, typed
+     ones too.
+   - **A cut office turn** that OpenCode does not end in time has its server stopped (the next `keep` starts it again);
+     a server that ends by itself is reported and started again.
+   - **The view**: `opencode attach <url> --session <id> --dir <working copy>` in a pseudo-terminal, with the password
+     in its environment, never on its command line, and the office's OpenCode folders, not the owner's. A view the
+     office ends itself (a restart, another session) is not counted as one that ended at once.
+   - **Checked on the real 1.19.6** (the stub model, through the office's runtime, server host and a real pty): the
+     terminal app came up on the employee's session; a line typed in it was a typed turn ("typed hello from tui", then
+     the model's reply); the office's next turn ran on the same server and session; its command question showed in the
+     app ("Permission required") while the office's copy was open; Enter in the app answered it "once", the office's
+     copy was closed as answered there, and the command ran.
+   - **Not yet seen**: how the Terminal tab scrolls OpenCode's full-screen app (wheel, or its own keys). That is a
+     browser check, with the pages (step 8) or the live check (step 10).
+   - **Open, for the owner's eye in step 10**: at "ask" OpenCode asks about every command, `ls` too; the office answers
+     the everyday ones at once, but the app may show a dialog for a moment. Rules for the everyday commands in
+     `OPENCODE_PERMISSION` would stop that; not done until it is seen to matter.
 8. **Pages.** Settings, OpenCode: version, providers, connect (device code and API key), disconnect. Hire form
    engine choice and model picker. Checked in a browser (browser-check).
 9. **Record, backups, boundary list, docs.** Transcript view, database backups, the boundary additions,

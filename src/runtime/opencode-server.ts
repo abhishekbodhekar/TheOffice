@@ -98,7 +98,8 @@ export class OpenCodeServers {
   private readonly installs = new Map<string, Promise<void>>();
   private closed = false;
 
-  private readonly bin: () => string | null;
+  /** Where the `opencode` program is (the terminal view runs the same one). */
+  readonly bin: () => string | null;
   private readonly procs: Procs;
   private readonly install: (dir: string) => Promise<void>;
   private readonly startMs: number;

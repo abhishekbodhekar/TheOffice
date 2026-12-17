@@ -30,7 +30,7 @@ const HELP = `office: run a lasting team of AI agents.
   office init                               make the data folder, with Michael the floor manager in it
   office project add NAME [--git URL | --plain]   make a project: clone, new git repository, or plain folder
   office project list
-  office hire --name N --role "R" [--model M] [--reports-to ID] [--project P] [--instructions "T"] [--runtime terminal|sdk] [--engine claude|codex|opencode] [--permissions ask|auto|all]   (terminal unless you say sdk; codex and opencode run in the background)
+  office hire --name N --role "R" [--model M] [--reports-to ID] [--project P] [--instructions "T"] [--runtime terminal|sdk] [--engine claude|codex|opencode] [--permissions ask|auto|all]   (terminal unless you say sdk)
   office hire --request HIRE_ID [--name N] [--model M]   create the employee a hire request asked for
   office decline HIRE_ID ["reason"]         turn a hire request down
   office asks                               everything waiting on the owner
@@ -447,8 +447,9 @@ async function main() {
       const port = Number(process.env.OFFICE_PORT ?? 4700);
       if (port > 0) {
         web = new WebServer(store, engine, {
-          // Claude Code's terminals, and Codex's terminal app viewing a Codex employee's own app-server.
-          terminals: joinViews(terminals, codex),
+          // Claude Code's terminals, Codex's terminal app viewing a Codex employee's own app-server, and OpenCode's
+          // viewing an OpenCode employee's kept server.
+          terminals: joinViews(terminals, codex, opencode),
           host: process.env.OFFICE_HOST ?? "127.0.0.1", port,
           staticDir: path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "web", "dist"),
         });

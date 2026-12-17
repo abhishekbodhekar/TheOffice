@@ -29,8 +29,7 @@ export class RouterRuntime implements Runtime {
       if (!this.codex) return Promise.resolve(refused(req, "this office runs no Codex"));
       return this.codex.runTurn(req, emit);
     }
-    // Without an OpenCode runtime an OpenCode turn fails, and never falls through to Claude. With one, a terminal-set
-    // OpenCode employee's turn runs in the background too until OpenCode's terminal is built (step 7).
+    // Without an OpenCode runtime an OpenCode turn fails, and never falls through to Claude.
     if (req.engine === "opencode") {
       if (!this.opencode) return Promise.resolve(refused(req, "this office runs no OpenCode"));
       return this.opencode.runTurn(req, emit);
@@ -42,10 +41,12 @@ export class RouterRuntime implements Runtime {
     // A Codex employee's terminal is its own app-server, which Codex's terminal app views: the Codex runtime keeps it.
     this.terminal.keep?.(specs.filter((s) => s.runtime === "terminal" && (s.engine ?? "claude") === "claude"));
     this.codex?.keep?.(specs.filter((s) => s.runtime === "terminal" && s.engine === "codex"));
+    // An OpenCode employee's terminal is its own kept server, which OpenCode's terminal app views.
+    this.opencode?.keep?.(specs.filter((s) => s.runtime === "terminal" && s.engine === "opencode"));
   }
 
   holds(employeeId: string): string | null {
-    return this.terminal.holds?.(employeeId) ?? this.codex?.holds?.(employeeId) ?? null;
+    return this.terminal.holds?.(employeeId) ?? this.codex?.holds?.(employeeId) ?? this.opencode?.holds?.(employeeId) ?? null;
   }
 
   async close(): Promise<void> {

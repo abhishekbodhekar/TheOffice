@@ -54,6 +54,7 @@
 //   FAIL             session.error APIError "it went wrong", no answer
 //   SLOW             busy until aborted (then MessageAbortedError, as recorded), or 30 s
 //   HANG             busy for good: an abort changes nothing
+//   WAIT: <ms>       busy that long before the turn's steps
 //   DIE              the server ends in the middle of the turn
 //   CHILD            a task tool call whose subagent session (parentID: the turn's) spends its own tokens
 //   ASK              a bash call `rm -rf build`, which the level decides about like any call (below)
@@ -119,6 +120,79 @@ const T = {
 const clone = (e) => JSON.parse(JSON.stringify(e));
 
 if (process.argv[2] === "--version") { console.log(recorded.version); process.exit(0); }
+
+// `attach <url> --session <id> --dir <dir>`: the terminal app, viewing a server (run in a pty by the office). It
+// follows the server's events and prints the session's answers ("opencode: <text>"), its permission questions
+// ("Permission required <id> <permission>"), their answers ("(replied <id> <reply>)") and its ends ("(idle)").
+// A line typed into it is a prompt on the session with no message id of the office's (a typed turn); the line ALLOW
+// answers the oldest open question "once", REJECT rejects it without words. It notes in <home>/fake-views.log its
+// start (arguments, working folder, the password's length) and every answer it saw.
+if (process.argv[2] === "attach") {
+  const args = process.argv.slice(2);
+  const url = args[1];
+  const session = args[args.indexOf("--session") + 1];
+  const home = path.dirname(process.env.XDG_CONFIG_HOME ?? ".");
+  const pw = process.env.OPENCODE_SERVER_PASSWORD ?? "";
+  const auth = `Basic ${Buffer.from(`opencode:${pw}`).toString("base64")}`;
+  const log = (o) => fs.appendFileSync(path.join(home, "fake-views.log"), `${JSON.stringify({ pid: process.pid, ...o })}\n`);
+  log({ args, cwd: process.cwd(), password: pw.length });
+  const call = (method, route, body) => new Promise((resolve) => {
+    const req = http.request(url + route, { method, agent: false, headers: { authorization: auth, "content-type": "application/json" } }, (res) => { res.resume(); res.on("end", () => resolve(res.statusCode)); });
+    req.on("error", () => resolve(0));
+    req.end(body ? JSON.stringify(body) : undefined);
+  });
+  const open = []; // the session's open questions, oldest first
+  const show = (e) => {
+    const p = e.properties ?? {};
+    if (e.type === "message.part.updated" && p.part?.type === "text" && p.part.sessionID === session && p.part.time?.end) process.stdout.write(`opencode: ${p.part.text}\r\n`);
+    if (e.type === "permission.asked" && p.sessionID === session) { open.push(p.id); process.stdout.write(`Permission required ${p.id} ${p.permission}\r\n`); }
+    if (e.type === "permission.replied" && p.sessionID === session) {
+      const k = open.indexOf(p.requestID);
+      if (k >= 0) open.splice(k, 1);
+      process.stdout.write(`(replied ${p.requestID} ${p.reply})\r\n`);
+      log({ replied: p.requestID, reply: p.reply });
+    }
+    if (e.type === "session.idle" && p.sessionID === session) process.stdout.write("(idle)\r\n");
+  };
+  const ev = http.request(`${url}/event`, { agent: false, headers: { authorization: auth, accept: "text/event-stream" } }, (res) => {
+    if (res.statusCode !== 200) { process.stdout.write(`Error: the server answered ${res.statusCode}\r\n`); process.exit(1); }
+    process.stdout.write(`fake opencode viewing ${session}\r\n`);
+    res.setEncoding("utf8");
+    let buf = "";
+    res.on("data", (d) => {
+      buf += d;
+      for (let i = buf.indexOf("\n\n"); i >= 0; i = buf.indexOf("\n\n")) {
+        const block = buf.slice(0, i);
+        buf = buf.slice(i + 2);
+        try { show(JSON.parse(block.replace(/^data: /, ""))); } catch { /* not an event */ }
+      }
+    });
+    res.on("end", () => process.exit(1));
+  });
+  ev.on("error", () => process.exit(1));
+  ev.end();
+  let typed = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (d) => {
+    typed += d;
+    for (let nl = typed.search(/[\r\n]/); nl >= 0; nl = typed.search(/[\r\n]/)) {
+      const line = typed.slice(0, nl).trim();
+      typed = typed.slice(nl + 1);
+      if (!line) continue;
+      if (line === "ALLOW" || line === "REJECT") {
+        const qid = open.shift();
+        if (qid) void call("POST", `/permission/${qid}/reply`, line === "ALLOW" ? { reply: "once" } : { reply: "reject" });
+        continue;
+      }
+      log({ typed: line });
+      void call("POST", `/session/${encodeURIComponent(session)}/prompt_async`, { parts: [{ type: "text", text: line.replace(/\\n/g, "\n") }] });
+    }
+  });
+  process.on("SIGTERM", () => process.exit(0));
+  process.on("SIGHUP", () => process.exit(0));
+  await new Promise(() => {});
+}
+
 if (process.argv[2] !== "serve") { console.error(`fake opencode: only serve, not ${process.argv.slice(2).join(" ")}`); process.exit(2); }
 
 const env = process.env;
@@ -531,6 +605,8 @@ async function turn(sessionID, body) {
   await sleep(5);
 
   if (/\bHANG\b/.test(text)) return; // busy for good
+  const pause = /^WAIT: (\d+)$/m.exec(text);
+  if (pause) await sleep(Number(pause[1])); // a turn that takes a while before its steps
   if (/\bDIE\b/.test(text)) { process.stderr.write("fake opencode: died mid-turn\n"); process.exit(4); }
   if (/\bSLOW\b/.test(text)) {
     const cut = abortAsked.has(sessionID) || await Promise.race([new Promise((r) => aborts.set(sessionID, () => r(true))), sleep(30_000).then(() => false)]);
