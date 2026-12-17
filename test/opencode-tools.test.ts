@@ -139,8 +139,9 @@ test("the office's tools inside OpenCode: a mail sent with office_send_message r
   assert.equal(mail.to, kevin.id);
   const sent = results("mcp__office__send_message")[0];
   assert.equal(sent?.isError, false, "the model was told it was sent");
-  // The outside server answered, with the variable the owner gave it.
-  const echo = results("notes_echo")[0];
+  // The outside server answered, with the variable the owner gave it. The record names the call as Claude's does.
+  assert.deepEqual(results("notes_echo"), [], "not recorded under OpenCode's own name");
+  const echo = results("mcp__notes__echo")[0];
   assert.equal(echo?.isError, false);
   assert.equal(echo.content, "echo: hi (word: lotus)");
   assert.deepEqual(asked, [], "at ask the office's and the tool servers' tools run without a question, as for a Claude employee");

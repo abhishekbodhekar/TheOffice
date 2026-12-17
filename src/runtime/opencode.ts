@@ -74,6 +74,21 @@ const TOOL_NAMES: Record<string, string> = {
 export const toolName = (tool: string): string => TOOL_NAMES[tool] ?? (tool.startsWith("office_") ? `mcp__office__${tool.slice(7)}` : tool);
 
 /**
+ * A call's name for the record and the boundary: OpenCode's own tools by Claude's names, and the office's tools and
+ * an outside tool server's (OpenCode calls them <server>_<tool>) as mcp__<server>__<tool>, as Claude's record has them.
+ */
+export function callName(tool: string, servers: string[] = []): string {
+  if (!tool.startsWith("office_")) {
+    // The longest server name first: "files" and "files_extra" both start "files_".
+    for (const s of [...servers].sort((a, b) => b.length - a.length)) {
+      const safe = mcpSafe(s);
+      if (tool.startsWith(`${safe}_`)) return `mcp__${s}__${tool.slice(safe.length + 1)}`;
+    }
+  }
+  return toolName(tool);
+}
+
+/**
  * One OpenCode tool call as the office's boundary judges it (boundary.ts knows Claude's tool names and input
  * shapes). A patch is judged as a write to each file it names, from the working copy; a shell command given a folder
  * to run in, as run after `cd` there. An MCP tool `<server>_<tool>` is named `mcp__<server>__<tool>`, as for Claude.
@@ -100,15 +115,8 @@ export function officeCalls(tool: string, args: Record<string, unknown>, cwd: st
       return [{ tool: "Glob", input: { pattern: str(args.pattern), ...(str(args.path) ? { path: str(args.path) } : {}) } }];
     case "grep":
       return [{ tool: "Grep", input: { pattern: str(args.pattern), ...(str(args.path) ? { path: str(args.path) } : {}), ...(str(args.include) ? { glob: str(args.include) } : {}) } }];
-    default: {
-      if (tool.startsWith("office_")) return [{ tool: toolName(tool), input: args }];
-      // The longest server name first: "files" and "files_extra" both start "files_".
-      for (const s of [...servers].sort((a, b) => b.length - a.length)) {
-        const safe = mcpSafe(s);
-        if (tool.startsWith(`${safe}_`)) return [{ tool: `mcp__${s}__${tool.slice(safe.length + 1)}`, input: args }];
-      }
-      return [{ tool: toolName(tool), input: args }];
-    }
+    default:
+      return [{ tool: callName(tool, servers), input: args }];
   }
 }
 
@@ -208,7 +216,7 @@ export interface Replies {
  * model's words, its tool calls and their results, tokens and cost (a subagent's too), compaction, errors.
  * `ended` is called once the session is idle after the office's own message went in.
  */
-export function followTurn(out: TurnOutcome, emit: (e: RuntimeEvent) => void, sessionId: string, messageId: string, replies: Replies, ended: () => void) {
+export function followTurn(out: TurnOutcome, emit: (e: RuntimeEvent) => void, sessionId: string, messageId: string, replies: Replies, ended: () => void, servers: string[] = []) {
   const mine = new Set([sessionId]); // the turn's session and its subagents'
   const assistants = new Set<string>(); // the turn's own assistant messages
   const texts = new Map<string, Map<string, string>>(); // assistant message -> its text parts, in order
@@ -277,7 +285,7 @@ export function followTurn(out: TurnOutcome, emit: (e: RuntimeEvent) => void, se
             const known = calls.has(part.callID);
             if (!known && st.status !== "pending") {
               calls.set(part.callID, false);
-              emit({ type: "tool_use", id: part.callID, name: toolName(String(part.tool ?? "")), input: st.input ?? {} });
+              emit({ type: "tool_use", id: part.callID, name: callName(String(part.tool ?? ""), servers), input: st.input ?? {} });
             }
             if ((st.status === "completed" || st.status === "error") && calls.get(part.callID) === false) {
               calls.set(part.callID, true);
@@ -700,7 +708,7 @@ export class OpenCodeRuntime implements Runtime, TerminalViews {
       tell({ type: "idle" });
       host.typed.delete(messageId);
       if (!host.typed.size) for (const w of host.quiet.splice(0)) w();
-    });
+    }, Object.keys(host.req.servers));
     host.typed.set(messageId, { follow, heard: Date.now(), told: false });
     return follow;
   }
@@ -1038,7 +1046,7 @@ export class OpenCodeRuntime implements Runtime, TerminalViews {
       if (!greeted) throw new Error(NO_GUARD);
 
       const messageId = opencodeId("msg");
-      follow = followTurn(out, emit, sessionId, messageId, replies, () => { idleSeen = true; finished(); });
+      follow = followTurn(out, emit, sessionId, messageId, replies, () => { idleSeen = true; finished(); }, Object.keys(req.servers));
       // The kept server's own event stream knows this message as the office's, not as typed in the terminal.
       if (host) host.office = { messageId };
       await Promise.race([events.connected, events.closed.then((why) => { throw new Error(why || "OpenCode's event stream closed"); })]);
