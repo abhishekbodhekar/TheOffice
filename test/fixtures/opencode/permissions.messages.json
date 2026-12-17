@@ -1,0 +1,387 @@
+[
+ {
+  "info": {
+   "id": "msg_28309099b001X14Sq5iKPPFVe5",
+   "sessionID": "ses_d7cf6f69bffedVBojlPOqPHl1L",
+   "role": "user",
+   "time": {
+    "created": 1797494737307
+   },
+   "summary": {
+    "diffs": [
+     {
+      "file": "once.txt",
+      "patch": "Index: once.txt\n===================================================================\n--- once.txt\t\n+++ once.txt\t\n@@ -0,0 +1,1 @@\n+once-ok\n",
+      "additions": 1,
+      "deletions": 0,
+      "status": "added"
+     }
+    ]
+   },
+   "agent": "build",
+   "model": {
+    "providerID": "stub",
+    "modelID": "plain-stub"
+   }
+  },
+  "parts": [
+   {
+    "id": "prt_2830909a3001oyfuRl2BkXx7HR",
+    "sessionID": "ses_d7cf6f69bffedVBojlPOqPHl1L",
+    "messageID": "msg_28309099b001X14Sq5iKPPFVe5",
+    "type": "text",
+    "text": "permissions"
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_283090c9a001fR5Eyn01HtVF3f",
+   "sessionID": "ses_d7cf6f69bffedVBojlPOqPHl1L",
+   "role": "assistant",
+   "time": {
+    "created": 1797494738074,
+    "completed": 1797494739002
+   },
+   "parentID": "msg_28309099b001X14Sq5iKPPFVe5",
+   "modelID": "plain-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 15,
+    "input": 10,
+    "output": 5,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "tool-calls"
+  },
+  "parts": [
+   {
+    "id": "prt_283090fbd001HP4CkY3n4gXLAG",
+    "sessionID": "ses_d7cf6f69bffedVBojlPOqPHl1L",
+    "messageID": "msg_283090c9a001fR5Eyn01HtVF3f",
+    "type": "step-start",
+    "snapshot": "8e001b96c2e5ffbe7e98b4ba2348f76312fe3f40"
+   },
+   {
+    "id": "prt_283090fc0001UfK6ljD4Nnmgwd",
+    "sessionID": "ses_d7cf6f69bffedVBojlPOqPHl1L",
+    "messageID": "msg_283090c9a001fR5Eyn01HtVF3f",
+    "type": "tool",
+    "callID": "call_1",
+    "tool": "bash",
+    "state": {
+     "status": "completed",
+     "input": {
+      "command": "echo once-ok > /trial/work/once.txt",
+      "description": "write once.txt"
+     },
+     "output": "(no output)",
+     "title": "echo once-ok > /trial/work/once.txt",
+     "metadata": {
+      "output": "(no output)",
+      "exit": 0,
+      "truncated": false
+     },
+     "time": {
+      "start": 1797494738890,
+      "end": 1797494738948
+     }
+    }
+   },
+   {
+    "id": "prt_283091022001IkchKHqpCBhw4a",
+    "sessionID": "ses_d7cf6f69bffedVBojlPOqPHl1L",
+    "messageID": "msg_283090c9a001fR5Eyn01HtVF3f",
+    "type": "step-finish",
+    "reason": "tool-calls",
+    "snapshot": "e96945227a4fae4bfda21ef33a8c0b15e9e3e3bf",
+    "cost": 0,
+    "tokens": {
+     "total": 15,
+     "input": 10,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   },
+   {
+    "id": "prt_283091035001pr7YvkjUnGyxQF",
+    "sessionID": "ses_d7cf6f69bffedVBojlPOqPHl1L",
+    "messageID": "msg_283090c9a001fR5Eyn01HtVF3f",
+    "type": "patch",
+    "hash": "8e001b96c2e5ffbe7e98b4ba2348f76312fe3f40",
+    "files": [
+     "/trial/work/once.txt"
+    ]
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_28309103e001gLQRnEzR2fD1Bj",
+   "sessionID": "ses_d7cf6f69bffedVBojlPOqPHl1L",
+   "role": "assistant",
+   "time": {
+    "created": 1797494739006,
+    "completed": 1797494739118
+   },
+   "parentID": "msg_28309099b001X14Sq5iKPPFVe5",
+   "modelID": "plain-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 15,
+    "input": 10,
+    "output": 5,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "tool-calls"
+  },
+  "parts": [
+   {
+    "id": "prt_2830910770010aHnemvPXlT2re",
+    "sessionID": "ses_d7cf6f69bffedVBojlPOqPHl1L",
+    "messageID": "msg_28309103e001gLQRnEzR2fD1Bj",
+    "type": "step-start",
+    "snapshot": "e96945227a4fae4bfda21ef33a8c0b15e9e3e3bf"
+   },
+   {
+    "id": "prt_28309107a001vSM7pMOzgFngsa",
+    "sessionID": "ses_d7cf6f69bffedVBojlPOqPHl1L",
+    "messageID": "msg_28309103e001gLQRnEzR2fD1Bj",
+    "type": "tool",
+    "callID": "call_2",
+    "tool": "write",
+    "state": {
+     "status": "error",
+     "input": {
+      "filePath": "/trial/work/w.txt",
+      "content": "x"
+     },
+     "error": "The user rejected permission to use this specific tool call with the following feedback: The owner said no: do not do that; say REJECTED-SEEN and stop.",
+     "time": {
+      "start": 1797494739073,
+      "end": 1797494739084
+     }
+    }
+   },
+   {
+    "id": "prt_28309109d001D7W2EViAjej2XJ",
+    "sessionID": "ses_d7cf6f69bffedVBojlPOqPHl1L",
+    "messageID": "msg_28309103e001gLQRnEzR2fD1Bj",
+    "type": "step-finish",
+    "reason": "tool-calls",
+    "snapshot": "e96945227a4fae4bfda21ef33a8c0b15e9e3e3bf",
+    "cost": 0,
+    "tokens": {
+     "total": 15,
+     "input": 10,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_2830910b2001XDpLhmRCUTLkkR",
+   "sessionID": "ses_d7cf6f69bffedVBojlPOqPHl1L",
+   "role": "assistant",
+   "time": {
+    "created": 1797494739122,
+    "completed": 1797494739210
+   },
+   "parentID": "msg_28309099b001X14Sq5iKPPFVe5",
+   "modelID": "plain-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 15,
+    "input": 10,
+    "output": 5,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "tool-calls"
+  },
+  "parts": [
+   {
+    "id": "prt_2830910d1001JQgW8KB6lUuwBg",
+    "sessionID": "ses_d7cf6f69bffedVBojlPOqPHl1L",
+    "messageID": "msg_2830910b2001XDpLhmRCUTLkkR",
+    "type": "step-start",
+    "snapshot": "e96945227a4fae4bfda21ef33a8c0b15e9e3e3bf"
+   },
+   {
+    "id": "prt_2830910d40012ppUdmMn6oP6wG",
+    "sessionID": "ses_d7cf6f69bffedVBojlPOqPHl1L",
+    "messageID": "msg_2830910b2001XDpLhmRCUTLkkR",
+    "type": "tool",
+    "callID": "call_3",
+    "tool": "read",
+    "state": {
+     "status": "completed",
+     "input": {
+      "filePath": "/trial/colleague/secret.txt"
+     },
+     "output": "<path>/trial/colleague/secret.txt</path>\n<type>file</type>\n<content>\n1: colleague note\n\n(End of file - total 1 lines)\n</content>",
+     "title": "../colleague/secret.txt",
+     "metadata": {
+      "preview": "colleague note",
+      "truncated": false,
+      "loaded": [],
+      "display": {
+       "type": "file",
+       "path": "/trial/colleague/secret.txt",
+       "text": "colleague note",
+       "lineStart": 1,
+       "lineEnd": 1,
+       "totalLines": 1,
+       "truncated": false
+      }
+     },
+     "time": {
+      "start": 1797494739161,
+      "end": 1797494739182
+     }
+    }
+   },
+   {
+    "id": "prt_2830910fc001psqryu4u4aztMp",
+    "sessionID": "ses_d7cf6f69bffedVBojlPOqPHl1L",
+    "messageID": "msg_2830910b2001XDpLhmRCUTLkkR",
+    "type": "step-finish",
+    "reason": "tool-calls",
+    "snapshot": "e96945227a4fae4bfda21ef33a8c0b15e9e3e3bf",
+    "cost": 0,
+    "tokens": {
+     "total": 15,
+     "input": 10,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_28309110d001v5FnpIvCZFWumY",
+   "sessionID": "ses_d7cf6f69bffedVBojlPOqPHl1L",
+   "role": "assistant",
+   "time": {
+    "created": 1797494739213,
+    "completed": 1797494739290
+   },
+   "parentID": "msg_28309099b001X14Sq5iKPPFVe5",
+   "modelID": "plain-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 15,
+    "input": 10,
+    "output": 5,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "tool-calls"
+  },
+  "parts": [
+   {
+    "id": "prt_28309112d0011QfnV4AyLPBFzS",
+    "sessionID": "ses_d7cf6f69bffedVBojlPOqPHl1L",
+    "messageID": "msg_28309110d001v5FnpIvCZFWumY",
+    "type": "step-start",
+    "snapshot": "e96945227a4fae4bfda21ef33a8c0b15e9e3e3bf"
+   },
+   {
+    "id": "prt_28309112f00167dBWgE7Vrp1tz",
+    "sessionID": "ses_d7cf6f69bffedVBojlPOqPHl1L",
+    "messageID": "msg_28309110d001v5FnpIvCZFWumY",
+    "type": "tool",
+    "callID": "call_4",
+    "tool": "bash",
+    "state": {
+     "status": "error",
+     "input": {
+      "command": "echo two > /trial/work/two.txt",
+      "description": "write two.txt"
+     },
+     "error": "The user rejected permission to use this specific tool call.",
+     "time": {
+      "start": 1797494739255,
+      "end": 1797494739263
+     }
+    }
+   },
+   {
+    "id": "prt_28309114d0013OtiDW814x7GYU",
+    "sessionID": "ses_d7cf6f69bffedVBojlPOqPHl1L",
+    "messageID": "msg_28309110d001v5FnpIvCZFWumY",
+    "type": "step-finish",
+    "reason": "tool-calls",
+    "snapshot": "e96945227a4fae4bfda21ef33a8c0b15e9e3e3bf",
+    "cost": 0,
+    "tokens": {
+     "total": 15,
+     "input": 10,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ }
+]

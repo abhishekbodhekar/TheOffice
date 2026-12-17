@@ -1,0 +1,405 @@
+[
+ {
+  "info": {
+   "id": "msg_28309436c001fnjMfPjQEbXcqM",
+   "sessionID": "ses_d7cf6bcadffe4r5GQ4Z9qbLRdB",
+   "role": "user",
+   "time": {
+    "created": 1797494752108
+   },
+   "summary": {
+    "diffs": []
+   },
+   "agent": "build",
+   "model": {
+    "providerID": "stub",
+    "modelID": "plain-stub"
+   }
+  },
+  "parts": [
+   {
+    "id": "prt_283094370001l33Ni7U60MyXFD",
+    "sessionID": "ses_d7cf6bcadffe4r5GQ4Z9qbLRdB",
+    "messageID": "msg_28309436c001fnjMfPjQEbXcqM",
+    "type": "text",
+    "text": "doom"
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_28309437b0015Q10WR6hPEEeIL",
+   "sessionID": "ses_d7cf6bcadffe4r5GQ4Z9qbLRdB",
+   "role": "assistant",
+   "time": {
+    "created": 1797494752123,
+    "completed": 1797494752213
+   },
+   "parentID": "msg_28309436c001fnjMfPjQEbXcqM",
+   "modelID": "plain-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 15,
+    "input": 10,
+    "output": 5,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "tool-calls"
+  },
+  "parts": [
+   {
+    "id": "prt_28309439d001BtGO22h4R4Mn1N",
+    "sessionID": "ses_d7cf6bcadffe4r5GQ4Z9qbLRdB",
+    "messageID": "msg_28309437b0015Q10WR6hPEEeIL",
+    "type": "step-start",
+    "snapshot": "e96945227a4fae4bfda21ef33a8c0b15e9e3e3bf"
+   },
+   {
+    "id": "prt_28309439f001XoEXtUmEkWGobg",
+    "sessionID": "ses_d7cf6bcadffe4r5GQ4Z9qbLRdB",
+    "messageID": "msg_28309437b0015Q10WR6hPEEeIL",
+    "type": "tool",
+    "callID": "call_1",
+    "tool": "read",
+    "state": {
+     "status": "completed",
+     "input": {
+      "filePath": "/trial/work/README.md"
+     },
+     "output": "<path>/trial/work/README.md</path>\n<type>file</type>\n<content>\n1: # patched work\n\n(End of file - total 1 lines)\n</content>",
+     "title": "README.md",
+     "metadata": {
+      "preview": "# patched work",
+      "truncated": false,
+      "loaded": [],
+      "display": {
+       "type": "file",
+       "path": "/trial/work/README.md",
+       "text": "# patched work",
+       "lineStart": 1,
+       "lineEnd": 1,
+       "totalLines": 1,
+       "truncated": false
+      }
+     },
+     "time": {
+      "start": 1797494752164,
+      "end": 1797494752172
+     }
+    }
+   },
+   {
+    "id": "prt_2830943be001tybKq3M7wMk2YM",
+    "sessionID": "ses_d7cf6bcadffe4r5GQ4Z9qbLRdB",
+    "messageID": "msg_28309437b0015Q10WR6hPEEeIL",
+    "type": "step-finish",
+    "reason": "tool-calls",
+    "snapshot": "e96945227a4fae4bfda21ef33a8c0b15e9e3e3bf",
+    "cost": 0,
+    "tokens": {
+     "total": 15,
+     "input": 10,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_2830943d9001Psft5J9F1jfHCB",
+   "sessionID": "ses_d7cf6bcadffe4r5GQ4Z9qbLRdB",
+   "role": "assistant",
+   "time": {
+    "created": 1797494752217,
+    "completed": 1797494752295
+   },
+   "parentID": "msg_28309436c001fnjMfPjQEbXcqM",
+   "modelID": "plain-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 15,
+    "input": 10,
+    "output": 5,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "tool-calls"
+  },
+  "parts": [
+   {
+    "id": "prt_2830943f8001pDHM3sPK0mg33q",
+    "sessionID": "ses_d7cf6bcadffe4r5GQ4Z9qbLRdB",
+    "messageID": "msg_2830943d9001Psft5J9F1jfHCB",
+    "type": "step-start",
+    "snapshot": "e96945227a4fae4bfda21ef33a8c0b15e9e3e3bf"
+   },
+   {
+    "id": "prt_2830943fa001c1j0bGdRpS2nWo",
+    "sessionID": "ses_d7cf6bcadffe4r5GQ4Z9qbLRdB",
+    "messageID": "msg_2830943d9001Psft5J9F1jfHCB",
+    "type": "tool",
+    "callID": "call_2",
+    "tool": "read",
+    "state": {
+     "status": "completed",
+     "input": {
+      "filePath": "/trial/work/README.md"
+     },
+     "output": "<path>/trial/work/README.md</path>\n<type>file</type>\n<content>\n1: # patched work\n\n(End of file - total 1 lines)\n</content>",
+     "title": "README.md",
+     "metadata": {
+      "preview": "# patched work",
+      "truncated": false,
+      "loaded": [],
+      "display": {
+       "type": "file",
+       "path": "/trial/work/README.md",
+       "text": "# patched work",
+       "lineStart": 1,
+       "lineEnd": 1,
+       "totalLines": 1,
+       "truncated": false
+      }
+     },
+     "time": {
+      "start": 1797494752255,
+      "end": 1797494752264
+     }
+    }
+   },
+   {
+    "id": "prt_283094416001IgUCUEkd554081",
+    "sessionID": "ses_d7cf6bcadffe4r5GQ4Z9qbLRdB",
+    "messageID": "msg_2830943d9001Psft5J9F1jfHCB",
+    "type": "step-finish",
+    "reason": "tool-calls",
+    "snapshot": "e96945227a4fae4bfda21ef33a8c0b15e9e3e3bf",
+    "cost": 0,
+    "tokens": {
+     "total": 15,
+     "input": 10,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_28309442a001mhjD3r1RaxBdkU",
+   "sessionID": "ses_d7cf6bcadffe4r5GQ4Z9qbLRdB",
+   "role": "assistant",
+   "time": {
+    "created": 1797494752298,
+    "completed": 1797494752368
+   },
+   "parentID": "msg_28309436c001fnjMfPjQEbXcqM",
+   "modelID": "plain-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 15,
+    "input": 10,
+    "output": 5,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "tool-calls"
+  },
+  "parts": [
+   {
+    "id": "prt_283094447001Ts6iy9eqo7F13T",
+    "sessionID": "ses_d7cf6bcadffe4r5GQ4Z9qbLRdB",
+    "messageID": "msg_28309442a001mhjD3r1RaxBdkU",
+    "type": "step-start",
+    "snapshot": "e96945227a4fae4bfda21ef33a8c0b15e9e3e3bf"
+   },
+   {
+    "id": "prt_283094449001cJm8ezVkdeK5eg",
+    "sessionID": "ses_d7cf6bcadffe4r5GQ4Z9qbLRdB",
+    "messageID": "msg_28309442a001mhjD3r1RaxBdkU",
+    "type": "tool",
+    "callID": "call_3",
+    "tool": "read",
+    "state": {
+     "status": "completed",
+     "input": {
+      "filePath": "/trial/work/README.md"
+     },
+     "output": "<path>/trial/work/README.md</path>\n<type>file</type>\n<content>\n1: # patched work\n\n(End of file - total 1 lines)\n</content>",
+     "title": "README.md",
+     "metadata": {
+      "preview": "# patched work",
+      "truncated": false,
+      "loaded": [],
+      "display": {
+       "type": "file",
+       "path": "/trial/work/README.md",
+       "text": "# patched work",
+       "lineStart": 1,
+       "lineEnd": 1,
+       "totalLines": 1,
+       "truncated": false
+      }
+     },
+     "time": {
+      "start": 1797494752333,
+      "end": 1797494752341
+     }
+    }
+   },
+   {
+    "id": "prt_283094462001VV7E4THLfbMpM3",
+    "sessionID": "ses_d7cf6bcadffe4r5GQ4Z9qbLRdB",
+    "messageID": "msg_28309442a001mhjD3r1RaxBdkU",
+    "type": "step-finish",
+    "reason": "tool-calls",
+    "snapshot": "e96945227a4fae4bfda21ef33a8c0b15e9e3e3bf",
+    "cost": 0,
+    "tokens": {
+     "total": 15,
+     "input": 10,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_283094473001FPRkBzeDPORSqh",
+   "sessionID": "ses_d7cf6bcadffe4r5GQ4Z9qbLRdB",
+   "role": "assistant",
+   "time": {
+    "created": 1797494752371,
+    "completed": 1797494752441
+   },
+   "parentID": "msg_28309436c001fnjMfPjQEbXcqM",
+   "modelID": "plain-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 15,
+    "input": 10,
+    "output": 5,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "tool-calls"
+  },
+  "parts": [
+   {
+    "id": "prt_28309448f001Yhh26dAlsyldX3",
+    "sessionID": "ses_d7cf6bcadffe4r5GQ4Z9qbLRdB",
+    "messageID": "msg_283094473001FPRkBzeDPORSqh",
+    "type": "step-start",
+    "snapshot": "e96945227a4fae4bfda21ef33a8c0b15e9e3e3bf"
+   },
+   {
+    "id": "prt_283094491001hA5qvZrGxskxrQ",
+    "sessionID": "ses_d7cf6bcadffe4r5GQ4Z9qbLRdB",
+    "messageID": "msg_283094473001FPRkBzeDPORSqh",
+    "type": "tool",
+    "callID": "call_4",
+    "tool": "question",
+    "state": {
+     "status": "error",
+     "input": {
+      "questions": [
+       {
+        "question": "Which colour?",
+        "header": "Colour",
+        "options": [
+         {
+          "label": "red",
+          "description": "warm"
+         },
+         {
+          "label": "blue",
+          "description": "cool"
+         }
+        ]
+       }
+      ]
+     },
+     "error": "The user dismissed this question",
+     "time": {
+      "start": 1797494752406,
+      "end": 1797494752413
+     }
+    }
+   },
+   {
+    "id": "prt_2830944ab0013FFpY0A5P2XQhX",
+    "sessionID": "ses_d7cf6bcadffe4r5GQ4Z9qbLRdB",
+    "messageID": "msg_283094473001FPRkBzeDPORSqh",
+    "type": "step-finish",
+    "reason": "tool-calls",
+    "snapshot": "e96945227a4fae4bfda21ef33a8c0b15e9e3e3bf",
+    "cost": 0,
+    "tokens": {
+     "total": 15,
+     "input": 10,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ }
+]

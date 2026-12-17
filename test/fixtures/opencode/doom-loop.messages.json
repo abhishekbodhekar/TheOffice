@@ -1,0 +1,152 @@
+[
+ {
+  "info": {
+   "id": "msg_283098bb7001Rbm1lSQuNVj1xJ",
+   "sessionID": "ses_d7cf67462ffelcBVLo4Y3r8qTW",
+   "role": "user",
+   "time": {
+    "created": 1797494770615
+   },
+   "summary": {
+    "diffs": []
+   },
+   "agent": "build",
+   "model": {
+    "providerID": "stub",
+    "modelID": "plain-stub"
+   }
+  },
+  "parts": [
+   {
+    "id": "prt_283098bba0011Ltm7EIL5E43gr",
+    "sessionID": "ses_d7cf67462ffelcBVLo4Y3r8qTW",
+    "messageID": "msg_283098bb7001Rbm1lSQuNVj1xJ",
+    "type": "text",
+    "text": "doom"
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_283098bc5001glxYrEXd6UBC9s",
+   "sessionID": "ses_d7cf67462ffelcBVLo4Y3r8qTW",
+   "role": "assistant",
+   "time": {
+    "created": 1797494770629
+   },
+   "parentID": "msg_283098bb7001Rbm1lSQuNVj1xJ",
+   "modelID": "plain-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "input": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   }
+  },
+  "parts": [
+   {
+    "id": "prt_283098bea001ACJYxR5P7hQZks",
+    "sessionID": "ses_d7cf67462ffelcBVLo4Y3r8qTW",
+    "messageID": "msg_283098bc5001glxYrEXd6UBC9s",
+    "type": "step-start",
+    "snapshot": "e96945227a4fae4bfda21ef33a8c0b15e9e3e3bf"
+   },
+   {
+    "id": "prt_283098bed001mPV8ctNdkXk7Tp",
+    "sessionID": "ses_d7cf67462ffelcBVLo4Y3r8qTW",
+    "messageID": "msg_283098bc5001glxYrEXd6UBC9s",
+    "type": "tool",
+    "callID": "call_1_0",
+    "tool": "read",
+    "state": {
+     "status": "running",
+     "input": {
+      "filePath": "/trial/work/README.md"
+     },
+     "time": {
+      "start": 1797494770673
+     }
+    }
+   },
+   {
+    "id": "prt_283098bf30011AocDpZCPrBfzz",
+    "sessionID": "ses_d7cf67462ffelcBVLo4Y3r8qTW",
+    "messageID": "msg_283098bc5001glxYrEXd6UBC9s",
+    "type": "tool",
+    "callID": "call_1_1",
+    "tool": "read",
+    "state": {
+     "status": "completed",
+     "input": {
+      "filePath": "/trial/work/README.md"
+     },
+     "output": "<path>/trial/work/README.md</path>\n<type>file</type>\n<content>\n1: # patched work\n\n(End of file - total 1 lines)\n</content>",
+     "title": "README.md",
+     "metadata": {
+      "preview": "# patched work",
+      "truncated": false,
+      "loaded": [],
+      "display": {
+       "type": "file",
+       "path": "/trial/work/README.md",
+       "text": "# patched work",
+       "lineStart": 1,
+       "lineEnd": 1,
+       "totalLines": 1,
+       "truncated": false
+      }
+     },
+     "time": {
+      "start": 1797494770680,
+      "end": 1797494770706
+     }
+    }
+   },
+   {
+    "id": "prt_283098bfa001r7p4fM3uvnonoe",
+    "sessionID": "ses_d7cf67462ffelcBVLo4Y3r8qTW",
+    "messageID": "msg_283098bc5001glxYrEXd6UBC9s",
+    "type": "tool",
+    "callID": "call_1_2",
+    "tool": "read",
+    "state": {
+     "status": "completed",
+     "input": {
+      "filePath": "/trial/work/README.md"
+     },
+     "output": "<path>/trial/work/README.md</path>\n<type>file</type>\n<content>\n1: # patched work\n\n(End of file - total 1 lines)\n</content>",
+     "title": "README.md",
+     "metadata": {
+      "preview": "# patched work",
+      "truncated": false,
+      "loaded": [],
+      "display": {
+       "type": "file",
+       "path": "/trial/work/README.md",
+       "text": "# patched work",
+       "lineStart": 1,
+       "lineEnd": 1,
+       "totalLines": 1,
+       "truncated": false
+      }
+     },
+     "time": {
+      "start": 1797494770686,
+      "end": 1797494770711
+     }
+    }
+   }
+  ]
+ }
+]

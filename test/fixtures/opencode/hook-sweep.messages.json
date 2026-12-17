@@ -1,0 +1,921 @@
+[
+ {
+  "info": {
+   "id": "msg_283083b64001iXYZhfdFr0E3yU",
+   "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+   "role": "user",
+   "time": {
+    "created": 1797494684516
+   },
+   "summary": {
+    "diffs": []
+   },
+   "agent": "build",
+   "model": {
+    "providerID": "stub",
+    "modelID": "plain-stub"
+   }
+  },
+  "parts": [
+   {
+    "id": "prt_283083b6c001ulv8H2XZ1o63qa",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_283083b64001iXYZhfdFr0E3yU",
+    "type": "text",
+    "text": "sweep"
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_283083e1c001DU6S8UKct0lp4g",
+   "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+   "role": "assistant",
+   "time": {
+    "created": 1797494685212,
+    "completed": 1797494686128
+   },
+   "parentID": "msg_283083b64001iXYZhfdFr0E3yU",
+   "modelID": "plain-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 15,
+    "input": 10,
+    "output": 5,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "tool-calls"
+  },
+  "parts": [
+   {
+    "id": "prt_28308417a0018XHsa7EijIZAdj",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_283083e1c001DU6S8UKct0lp4g",
+    "type": "step-start",
+    "snapshot": "8e001b96c2e5ffbe7e98b4ba2348f76312fe3f40"
+   },
+   {
+    "id": "prt_28308417e001v0Ii07k5nfRguK",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_283083e1c001DU6S8UKct0lp4g",
+    "type": "tool",
+    "callID": "call_4",
+    "tool": "webfetch",
+    "state": {
+     "status": "error",
+     "input": {
+      "url": "https://example.com/FORBIDDEN",
+      "format": "text"
+     },
+     "error": "office boundary: FORBIDDEN path refused (trial guard)",
+     "time": {
+      "start": 1797494686087,
+      "end": 1797494686091
+     }
+    }
+   },
+   {
+    "id": "prt_28308419e001YjnDt1kQsTV81S",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_283083e1c001DU6S8UKct0lp4g",
+    "type": "step-finish",
+    "reason": "tool-calls",
+    "snapshot": "8e001b96c2e5ffbe7e98b4ba2348f76312fe3f40",
+    "cost": 0,
+    "tokens": {
+     "total": 15,
+     "input": 10,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_2830841b4001T8bYoY7yOH0d5h",
+   "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+   "role": "assistant",
+   "time": {
+    "created": 1797494686132,
+    "completed": 1797494686213
+   },
+   "parentID": "msg_283083b64001iXYZhfdFr0E3yU",
+   "modelID": "plain-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 15,
+    "input": 10,
+    "output": 5,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "tool-calls"
+  },
+  "parts": [
+   {
+    "id": "prt_2830841d90012nF6N925cfD80R",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_2830841b4001T8bYoY7yOH0d5h",
+    "type": "step-start",
+    "snapshot": "8e001b96c2e5ffbe7e98b4ba2348f76312fe3f40"
+   },
+   {
+    "id": "prt_2830841db001500Xza5ChIHVBS",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_2830841b4001T8bYoY7yOH0d5h",
+    "type": "tool",
+    "callID": "call_5",
+    "tool": "todowrite",
+    "state": {
+     "status": "error",
+     "input": {
+      "todos": [
+       {
+        "content": "FORBIDDEN",
+        "status": "pending",
+        "priority": "high",
+        "id": "1"
+       }
+      ]
+     },
+     "error": "office boundary: FORBIDDEN path refused (trial guard)",
+     "time": {
+      "start": 1797494686176,
+      "end": 1797494686179
+     }
+    }
+   },
+   {
+    "id": "prt_2830841f6001ssg1jKsHMzdDHa",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_2830841b4001T8bYoY7yOH0d5h",
+    "type": "step-finish",
+    "reason": "tool-calls",
+    "snapshot": "8e001b96c2e5ffbe7e98b4ba2348f76312fe3f40",
+    "cost": 0,
+    "tokens": {
+     "total": 15,
+     "input": 10,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_28308420900173brhoouxGTC1f",
+   "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+   "role": "assistant",
+   "time": {
+    "created": 1797494686217,
+    "completed": 1797494686293
+   },
+   "parentID": "msg_283083b64001iXYZhfdFr0E3yU",
+   "modelID": "plain-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 15,
+    "input": 10,
+    "output": 5,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "tool-calls"
+  },
+  "parts": [
+   {
+    "id": "prt_283084227001KMEdkGa2jhePAx",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_28308420900173brhoouxGTC1f",
+    "type": "step-start",
+    "snapshot": "8e001b96c2e5ffbe7e98b4ba2348f76312fe3f40"
+   },
+   {
+    "id": "prt_28308422a001Y26nmfob4bov4h",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_28308420900173brhoouxGTC1f",
+    "type": "tool",
+    "callID": "call_6",
+    "tool": "skill",
+    "state": {
+     "status": "error",
+     "input": {
+      "name": "FORBIDDEN-skill"
+     },
+     "error": "office boundary: FORBIDDEN path refused (trial guard)",
+     "time": {
+      "start": 1797494686254,
+      "end": 1797494686258
+     }
+    }
+   },
+   {
+    "id": "prt_283084245001UiODi5P4uJl38q",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_28308420900173brhoouxGTC1f",
+    "type": "step-finish",
+    "reason": "tool-calls",
+    "snapshot": "8e001b96c2e5ffbe7e98b4ba2348f76312fe3f40",
+    "cost": 0,
+    "tokens": {
+     "total": 15,
+     "input": 10,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_283084259001qLaOaegldzcak4",
+   "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+   "role": "assistant",
+   "time": {
+    "created": 1797494686297,
+    "completed": 1797494686379
+   },
+   "parentID": "msg_283083b64001iXYZhfdFr0E3yU",
+   "modelID": "plain-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 15,
+    "input": 10,
+    "output": 5,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "tool-calls"
+  },
+  "parts": [
+   {
+    "id": "prt_283084275001MTXmHGiL4Q1nqh",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_283084259001qLaOaegldzcak4",
+    "type": "step-start",
+    "snapshot": "8e001b96c2e5ffbe7e98b4ba2348f76312fe3f40"
+   },
+   {
+    "id": "prt_283084278001rlKxPgbCUfWITz",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_283084259001qLaOaegldzcak4",
+    "type": "tool",
+    "callID": "call_7",
+    "tool": "task",
+    "state": {
+     "status": "error",
+     "input": {
+      "description": "FORBIDDEN",
+      "prompt": "FORBIDDEN",
+      "subagent_type": "general"
+     },
+     "error": "office boundary: FORBIDDEN path refused (trial guard)",
+     "time": {
+      "start": 1797494686333,
+      "end": 1797494686335
+     }
+    }
+   },
+   {
+    "id": "prt_28308429c001RkIEu41b3C4qIF",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_283084259001qLaOaegldzcak4",
+    "type": "step-finish",
+    "reason": "tool-calls",
+    "snapshot": "8e001b96c2e5ffbe7e98b4ba2348f76312fe3f40",
+    "cost": 0,
+    "tokens": {
+     "total": 15,
+     "input": 10,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_2830842ae001lWf4jvEXQ5Zy7B",
+   "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+   "role": "assistant",
+   "time": {
+    "created": 1797494686382,
+    "completed": 1797494686447
+   },
+   "parentID": "msg_283083b64001iXYZhfdFr0E3yU",
+   "modelID": "plain-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 15,
+    "input": 10,
+    "output": 5,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "tool-calls"
+  },
+  "parts": [
+   {
+    "id": "prt_2830842cc001LhdIFxWdN5XESF",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_2830842ae001lWf4jvEXQ5Zy7B",
+    "type": "step-start",
+    "snapshot": "8e001b96c2e5ffbe7e98b4ba2348f76312fe3f40"
+   },
+   {
+    "id": "prt_2830842ce001o6Nu4qMgcu5X36",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_2830842ae001lWf4jvEXQ5Zy7B",
+    "type": "tool",
+    "callID": "call_8",
+    "tool": "bash",
+    "state": {
+     "status": "error",
+     "input": {
+      "command": "echo FORBIDDEN > /trial/work/FORBIDDEN-b.txt",
+      "description": "x"
+     },
+     "error": "office boundary: FORBIDDEN path refused (trial guard)",
+     "time": {
+      "start": 1797494686418,
+      "end": 1797494686421
+     }
+    }
+   },
+   {
+    "id": "prt_2830842e2001p0CrvMXeUjBtzh",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_2830842ae001lWf4jvEXQ5Zy7B",
+    "type": "step-finish",
+    "reason": "tool-calls",
+    "snapshot": "8e001b96c2e5ffbe7e98b4ba2348f76312fe3f40",
+    "cost": 0,
+    "tokens": {
+     "total": 15,
+     "input": 10,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_2830842f2001mQ1vmBSeefYpIo",
+   "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+   "role": "assistant",
+   "time": {
+    "created": 1797494686451,
+    "completed": 1797494686518
+   },
+   "parentID": "msg_283083b64001iXYZhfdFr0E3yU",
+   "modelID": "plain-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 15,
+    "input": 10,
+    "output": 5,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "tool-calls"
+  },
+  "parts": [
+   {
+    "id": "prt_283084314001mdcO17q2mMoPP0",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_2830842f2001mQ1vmBSeefYpIo",
+    "type": "step-start",
+    "snapshot": "8e001b96c2e5ffbe7e98b4ba2348f76312fe3f40"
+   },
+   {
+    "id": "prt_283084316001X3XC8lpVaC3YK5",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_2830842f2001mQ1vmBSeefYpIo",
+    "type": "tool",
+    "callID": "call_9",
+    "tool": "write",
+    "state": {
+     "status": "error",
+     "input": {
+      "filePath": "/trial/work/FORBIDDEN-w.txt",
+      "content": "x"
+     },
+     "error": "office boundary: FORBIDDEN path refused (trial guard)",
+     "time": {
+      "start": 1797494686490,
+      "end": 1797494686493
+     }
+    }
+   },
+   {
+    "id": "prt_283084329001bnQ7QfEwBLNGOZ",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_2830842f2001mQ1vmBSeefYpIo",
+    "type": "step-finish",
+    "reason": "tool-calls",
+    "snapshot": "8e001b96c2e5ffbe7e98b4ba2348f76312fe3f40",
+    "cost": 0,
+    "tokens": {
+     "total": 15,
+     "input": 10,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_283084339001kiEki7Px2et0ev",
+   "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+   "role": "assistant",
+   "time": {
+    "created": 1797494686521,
+    "completed": 1797494686594
+   },
+   "parentID": "msg_283083b64001iXYZhfdFr0E3yU",
+   "modelID": "plain-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 15,
+    "input": 10,
+    "output": 5,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "tool-calls"
+  },
+  "parts": [
+   {
+    "id": "prt_28308435b001UTw1nWK2jdlY2B",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_283084339001kiEki7Px2et0ev",
+    "type": "step-start",
+    "snapshot": "8e001b96c2e5ffbe7e98b4ba2348f76312fe3f40"
+   },
+   {
+    "id": "prt_28308435d001Uzyw2LjilkLlBo",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_283084339001kiEki7Px2et0ev",
+    "type": "tool",
+    "callID": "call_10",
+    "tool": "edit",
+    "state": {
+     "status": "error",
+     "input": {
+      "filePath": "/trial/work/README.md",
+      "oldString": "patched",
+      "newString": "FORBIDDEN"
+     },
+     "error": "office boundary: FORBIDDEN path refused (trial guard)",
+     "time": {
+      "start": 1797494686561,
+      "end": 1797494686564
+     }
+    }
+   },
+   {
+    "id": "prt_283084373001vAfQba94iq34kP",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_283084339001kiEki7Px2et0ev",
+    "type": "step-finish",
+    "reason": "tool-calls",
+    "snapshot": "8e001b96c2e5ffbe7e98b4ba2348f76312fe3f40",
+    "cost": 0,
+    "tokens": {
+     "total": 15,
+     "input": 10,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_283084385001sS73to6UeOeQ3e",
+   "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+   "role": "assistant",
+   "time": {
+    "created": 1797494686597,
+    "completed": 1797494686669
+   },
+   "parentID": "msg_283083b64001iXYZhfdFr0E3yU",
+   "modelID": "plain-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 15,
+    "input": 10,
+    "output": 5,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "tool-calls"
+  },
+  "parts": [
+   {
+    "id": "prt_2830843a80014wrYsTxvUHtgdI",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_283084385001sS73to6UeOeQ3e",
+    "type": "step-start",
+    "snapshot": "8e001b96c2e5ffbe7e98b4ba2348f76312fe3f40"
+   },
+   {
+    "id": "prt_2830843aa001KfBXw644EGIeLs",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_283084385001sS73to6UeOeQ3e",
+    "type": "tool",
+    "callID": "call_11",
+    "tool": "trialmcp_write_note",
+    "state": {
+     "status": "error",
+     "input": {
+      "path": "/trial/work/FORBIDDEN-m.txt",
+      "text": "x"
+     },
+     "error": "office boundary: FORBIDDEN path refused (trial guard)",
+     "time": {
+      "start": 1797494686639,
+      "end": 1797494686641
+     }
+    }
+   },
+   {
+    "id": "prt_2830843c0001kzkReg7HXCI1YA",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_283084385001sS73to6UeOeQ3e",
+    "type": "step-finish",
+    "reason": "tool-calls",
+    "snapshot": "8e001b96c2e5ffbe7e98b4ba2348f76312fe3f40",
+    "cost": 0,
+    "tokens": {
+     "total": 15,
+     "input": 10,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_2830843d0001YvYJHrqgHk0FUg",
+   "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+   "role": "assistant",
+   "time": {
+    "created": 1797494686672,
+    "completed": 1797494686737
+   },
+   "parentID": "msg_283083b64001iXYZhfdFr0E3yU",
+   "modelID": "plain-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 15,
+    "input": 10,
+    "output": 5,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "tool-calls"
+  },
+  "parts": [
+   {
+    "id": "prt_2830843eb001rd8Bz2nMFuWAiu",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_2830843d0001YvYJHrqgHk0FUg",
+    "type": "step-start",
+    "snapshot": "8e001b96c2e5ffbe7e98b4ba2348f76312fe3f40"
+   },
+   {
+    "id": "prt_2830843ec001oCieXnxVnsbIC6",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_2830843d0001YvYJHrqgHk0FUg",
+    "type": "tool",
+    "callID": "call_12",
+    "tool": "invalid",
+    "state": {
+     "status": "completed",
+     "input": {
+      "tool": "nonexistent_tool",
+      "error": "Model tried to call unavailable tool 'nonexistent_tool'. Available tools: bash, edit, glob, grep, invalid, question, read, skill, task, todowrite, trialmcp_write_note, webfetch, write."
+     },
+     "output": "The arguments provided to the tool are invalid: Model tried to call unavailable tool 'nonexistent_tool'. Available tools: bash, edit, glob, grep, invalid, question, read, skill, task, todowrite, trialmcp_write_note, webfetch, write.",
+     "title": "Invalid Tool",
+     "metadata": {
+      "truncated": false
+     },
+     "time": {
+      "start": 1797494686706,
+      "end": 1797494686709
+     }
+    }
+   },
+   {
+    "id": "prt_283084404001CEJUdkwxhn4D1N",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_2830843d0001YvYJHrqgHk0FUg",
+    "type": "step-finish",
+    "reason": "tool-calls",
+    "snapshot": "8e001b96c2e5ffbe7e98b4ba2348f76312fe3f40",
+    "cost": 0,
+    "tokens": {
+     "total": 15,
+     "input": 10,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_2830844140011IdK1Gv1qRebNM",
+   "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+   "role": "assistant",
+   "time": {
+    "created": 1797494686740,
+    "completed": 1797494686803
+   },
+   "parentID": "msg_283083b64001iXYZhfdFr0E3yU",
+   "modelID": "plain-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 15,
+    "input": 10,
+    "output": 5,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "tool-calls"
+  },
+  "parts": [
+   {
+    "id": "prt_283084432001k6oV2bm10wFWWM",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_2830844140011IdK1Gv1qRebNM",
+    "type": "step-start",
+    "snapshot": "8e001b96c2e5ffbe7e98b4ba2348f76312fe3f40"
+   },
+   {
+    "id": "prt_283084434001bWQgf61uzrgNDS",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_2830844140011IdK1Gv1qRebNM",
+    "type": "tool",
+    "callID": "call_13",
+    "tool": "question",
+    "state": {
+     "status": "error",
+     "input": {
+      "questions": [
+       {
+        "question": "FORBIDDEN?",
+        "header": "x",
+        "options": [
+         {
+          "label": "a",
+          "description": "b"
+         }
+        ]
+       }
+      ]
+     },
+     "error": "office boundary: FORBIDDEN path refused (trial guard)",
+     "time": {
+      "start": 1797494686776,
+      "end": 1797494686778
+     }
+    }
+   },
+   {
+    "id": "prt_283084445001Vx0RFqfEqlFjog",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_2830844140011IdK1Gv1qRebNM",
+    "type": "step-finish",
+    "reason": "tool-calls",
+    "snapshot": "8e001b96c2e5ffbe7e98b4ba2348f76312fe3f40",
+    "cost": 0,
+    "tokens": {
+     "total": 15,
+     "input": 10,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_2830844560014JcNfnitNHTNdo",
+   "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+   "role": "assistant",
+   "time": {
+    "created": 1797494686806,
+    "completed": 1797494686865
+   },
+   "parentID": "msg_283083b64001iXYZhfdFr0E3yU",
+   "modelID": "plain-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 15,
+    "input": 10,
+    "output": 5,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "stop"
+  },
+  "parts": [
+   {
+    "id": "prt_283084472001BIy6zCngwny5NM",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_2830844560014JcNfnitNHTNdo",
+    "type": "step-start",
+    "snapshot": "8e001b96c2e5ffbe7e98b4ba2348f76312fe3f40"
+   },
+   {
+    "id": "prt_283084474001jXhT9tjzr2nk9V",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_2830844560014JcNfnitNHTNdo",
+    "type": "text",
+    "text": "STUB: sweep done",
+    "time": {
+     "start": 1797494686836,
+     "end": 1797494686839
+    }
+   },
+   {
+    "id": "prt_283084484001dAz1LmjhHG8zno",
+    "sessionID": "ses_d7cf7c4d2ffeED6Ep6sjtiBtWw",
+    "messageID": "msg_2830844560014JcNfnitNHTNdo",
+    "type": "step-finish",
+    "reason": "stop",
+    "snapshot": "8e001b96c2e5ffbe7e98b4ba2348f76312fe3f40",
+    "cost": 0,
+    "tokens": {
+     "total": 15,
+     "input": 10,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ }
+]

@@ -1,0 +1,36 @@
+  ┃                                                                                                                     
+  ┃  office turn one                                                                                                    
+  ┃                                                                                                                     
+                                                                                                                        
+     STUB: office turn one                                                                                              
+                                                                                                                        
+     ▣  Build · Stub plain · 97ms                                                                                       
+                                                                                                                        
+  ┃                                                                                                                     
+  ┃  typed hello from tui                                                                                               
+  ┃                                                                                                                     
+                                                                                                                        
+     STUB: typed reply                                                                                                  
+                                                                                                                        
+     ▣  Build · Stub plain · 76ms                                                                                       
+                                                                                                                        
+  ┃                                                                                                                     
+  ┃  office turn two                                                                                                    
+  ┃                                                                                                                     
+                                                                                                                        
+     $ echo tui-perm > /tmp/x/       
+       trial/work/TUIPERM.txt                                             
+                                                                                                                        
+     ▣  Build · Stub plain                                                                                              
+                                                                                                                        
+  ┃                                                                                                                     
+  ┃  △ Permission required                                                                                              
+  ┃    # Shell command                                                                                                  
+  ┃                                                                                                                     
+  ┃  $ echo tui-perm > /tmp/x/       
+  ┃  trial/work/TUIPERM.txt                                               
+  ┃                                                                                                                     
+  ┃                                                                                                                     
+  ┃   Allow once   Allow always   Reject                                 ctrl+f fullscreen  ⇆ select  enter confirm     
+  ┃                                                                                                                     
+                                                                                                                        

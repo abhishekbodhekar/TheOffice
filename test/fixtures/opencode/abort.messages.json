@@ -1,0 +1,93 @@
+[
+ {
+  "info": {
+   "id": "msg_2830b46cf001JS7PEre0MVCTyW",
+   "sessionID": "ses_d7cf4b94cffebtbcF1h11GnTZU",
+   "role": "user",
+   "time": {
+    "created": 1797494884047
+   },
+   "summary": {
+    "diffs": []
+   },
+   "agent": "build",
+   "model": {
+    "providerID": "stub",
+    "modelID": "plain-stub"
+   }
+  },
+  "parts": [
+   {
+    "id": "prt_2830b46d30011B8dtZ3j87QSRF",
+    "sessionID": "ses_d7cf4b94cffebtbcF1h11GnTZU",
+    "messageID": "msg_2830b46cf001JS7PEre0MVCTyW",
+    "type": "text",
+    "text": "abort me"
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_2830b46de001Bl9EZ43lkK0xVI",
+   "sessionID": "ses_d7cf4b94cffebtbcF1h11GnTZU",
+   "role": "assistant",
+   "time": {
+    "created": 1797494884062
+   },
+   "parentID": "msg_2830b46cf001JS7PEre0MVCTyW",
+   "modelID": "plain-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "input": 0,
+    "output": 0,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   }
+  },
+  "parts": [
+   {
+    "id": "prt_2830b4705001LpikqZHWfAhhkT",
+    "sessionID": "ses_d7cf4b94cffebtbcF1h11GnTZU",
+    "messageID": "msg_2830b46de001Bl9EZ43lkK0xVI",
+    "type": "step-start",
+    "snapshot": "1ab56c83a724266690afe45cf02dfd52764a8f79"
+   },
+   {
+    "id": "prt_2830b4709001yPD6arOBAy5vDJ",
+    "sessionID": "ses_d7cf4b94cffebtbcF1h11GnTZU",
+    "messageID": "msg_2830b46de001Bl9EZ43lkK0xVI",
+    "type": "tool",
+    "callID": "call_1_0",
+    "tool": "bash",
+    "state": {
+     "status": "completed",
+     "input": {
+      "command": "sleep 30; echo slept > SLEPT.txt",
+      "description": "long sleep"
+     },
+     "output": "(no output)\n\n<shell_metadata>\nUser aborted the command\n</shell_metadata>",
+     "title": "sleep 30; echo slept > SLEPT.txt",
+     "metadata": {
+      "output": "(no output)\n\n<shell_metadata>\nUser aborted the command\n</shell_metadata>",
+      "exit": null,
+      "truncated": false
+     },
+     "time": {
+      "start": 1797494884116,
+      "end": 1797494887071
+     }
+    }
+   }
+  ]
+ }
+]

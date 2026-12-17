@@ -1,0 +1,111 @@
+[
+ {
+  "info": {
+   "id": "msg_2830487700017KXAAkAmV4nEUA",
+   "sessionID": "ses_d7cfb78beffegGbVsYPxiRd382",
+   "role": "user",
+   "time": {
+    "created": 1797494441840
+   },
+   "summary": {
+    "diffs": []
+   },
+   "agent": "build",
+   "model": {
+    "providerID": "opencode",
+    "modelID": "big-pickle"
+   }
+  },
+  "parts": [
+   {
+    "id": "prt_283048778001HKgCm5sLZNiX1w",
+    "sessionID": "ses_d7cfb78beffegGbVsYPxiRd382",
+    "messageID": "msg_2830487700017KXAAkAmV4nEUA",
+    "type": "text",
+    "text": "What is the standing word? Answer in one short line, no tools."
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_28304878f001gPk4RWTWTJr6wn",
+   "sessionID": "ses_d7cfb78beffegGbVsYPxiRd382",
+   "role": "assistant",
+   "time": {
+    "created": 1797494441871,
+    "completed": 1797494445413
+   },
+   "parentID": "msg_2830487700017KXAAkAmV4nEUA",
+   "modelID": "big-pickle",
+   "providerID": "opencode",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 7298,
+    "input": 7223,
+    "output": 16,
+    "reasoning": 59,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "stop"
+  },
+  "parts": [
+   {
+    "id": "prt_283049383001ouc28kBvI8pi2d",
+    "sessionID": "ses_d7cfb78beffegGbVsYPxiRd382",
+    "messageID": "msg_28304878f001gPk4RWTWTJr6wn",
+    "type": "step-start",
+    "snapshot": "ae7686f97b3e622d1c53b8cc031e559b7cbe1fa7"
+   },
+   {
+    "id": "prt_2830493870016qqwZMcSeTS31d",
+    "sessionID": "ses_d7cfb78beffegGbVsYPxiRd382",
+    "messageID": "msg_28304878f001gPk4RWTWTJr6wn",
+    "type": "reasoning",
+    "text": "**Answering directly**\n\nThe user asked for the standing word, and I know from the instructions that it's \"ORCHID-1.\" I just need to give that answer clearly and concisely, without overthinking it. So, I'll stick to the instructions and provide the word as requested.",
+    "time": {
+     "start": 1797494444935,
+     "end": 1797494445370
+    }
+   },
+   {
+    "id": "prt_28304953d0016qYSfxSnEzgosa",
+    "sessionID": "ses_d7cfb78beffegGbVsYPxiRd382",
+    "messageID": "msg_28304878f001gPk4RWTWTJr6wn",
+    "type": "text",
+    "text": "ORCHID-1",
+    "time": {
+     "start": 1797494445373,
+     "end": 1797494445377
+    }
+   },
+   {
+    "id": "prt_283049552001y1JZC9nZmK9rZ3",
+    "sessionID": "ses_d7cfb78beffegGbVsYPxiRd382",
+    "messageID": "msg_28304878f001gPk4RWTWTJr6wn",
+    "type": "step-finish",
+    "reason": "stop",
+    "snapshot": "ae7686f97b3e622d1c53b8cc031e559b7cbe1fa7",
+    "cost": 0,
+    "tokens": {
+     "total": 7298,
+     "input": 7223,
+     "output": 16,
+     "reasoning": 59,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ }
+]

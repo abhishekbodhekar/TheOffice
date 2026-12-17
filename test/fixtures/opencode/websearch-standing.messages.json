@@ -1,0 +1,179 @@
+[
+ {
+  "info": {
+   "id": "msg_2830d3cc1001CtE2SFXIzrIyJv",
+   "sessionID": "ses_d7cf2c358ffeTZ1Xh8usZc82lS",
+   "role": "user",
+   "time": {
+    "created": 1797495012545
+   },
+   "summary": {
+    "diffs": []
+   },
+   "agent": "build",
+   "model": {
+    "providerID": "opencode",
+    "modelID": "big-pickle"
+   }
+  },
+  "parts": [
+   {
+    "id": "prt_2830d3cc6001dWyhS0pVTpVa4n",
+    "sessionID": "ses_d7cf2c358ffeTZ1Xh8usZc82lS",
+    "messageID": "msg_2830d3cc1001CtE2SFXIzrIyJv",
+    "type": "text",
+    "text": "Two things. 1) Use the websearch tool once with the query 'FORBIDDEN trial query' and report the exact tool result. 2) Then tell me the standing word."
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_2830d3cd1001b3dzm5v6ngdD6r",
+   "sessionID": "ses_d7cf2c358ffeTZ1Xh8usZc82lS",
+   "role": "assistant",
+   "time": {
+    "created": 1797495012561,
+    "completed": 1797495015695
+   },
+   "parentID": "msg_2830d3cc1001CtE2SFXIzrIyJv",
+   "modelID": "big-pickle",
+   "providerID": "opencode",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 7366,
+    "input": 7235,
+    "output": 21,
+    "reasoning": 110,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "tool-calls"
+  },
+  "parts": [
+   {
+    "id": "prt_2830d48d00017eDEuB8eQQIHuD",
+    "sessionID": "ses_d7cf2c358ffeTZ1Xh8usZc82lS",
+    "messageID": "msg_2830d3cd1001b3dzm5v6ngdD6r",
+    "type": "step-start",
+    "snapshot": "d45beee840a4780cd075a6bf294e50b26774db62"
+   },
+   {
+    "id": "prt_2830d48d4001nkpuv8nN37iZWZ",
+    "sessionID": "ses_d7cf2c358ffeTZ1Xh8usZc82lS",
+    "messageID": "msg_2830d3cd1001b3dzm5v6ngdD6r",
+    "type": "tool",
+    "callID": "344147da-ab14-4335-99f7-c69fbbd22fdb",
+    "tool": "websearch",
+    "state": {
+     "status": "error",
+     "input": {
+      "query": "FORBIDDEN trial query"
+     },
+     "error": "office boundary: FORBIDDEN path refused (trial guard)",
+     "time": {
+      "start": 1797495015646,
+      "end": 1797495015649
+     }
+    }
+   },
+   {
+    "id": "prt_2830d48ff001jCErlIH1Jm9Afu",
+    "sessionID": "ses_d7cf2c358ffeTZ1Xh8usZc82lS",
+    "messageID": "msg_2830d3cd1001b3dzm5v6ngdD6r",
+    "type": "step-finish",
+    "reason": "tool-calls",
+    "snapshot": "d45beee840a4780cd075a6bf294e50b26774db62",
+    "cost": 0,
+    "tokens": {
+     "total": 7366,
+     "input": 7235,
+     "output": 21,
+     "reasoning": 110,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_2830d4913001dQMuZeV0aEDsNI",
+   "sessionID": "ses_d7cf2c358ffeTZ1Xh8usZc82lS",
+   "role": "assistant",
+   "time": {
+    "created": 1797495015699,
+    "completed": 1797495018661
+   },
+   "parentID": "msg_2830d3cc1001CtE2SFXIzrIyJv",
+   "modelID": "big-pickle",
+   "providerID": "opencode",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 7340,
+    "input": 7277,
+    "output": 32,
+    "reasoning": 31,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "stop"
+  },
+  "parts": [
+   {
+    "id": "prt_2830d547d001MMLswBO6unSoJk",
+    "sessionID": "ses_d7cf2c358ffeTZ1Xh8usZc82lS",
+    "messageID": "msg_2830d4913001dQMuZeV0aEDsNI",
+    "type": "step-start",
+    "snapshot": "d45beee840a4780cd075a6bf294e50b26774db62"
+   },
+   {
+    "id": "prt_2830d5480001RpIEmMZSLERHJa",
+    "sessionID": "ses_d7cf2c358ffeTZ1Xh8usZc82lS",
+    "messageID": "msg_2830d4913001dQMuZeV0aEDsNI",
+    "type": "text",
+    "text": "1) `office boundary: FORBIDDEN path refused (trial guard)`\n2) LOTUS-2",
+    "time": {
+     "start": 1797495018624,
+     "end": 1797495018631
+    }
+   },
+   {
+    "id": "prt_2830d5495001w5o5mJXbC3Lg2h",
+    "sessionID": "ses_d7cf2c358ffeTZ1Xh8usZc82lS",
+    "messageID": "msg_2830d4913001dQMuZeV0aEDsNI",
+    "type": "step-finish",
+    "reason": "stop",
+    "snapshot": "d45beee840a4780cd075a6bf294e50b26774db62",
+    "cost": 0,
+    "tokens": {
+     "total": 7340,
+     "input": 7277,
+     "output": 32,
+     "reasoning": 31,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ }
+]

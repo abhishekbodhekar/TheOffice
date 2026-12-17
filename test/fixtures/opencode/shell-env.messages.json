@@ -1,0 +1,186 @@
+[
+ {
+  "info": {
+   "id": "msg_2830f8ab7001OoiSoaXyqk7iR6",
+   "sessionID": "ses_d7cf0758dffeT193VCIdH5pZHx",
+   "role": "user",
+   "time": {
+    "created": 1797495163575
+   },
+   "summary": {
+    "diffs": []
+   },
+   "agent": "build",
+   "model": {
+    "providerID": "stub",
+    "modelID": "plain-stub"
+   }
+  },
+  "parts": [
+   {
+    "id": "prt_2830f8ac0001Eg7DtHgjZ1JWSq",
+    "sessionID": "ses_d7cf0758dffeT193VCIdH5pZHx",
+    "messageID": "msg_2830f8ab7001OoiSoaXyqk7iR6",
+    "type": "text",
+    "text": "env"
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_2830f8ee2001IKpevpIxvMrBSM",
+   "sessionID": "ses_d7cf0758dffeT193VCIdH5pZHx",
+   "role": "assistant",
+   "time": {
+    "created": 1797495164642,
+    "completed": 1797495165567
+   },
+   "parentID": "msg_2830f8ab7001OoiSoaXyqk7iR6",
+   "modelID": "plain-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 15,
+    "input": 10,
+    "output": 5,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "tool-calls"
+  },
+  "parts": [
+   {
+    "id": "prt_2830f9200001IGZGz42T5mYL4U",
+    "sessionID": "ses_d7cf0758dffeT193VCIdH5pZHx",
+    "messageID": "msg_2830f8ee2001IKpevpIxvMrBSM",
+    "type": "step-start",
+    "snapshot": "d45beee840a4780cd075a6bf294e50b26774db62"
+   },
+   {
+    "id": "prt_2830f92040010Xd2cWryz7lsw1",
+    "sessionID": "ses_d7cf0758dffeT193VCIdH5pZHx",
+    "messageID": "msg_2830f8ee2001IKpevpIxvMrBSM",
+    "type": "tool",
+    "callID": "call_1_0",
+    "tool": "bash",
+    "state": {
+     "status": "completed",
+     "input": {
+      "command": "env | grep -E '^(XDG_|OPENCODE|TRIAL_)' | sed -E 's/^(OPENCODE_SERVER_PASSWORD=).+/\\1<set>/' | sort; echo \"git sees config home: $(git config --show-origin --list 2>/dev/null | head -1 | cut -c1-40)\"",
+      "description": "show env"
+     },
+     "output": "OPENCODE=1\nOPENCODE_CONFIG=\nOPENCODE_DB=\nOPENCODE_DISABLE_AUTOUPDATE=1\nOPENCODE_DISABLE_MODELS_FETCH=1\nOPENCODE_DISABLE_PROJECT_CONFIG=1\nOPENCODE_LOG_LEVEL=DEBUG\nOPENCODE_PID=2867044\nOPENCODE_PRINT_LOGS=1\nOPENCODE_SERVER_PASSWORD=\nTRIAL_GUARD_LOG=/trial/guard.log\nTRIAL_GUARD_MARKERS=/trial/markers.txt\nTRIAL_SHELL_ENV=ran\nXDG_CACHE_HOME=\nXDG_CONFIG_HOME=\nXDG_DATA_HOME=\nXDG_STATE_HOME=\ngit sees config home: file:/home/owner/.gitconfig\tcredential.\n",
+     "title": "env | grep -E '^(XDG_|OPENCODE|TRIAL_)' | sed -E 's/^(OPENCODE_SERVER_PASSWORD=).+/\\1<set>/' | sort; echo \"git sees config home: $(git config --show-origin --list 2>/dev/null | head -1 | cut -c1-40)\"",
+     "metadata": {
+      "output": "OPENCODE=1\nOPENCODE_CONFIG=\nOPENCODE_DB=\nOPENCODE_DISABLE_AUTOUPDATE=1\nOPENCODE_DISABLE_MODELS_FETCH=1\nOPENCODE_DISABLE_PROJECT_CONFIG=1\nOPENCODE_LOG_LEVEL=DEBUG\nOPENCODE_PID=2867044\nOPENCODE_PRINT_LOGS=1\nOPENCODE_SERVER_PASSWORD=\nTRIAL_GUARD_LOG=/trial/guard.log\nTRIAL_GUARD_MARKERS=/trial/markers.txt\nTRIAL_SHELL_ENV=ran\nXDG_CACHE_HOME=\nXDG_CONFIG_HOME=\nXDG_DATA_HOME=\nXDG_STATE_HOME=\ngit sees config home: file:/home/owner/.gitconfig\tcredential.\n",
+      "exit": 0,
+      "truncated": false
+     },
+     "time": {
+      "start": 1797495165454,
+      "end": 1797495165527
+     }
+    }
+   },
+   {
+    "id": "prt_2830f926b00180yLzbTPlLDAoN",
+    "sessionID": "ses_d7cf0758dffeT193VCIdH5pZHx",
+    "messageID": "msg_2830f8ee2001IKpevpIxvMrBSM",
+    "type": "step-finish",
+    "reason": "tool-calls",
+    "snapshot": "d45beee840a4780cd075a6bf294e50b26774db62",
+    "cost": 0,
+    "tokens": {
+     "total": 15,
+     "input": 10,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_2830f9284001n09MLv67xHN0Uy",
+   "sessionID": "ses_d7cf0758dffeT193VCIdH5pZHx",
+   "role": "assistant",
+   "time": {
+    "created": 1797495165572,
+    "completed": 1797495165673
+   },
+   "parentID": "msg_2830f8ab7001OoiSoaXyqk7iR6",
+   "modelID": "plain-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 15,
+    "input": 10,
+    "output": 5,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "stop"
+  },
+  "parts": [
+   {
+    "id": "prt_2830f92c2001AOq3hpxnu4ZDNb",
+    "sessionID": "ses_d7cf0758dffeT193VCIdH5pZHx",
+    "messageID": "msg_2830f9284001n09MLv67xHN0Uy",
+    "type": "step-start",
+    "snapshot": "d45beee840a4780cd075a6bf294e50b26774db62"
+   },
+   {
+    "id": "prt_2830f92c5001NNKHnliywuv68z",
+    "sessionID": "ses_d7cf0758dffeT193VCIdH5pZHx",
+    "messageID": "msg_2830f9284001n09MLv67xHN0Uy",
+    "type": "text",
+    "text": "STUB: env shown",
+    "time": {
+     "start": 1797495165637,
+     "end": 1797495165640
+    }
+   },
+   {
+    "id": "prt_2830f92d7001ChcpNavnW9wwhg",
+    "sessionID": "ses_d7cf0758dffeT193VCIdH5pZHx",
+    "messageID": "msg_2830f9284001n09MLv67xHN0Uy",
+    "type": "step-finish",
+    "reason": "stop",
+    "snapshot": "d45beee840a4780cd075a6bf294e50b26774db62",
+    "cost": 0,
+    "tokens": {
+     "total": 15,
+     "input": 10,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ }
+]

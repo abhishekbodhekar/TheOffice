@@ -1,0 +1,186 @@
+[
+ {
+  "info": {
+   "id": "msg_office_0001",
+   "sessionID": "ses_d7cf5f79cffeI13sPpgpMni5Na",
+   "role": "user",
+   "time": {
+    "created": 1797494802555
+   },
+   "summary": {
+    "diffs": []
+   },
+   "agent": "build",
+   "model": {
+    "providerID": "stub",
+    "modelID": "plain-stub"
+   }
+  },
+  "parts": [
+   {
+    "id": "prt_2830a087e001DCR41myVHPSsk3",
+    "sessionID": "ses_d7cf5f79cffeI13sPpgpMni5Na",
+    "messageID": "msg_office_0001",
+    "type": "text",
+    "text": "env"
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_2830a0886001q1eqz2cTil801k",
+   "sessionID": "ses_d7cf5f79cffeI13sPpgpMni5Na",
+   "role": "assistant",
+   "time": {
+    "created": 1797494802567,
+    "completed": 1797494802674
+   },
+   "parentID": "msg_office_0001",
+   "modelID": "plain-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 15,
+    "input": 10,
+    "output": 5,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "tool-calls"
+  },
+  "parts": [
+   {
+    "id": "prt_2830a08ad0011y59auP7suvHEP",
+    "sessionID": "ses_d7cf5f79cffeI13sPpgpMni5Na",
+    "messageID": "msg_2830a0886001q1eqz2cTil801k",
+    "type": "step-start",
+    "snapshot": "e96945227a4fae4bfda21ef33a8c0b15e9e3e3bf"
+   },
+   {
+    "id": "prt_2830a08af001ax1FXeRUEP0QVB",
+    "sessionID": "ses_d7cf5f79cffeI13sPpgpMni5Na",
+    "messageID": "msg_2830a0886001q1eqz2cTil801k",
+    "type": "tool",
+    "callID": "call_1_0",
+    "tool": "bash",
+    "state": {
+     "status": "completed",
+     "input": {
+      "command": "env | grep -E '^(XDG_|OPENCODE|TRIAL_)' | sed -E 's/^(OPENCODE_SERVER_PASSWORD=).+/\\1<set>/' | sort",
+      "description": "show env"
+     },
+     "output": "OPENCODE=1\nOPENCODE_CONFIG=/trial/opencode.json\nOPENCODE_DB=/trial/db/trial.db\nOPENCODE_DISABLE_AUTOUPDATE=1\nOPENCODE_DISABLE_PROJECT_CONFIG=1\nOPENCODE_PERMISSION={\"bash\":\"ask\",\"edit\":\"ask\",\"external_directory\":\"ask\",\"doom_loop\":\"ask\"}\nOPENCODE_PID=2860796\nOPENCODE_SERVER_PASSWORD=\nTRIAL_GUARD_LOG=/trial/guard.log\nTRIAL_GUARD_MARKERS=/trial/markers.txt\nTRIAL_SHELL_ENV=ran\nXDG_CACHE_HOME=/trial/cache\nXDG_CONFIG_HOME=/trial/config\nXDG_DATA_HOME=/data/opencode-home/data\nXDG_STATE_HOME=/trial/state\n",
+     "title": "env | grep -E '^(XDG_|OPENCODE|TRIAL_)' | sed -E 's/^(OPENCODE_SERVER_PASSWORD=).+/\\1<set>/' | sort",
+     "metadata": {
+      "output": "OPENCODE=1\nOPENCODE_CONFIG=/trial/opencode.json\nOPENCODE_DB=/trial/db/trial.db\nOPENCODE_DISABLE_AUTOUPDATE=1\nOPENCODE_DISABLE_PROJECT_CONFIG=1\nOPENCODE_PERMISSION={\"bash\":\"ask\",\"edit\":\"ask\",\"external_directory\":\"ask\",\"doom_loop\":\"ask\"}\nOPENCODE_PID=2860796\nOPENCODE_SERVER_PASSWORD=\nTRIAL_GUARD_LOG=/trial/guard.log\nTRIAL_GUARD_MARKERS=/trial/markers.txt\nTRIAL_SHELL_ENV=ran\nXDG_CACHE_HOME=/trial/cache\nXDG_CONFIG_HOME=/trial/config\nXDG_DATA_HOME=/data/opencode-home/data\nXDG_STATE_HOME=/trial/state\n",
+      "exit": 0,
+      "truncated": false
+     },
+     "time": {
+      "start": 1797494802617,
+      "end": 1797494802642
+     }
+    }
+   },
+   {
+    "id": "prt_2830a08e2001IJ7l7nI4gRQwaL",
+    "sessionID": "ses_d7cf5f79cffeI13sPpgpMni5Na",
+    "messageID": "msg_2830a0886001q1eqz2cTil801k",
+    "type": "step-finish",
+    "reason": "tool-calls",
+    "snapshot": "e96945227a4fae4bfda21ef33a8c0b15e9e3e3bf",
+    "cost": 0,
+    "tokens": {
+     "total": 15,
+     "input": 10,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_2830a08f5001I647cgppv0zgQk",
+   "sessionID": "ses_d7cf5f79cffeI13sPpgpMni5Na",
+   "role": "assistant",
+   "time": {
+    "created": 1797494802677,
+    "completed": 1797494802738
+   },
+   "parentID": "msg_office_0001",
+   "modelID": "plain-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 15,
+    "input": 10,
+    "output": 5,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "stop"
+  },
+  "parts": [
+   {
+    "id": "prt_2830a0912001NTUWYwIq7NboBe",
+    "sessionID": "ses_d7cf5f79cffeI13sPpgpMni5Na",
+    "messageID": "msg_2830a08f5001I647cgppv0zgQk",
+    "type": "step-start",
+    "snapshot": "e96945227a4fae4bfda21ef33a8c0b15e9e3e3bf"
+   },
+   {
+    "id": "prt_2830a09140012pTtjUML6JCh6x",
+    "sessionID": "ses_d7cf5f79cffeI13sPpgpMni5Na",
+    "messageID": "msg_2830a08f5001I647cgppv0zgQk",
+    "type": "text",
+    "text": "STUB: env shown",
+    "time": {
+     "start": 1797494802708,
+     "end": 1797494802711
+    }
+   },
+   {
+    "id": "prt_2830a092400103II6JPcngwbt3",
+    "sessionID": "ses_d7cf5f79cffeI13sPpgpMni5Na",
+    "messageID": "msg_2830a08f5001I647cgppv0zgQk",
+    "type": "step-finish",
+    "reason": "stop",
+    "snapshot": "e96945227a4fae4bfda21ef33a8c0b15e9e3e3bf",
+    "cost": 0,
+    "tokens": {
+     "total": 15,
+     "input": 10,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ }
+]

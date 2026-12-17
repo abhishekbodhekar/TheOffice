@@ -1,0 +1,208 @@
+[
+ {
+  "info": {
+   "id": "msg_2830ec71f001jPW6pf2dZMz7cf",
+   "sessionID": "ses_d7cf13915ffeEmSXFjzItMa7MA",
+   "role": "user",
+   "time": {
+    "created": 1797495113503
+   },
+   "summary": {
+    "diffs": []
+   },
+   "agent": "build",
+   "model": {
+    "providerID": "stub",
+    "modelID": "plain-stub"
+   }
+  },
+  "parts": [
+   {
+    "id": "prt_2830ec727001xwDDsk52s94Rlk",
+    "sessionID": "ses_d7cf13915ffeEmSXFjzItMa7MA",
+    "messageID": "msg_2830ec71f001jPW6pf2dZMz7cf",
+    "type": "text",
+    "text": "grep glob"
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_2830ec73e001DudNSfORLtyhnV",
+   "sessionID": "ses_d7cf13915ffeEmSXFjzItMa7MA",
+   "role": "assistant",
+   "time": {
+    "created": 1797495113534,
+    "completed": 1797495114701
+   },
+   "parentID": "msg_2830ec71f001jPW6pf2dZMz7cf",
+   "modelID": "plain-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 15,
+    "input": 10,
+    "output": 5,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "tool-calls"
+  },
+  "parts": [
+   {
+    "id": "prt_2830eca500017RhPYqR7uIXhnT",
+    "sessionID": "ses_d7cf13915ffeEmSXFjzItMa7MA",
+    "messageID": "msg_2830ec73e001DudNSfORLtyhnV",
+    "type": "step-start",
+    "snapshot": "d45beee840a4780cd075a6bf294e50b26774db62"
+   },
+   {
+    "id": "prt_2830eca54001fQN8AXcR21Zidb",
+    "sessionID": "ses_d7cf13915ffeEmSXFjzItMa7MA",
+    "messageID": "msg_2830ec73e001DudNSfORLtyhnV",
+    "type": "tool",
+    "callID": "call_1_0",
+    "tool": "grep",
+    "state": {
+     "status": "completed",
+     "input": {
+      "pattern": "trial"
+     },
+     "output": "No files found",
+     "title": "trial",
+     "metadata": {
+      "matches": 0,
+      "truncated": false
+     },
+     "time": {
+      "start": 1797495114336,
+      "end": 1797495114657
+     }
+    }
+   },
+   {
+    "id": "prt_2830eca640019CgskaDSNYpe0O",
+    "sessionID": "ses_d7cf13915ffeEmSXFjzItMa7MA",
+    "messageID": "msg_2830ec73e001DudNSfORLtyhnV",
+    "type": "tool",
+    "callID": "call_1_1",
+    "tool": "glob",
+    "state": {
+     "status": "completed",
+     "input": {
+      "pattern": "*.md"
+     },
+     "output": "/trial/work/README.md\n/trial/work/AGENTS.md\n/trial/work/PROJECT-INSTR.md",
+     "title": "",
+     "metadata": {
+      "count": 3,
+      "truncated": false
+     },
+     "time": {
+      "start": 1797495114346,
+      "end": 1797495114662
+     }
+    }
+   },
+   {
+    "id": "prt_2830ecbb80015hO6ytIBMyqD8j",
+    "sessionID": "ses_d7cf13915ffeEmSXFjzItMa7MA",
+    "messageID": "msg_2830ec73e001DudNSfORLtyhnV",
+    "type": "step-finish",
+    "reason": "tool-calls",
+    "snapshot": "d45beee840a4780cd075a6bf294e50b26774db62",
+    "cost": 0,
+    "tokens": {
+     "total": 15,
+     "input": 10,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_2830ecbd1001EyN2y7nGX7FANz",
+   "sessionID": "ses_d7cf13915ffeEmSXFjzItMa7MA",
+   "role": "assistant",
+   "time": {
+    "created": 1797495114705,
+    "completed": 1797495114778
+   },
+   "parentID": "msg_2830ec71f001jPW6pf2dZMz7cf",
+   "modelID": "plain-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 15,
+    "input": 10,
+    "output": 5,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "stop"
+  },
+  "parts": [
+   {
+    "id": "prt_2830ecbf5001tiac6A8LvewXFI",
+    "sessionID": "ses_d7cf13915ffeEmSXFjzItMa7MA",
+    "messageID": "msg_2830ecbd1001EyN2y7nGX7FANz",
+    "type": "step-start",
+    "snapshot": "d45beee840a4780cd075a6bf294e50b26774db62"
+   },
+   {
+    "id": "prt_2830ecbf8001Rk5JBhVsvBqEz9",
+    "sessionID": "ses_d7cf13915ffeEmSXFjzItMa7MA",
+    "messageID": "msg_2830ecbd1001EyN2y7nGX7FANz",
+    "type": "text",
+    "text": "STUB: grep glob ran",
+    "time": {
+     "start": 1797495114744,
+     "end": 1797495114748
+    }
+   },
+   {
+    "id": "prt_2830ecc0a001zrdlfb4qPanzjX",
+    "sessionID": "ses_d7cf13915ffeEmSXFjzItMa7MA",
+    "messageID": "msg_2830ecbd1001EyN2y7nGX7FANz",
+    "type": "step-finish",
+    "reason": "stop",
+    "snapshot": "d45beee840a4780cd075a6bf294e50b26774db62",
+    "cost": 0,
+    "tokens": {
+     "total": 15,
+     "input": 10,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ }
+]

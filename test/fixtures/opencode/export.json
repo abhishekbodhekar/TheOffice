@@ -1,0 +1,136 @@
+{
+  "info": {
+    "id": "ses_d7cf4b94cffebtbcF1h11GnTZU",
+    "slug": "nimble-sailor",
+    "projectID": "2ceb2137902ee096d197bfabc05e7480c706c6b8",
+    "directory": "/trial/work",
+    "path": "",
+    "title": "t13-abort",
+    "agent": "build",
+    "model": {
+      "id": "plain-stub",
+      "providerID": "stub",
+      "variant": "default"
+    },
+    "version": "1.19.6",
+    "summary": {
+      "additions": 0,
+      "deletions": 0,
+      "files": 0
+    },
+    "cost": 0,
+    "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+        "read": 0,
+        "write": 0
+      }
+    },
+    "time": {
+      "created": 1797494884019,
+      "updated": 1797494884081
+    }
+  },
+  "messages": [
+    {
+      "info": {
+        "role": "user",
+        "time": {
+          "created": 1797494884047
+        },
+        "agent": "build",
+        "model": {
+          "providerID": "stub",
+          "modelID": "plain-stub"
+        },
+        "summary": {
+          "diffs": []
+        },
+        "id": "msg_2830b46cf001JS7PEre0MVCTyW",
+        "sessionID": "ses_d7cf4b94cffebtbcF1h11GnTZU"
+      },
+      "parts": [
+        {
+          "type": "text",
+          "text": "abort me",
+          "id": "prt_2830b46d30011B8dtZ3j87QSRF",
+          "sessionID": "ses_d7cf4b94cffebtbcF1h11GnTZU",
+          "messageID": "msg_2830b46cf001JS7PEre0MVCTyW"
+        }
+      ]
+    },
+    {
+      "info": {
+        "parentID": "msg_2830b46cf001JS7PEre0MVCTyW",
+        "role": "assistant",
+        "mode": "build",
+        "agent": "build",
+        "path": {
+          "cwd": "/trial/work",
+          "root": "/trial/work"
+        },
+        "cost": 0,
+        "tokens": {
+          "input": 0,
+          "output": 0,
+          "reasoning": 0,
+          "cache": {
+            "read": 0,
+            "write": 0
+          }
+        },
+        "modelID": "plain-stub",
+        "providerID": "stub",
+        "time": {
+          "created": 1797494884062,
+          "completed": 1797494887088
+        },
+        "error": {
+          "name": "MessageAbortedError",
+          "data": {
+            "message": "Aborted"
+          }
+        },
+        "id": "msg_2830b46de001Bl9EZ43lkK0xVI",
+        "sessionID": "ses_d7cf4b94cffebtbcF1h11GnTZU"
+      },
+      "parts": [
+        {
+          "snapshot": "1ab56c83a724266690afe45cf02dfd52764a8f79",
+          "type": "step-start",
+          "id": "prt_2830b4705001LpikqZHWfAhhkT",
+          "sessionID": "ses_d7cf4b94cffebtbcF1h11GnTZU",
+          "messageID": "msg_2830b46de001Bl9EZ43lkK0xVI"
+        },
+        {
+          "type": "tool",
+          "tool": "bash",
+          "callID": "call_1_0",
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "sleep 30; echo slept > SLEPT.txt",
+              "description": "long sleep"
+            },
+            "output": "(no output)\n\n<shell_metadata>\nUser aborted the command\n</shell_metadata>",
+            "metadata": {
+              "output": "(no output)\n\n<shell_metadata>\nUser aborted the command\n</shell_metadata>",
+              "exit": null,
+              "truncated": false
+            },
+            "title": "sleep 30; echo slept > SLEPT.txt",
+            "time": {
+              "start": 1797494884116,
+              "end": 1797494887071
+            }
+          },
+          "id": "prt_2830b4709001yPD6arOBAy5vDJ",
+          "sessionID": "ses_d7cf4b94cffebtbcF1h11GnTZU",
+          "messageID": "msg_2830b46de001Bl9EZ43lkK0xVI"
+        }
+      ]
+    }
+  ]
+}

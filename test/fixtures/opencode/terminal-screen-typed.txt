@@ -1,0 +1,36 @@
+                                                                                                                        
+  ┃                                                                                                                     
+  ┃  office turn one                                                                                                    
+  ┃                                                                                                                     
+                                                                                                                        
+     STUB: office turn one                                                                                              
+                                                                                                                        
+     ▣  Build · Stub plain · 97ms                                                                                       
+                                                                                                                        
+  ┃                                                                                                                     
+  ┃  typed hello from tui                                                                                               
+  ┃                                                                                                                     
+                                                                                                                        
+     STUB: typed reply                                                                                                  
+                                                                                                                        
+     ▣  Build · Stub plain · 76ms                                                                                       
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+  ┃                                                                                                                     
+  ┃                                                                                                                     
+  ┃                                                                                                                     
+  ┃  Build · Stub plain Stub                                                                                            
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  
+   /tmp/x/     15 (0% ctrl+p         
+   trial/work                                              commands       
+                                                                                                                        

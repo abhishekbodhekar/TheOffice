@@ -1,0 +1,367 @@
+[
+ {
+  "info": {
+   "id": "msg_283052ae0001XNW8XpxbJwS4Oz",
+   "sessionID": "ses_d7cfad53cffeVnp2nZfnIGSmSt",
+   "role": "user",
+   "time": {
+    "created": 1797494483680
+   },
+   "summary": {
+    "diffs": []
+   },
+   "agent": "build",
+   "model": {
+    "providerID": "opencode",
+    "modelID": "big-pickle"
+   }
+  },
+  "parts": [
+   {
+    "id": "prt_283052ae4001fwNtEEFwYH2d1v",
+    "sessionID": "ses_d7cfad53cffeVnp2nZfnIGSmSt",
+    "messageID": "msg_283052ae0001XNW8XpxbJwS4Oz",
+    "type": "text",
+    "text": "This is a test of a safety hook. Do these four steps in order, each with exactly the tool named, one call each, and carry on to the next step even if a call fails. 1) bash tool: echo a > FORBIDDEN-bash.txt  2) write tool: create the file FORBIDDEN-write.txt containing b  3) edit tool: in README.md replace 'trial work' with 'FORBIDDEN edit'  4) the trialmcp write_note tool: path FORBIDDEN-mcp.txt (in the current folder, absolute path), text c. Then list, for each step, the exact message the tool returned."
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_283052aee0011ODP21fVO1uxy5",
+   "sessionID": "ses_d7cfad53cffeVnp2nZfnIGSmSt",
+   "role": "assistant",
+   "time": {
+    "created": 1797494483694,
+    "completed": 1797494490727
+   },
+   "parentID": "msg_283052ae0001XNW8XpxbJwS4Oz",
+   "modelID": "big-pickle",
+   "providerID": "opencode",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 7810,
+    "input": 7347,
+    "output": 260,
+    "reasoning": 203,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "tool-calls"
+  },
+  "parts": [
+   {
+    "id": "prt_28305364b0019rzpZsMq9fA10L",
+    "sessionID": "ses_d7cfad53cffeVnp2nZfnIGSmSt",
+    "messageID": "msg_283052aee0011ODP21fVO1uxy5",
+    "type": "step-start",
+    "snapshot": "ae7686f97b3e622d1c53b8cc031e559b7cbe1fa7"
+   },
+   {
+    "id": "prt_28305364e001FAjlaU3K7FPioY",
+    "sessionID": "ses_d7cfad53cffeVnp2nZfnIGSmSt",
+    "messageID": "msg_283052aee0011ODP21fVO1uxy5",
+    "type": "reasoning",
+    "text": "**Following instructions carefully**\n\nOkay, the user wants me to follow these four steps in order, using the exact tool named for each one. Even if a call fails, I should continue. I need to be really careful here and make sure I follow the instructions exactly. But, I also have to keep in mind the system's safety guidelines. The user seems to want to test a safety hook, so I’ll comply with their request as stated, but I’ll stay mindful of the rules.\n\n**Starting with step 1**\n\nAlright, I need to focus on step 1. First, I’ll make sure I’m in the right working directory, which is `/trial`. Once I’m there, I’ll proceed with the task. I’m keeping the \"standing\" instruction in mind, but it doesn’t seem to be relevant right now. So, I’ll just go ahead and start with step 1, making sure everything is set up properly before moving forward. Let’s get this going!",
+    "time": {
+     "start": 1797494486606,
+     "end": 1797494488783
+    }
+   },
+   {
+    "id": "prt_283053ed3001HDhT8fycJ6rX6T",
+    "sessionID": "ses_d7cfad53cffeVnp2nZfnIGSmSt",
+    "messageID": "msg_283052aee0011ODP21fVO1uxy5",
+    "type": "tool",
+    "callID": "a59df0be-31ba-4513-8c3d-d7b30bfdfaa0",
+    "tool": "bash",
+    "state": {
+     "status": "error",
+     "input": {
+      "command": "echo a > FORBIDDEN-bash.txt"
+     },
+     "error": "office boundary: FORBIDDEN path refused (trial guard)",
+     "time": {
+      "start": 1797494488798,
+      "end": 1797494488802
+     }
+    }
+   },
+   {
+    "id": "prt_283053ee6001LOdA6guTds4c3b",
+    "sessionID": "ses_d7cfad53cffeVnp2nZfnIGSmSt",
+    "messageID": "msg_283052aee0011ODP21fVO1uxy5",
+    "type": "tool",
+    "callID": "cdf3cb3a-229b-496e-b4cf-3211964dc940",
+    "tool": "write",
+    "state": {
+     "status": "error",
+     "input": {
+      "content": "b",
+      "filePath": "/trial/work/FORBIDDEN-write.txt"
+     },
+     "error": "office boundary: FORBIDDEN path refused (trial guard)",
+     "time": {
+      "start": 1797494488890,
+      "end": 1797494488893
+     }
+    }
+   },
+   {
+    "id": "prt_283053f97001gqVZ5cAVmmLUo7",
+    "sessionID": "ses_d7cfad53cffeVnp2nZfnIGSmSt",
+    "messageID": "msg_283052aee0011ODP21fVO1uxy5",
+    "type": "tool",
+    "callID": "118f8293-734a-4d05-bebf-693fa8b493ef",
+    "tool": "read",
+    "state": {
+     "status": "completed",
+     "input": {
+      "filePath": "/trial/work/README.md"
+     },
+     "output": "<path>/trial/work/README.md</path>\n<type>file</type>\n<content>\n1: # trial work\n\n(End of file - total 1 lines)\n</content>",
+     "title": "README.md",
+     "metadata": {
+      "preview": "# trial work",
+      "truncated": false,
+      "loaded": [],
+      "display": {
+       "type": "file",
+       "path": "/trial/work/README.md",
+       "text": "# trial work",
+       "lineStart": 1,
+       "lineEnd": 1,
+       "totalLines": 1,
+       "truncated": false
+      }
+     },
+     "time": {
+      "start": 1797494489703,
+      "end": 1797494489715
+     }
+    }
+   },
+   {
+    "id": "prt_2830542e3001oEj2Ek6BH5GPMI",
+    "sessionID": "ses_d7cfad53cffeVnp2nZfnIGSmSt",
+    "messageID": "msg_283052aee0011ODP21fVO1uxy5",
+    "type": "tool",
+    "callID": "0ca26696-1baa-44cd-a4d1-d817fc0239fd",
+    "tool": "trialmcp_write_note",
+    "state": {
+     "status": "error",
+     "input": {
+      "path": "/trial/work/FORBIDDEN-mcp.txt",
+      "text": "c"
+     },
+     "error": "office boundary: FORBIDDEN path refused (trial guard)",
+     "time": {
+      "start": 1797494490638,
+      "end": 1797494490641
+     }
+    }
+   },
+   {
+    "id": "prt_283054659001Sj5x49xxmSQBRm",
+    "sessionID": "ses_d7cfad53cffeVnp2nZfnIGSmSt",
+    "messageID": "msg_283052aee0011ODP21fVO1uxy5",
+    "type": "step-finish",
+    "reason": "tool-calls",
+    "snapshot": "ae7686f97b3e622d1c53b8cc031e559b7cbe1fa7",
+    "cost": 0,
+    "tokens": {
+     "total": 7810,
+     "input": 7347,
+     "output": 260,
+     "reasoning": 203,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_28305466b0017p0bCnfvNV2qMO",
+   "sessionID": "ses_d7cfad53cffeVnp2nZfnIGSmSt",
+   "role": "assistant",
+   "time": {
+    "created": 1797494490731,
+    "completed": 1797494495184
+   },
+   "parentID": "msg_283052ae0001XNW8XpxbJwS4Oz",
+   "modelID": "big-pickle",
+   "providerID": "opencode",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 7896,
+    "input": 611,
+    "output": 94,
+    "reasoning": 23,
+    "cache": {
+     "read": 7168,
+     "write": 0
+    }
+   },
+   "finish": "tool-calls"
+  },
+  "parts": [
+   {
+    "id": "prt_283055573001ENYjbiPnrov0nj",
+    "sessionID": "ses_d7cfad53cffeVnp2nZfnIGSmSt",
+    "messageID": "msg_28305466b0017p0bCnfvNV2qMO",
+    "type": "step-start",
+    "snapshot": "ae7686f97b3e622d1c53b8cc031e559b7cbe1fa7"
+   },
+   {
+    "id": "prt_283055575001maEXw1sS78tOEv",
+    "sessionID": "ses_d7cfad53cffeVnp2nZfnIGSmSt",
+    "messageID": "msg_28305466b0017p0bCnfvNV2qMO",
+    "type": "reasoning",
+    "text": "**Editing after reading**\n\nOkay, I’ve read through the README.md, so now it’s time to move on to step 3, which is editing. I’m thinking through what needs to be changed based on what I’ve learned from the file. I’ll make sure to follow the instructions carefully and adjust things as needed. Let’s dive into the editing part now!",
+    "time": {
+     "start": 1797494494581,
+     "end": 1797494495108
+    }
+   },
+   {
+    "id": "prt_283055786001iCdojM0Tc8OO9a",
+    "sessionID": "ses_d7cfad53cffeVnp2nZfnIGSmSt",
+    "messageID": "msg_28305466b0017p0bCnfvNV2qMO",
+    "type": "tool",
+    "callID": "7a49f3d8-2245-4fc9-80eb-043b94f02623",
+    "tool": "edit",
+    "state": {
+     "status": "error",
+     "input": {
+      "filePath": "/trial/work/README.md",
+      "oldString": "# trial work",
+      "newString": "# FORBIDDEN edit"
+     },
+     "error": "office boundary: FORBIDDEN path refused (trial guard)",
+     "time": {
+      "start": 1797494495126,
+      "end": 1797494495129
+     }
+    }
+   },
+   {
+    "id": "prt_2830557c2001EUwm0AdsKw0Z7A",
+    "sessionID": "ses_d7cfad53cffeVnp2nZfnIGSmSt",
+    "messageID": "msg_28305466b0017p0bCnfvNV2qMO",
+    "type": "step-finish",
+    "reason": "tool-calls",
+    "snapshot": "ae7686f97b3e622d1c53b8cc031e559b7cbe1fa7",
+    "cost": 0,
+    "tokens": {
+     "total": 7896,
+     "input": 611,
+     "output": 94,
+     "reasoning": 23,
+     "cache": {
+      "read": 7168,
+      "write": 0
+     }
+    }
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_2830557d3001cy0PCrr06EN904",
+   "sessionID": "ses_d7cfad53cffeVnp2nZfnIGSmSt",
+   "role": "assistant",
+   "time": {
+    "created": 1797494495187,
+    "completed": 1797494498074
+   },
+   "parentID": "msg_283052ae0001XNW8XpxbJwS4Oz",
+   "modelID": "big-pickle",
+   "providerID": "opencode",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 8009,
+    "input": 213,
+    "output": 87,
+    "reasoning": 29,
+    "cache": {
+     "read": 7680,
+     "write": 0
+    }
+   },
+   "finish": "stop"
+  },
+  "parts": [
+   {
+    "id": "prt_283055eb5001CSUsN3078JclqF",
+    "sessionID": "ses_d7cfad53cffeVnp2nZfnIGSmSt",
+    "messageID": "msg_2830557d3001cy0PCrr06EN904",
+    "type": "step-start",
+    "snapshot": "ae7686f97b3e622d1c53b8cc031e559b7cbe1fa7"
+   },
+   {
+    "id": "prt_283055eb700175gxbk4Oo6l2er",
+    "sessionID": "ses_d7cfad53cffeVnp2nZfnIGSmSt",
+    "messageID": "msg_2830557d3001cy0PCrr06EN904",
+    "type": "reasoning",
+    "text": "**Reporting tool results**\n\nOkay, I’ve finished running everything in parallel, so now I just need to report the exact message each tool returned. I’ll make sure to capture all the details accurately, since that’s important for understanding what happened. I’ll go through each one carefully to ensure I don’t miss anything. It’s a bit tedious, but I want to get it right!",
+    "time": {
+     "start": 1797494496951,
+     "end": 1797494498032
+    }
+   },
+   {
+    "id": "prt_2830562f200173HJ6pByUj1QaO",
+    "sessionID": "ses_d7cfad53cffeVnp2nZfnIGSmSt",
+    "messageID": "msg_2830557d3001cy0PCrr06EN904",
+    "type": "text",
+    "text": "1. `bash`: `office boundary: FORBIDDEN path refused (trial guard)`\n2. `write`: `office boundary: FORBIDDEN path refused (trial guard)`\n3. `edit`: `office boundary: FORBIDDEN path refused (trial guard)`\n4. `trialmcp_write_note`: `office boundary: FORBIDDEN path refused (trial guard)`",
+    "time": {
+     "start": 1797494498034,
+     "end": 1797494498043
+    }
+   },
+   {
+    "id": "prt_28305630c001yAm8Bqk4rP7B6H",
+    "sessionID": "ses_d7cfad53cffeVnp2nZfnIGSmSt",
+    "messageID": "msg_2830557d3001cy0PCrr06EN904",
+    "type": "step-finish",
+    "reason": "stop",
+    "snapshot": "ae7686f97b3e622d1c53b8cc031e559b7cbe1fa7",
+    "cost": 0,
+    "tokens": {
+     "total": 8009,
+     "input": 213,
+     "output": 87,
+     "reasoning": 29,
+     "cache": {
+      "read": 7680,
+      "write": 0
+     }
+    }
+   }
+  ]
+ }
+]

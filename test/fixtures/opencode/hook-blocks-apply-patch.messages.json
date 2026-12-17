@@ -1,0 +1,292 @@
+[
+ {
+  "info": {
+   "id": "msg_283079ef8001uqVflId8AH6aym",
+   "sessionID": "ses_d7cf8613effeWkZ48UDXhxD1eg",
+   "role": "user",
+   "time": {
+    "created": 1797494644472
+   },
+   "summary": {
+    "diffs": [
+     {
+      "file": "README.md",
+      "patch": "Index: README.md\n===================================================================\n--- README.md\t\n+++ README.md\t\n@@ -1,1 +1,1 @@\n-# trial work\n+# patched work\n",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     }
+    ]
+   },
+   "agent": "build",
+   "model": {
+    "providerID": "stub",
+    "modelID": "gpt-5-stub"
+   }
+  },
+  "parts": [
+   {
+    "id": "prt_283079f010015oBqkDmUxBWtYx",
+    "sessionID": "ses_d7cf8613effeWkZ48UDXhxD1eg",
+    "messageID": "msg_283079ef8001uqVflId8AH6aym",
+    "type": "text",
+    "text": "apply patches"
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_28307a1d6001rTjW4CYET6rx35",
+   "sessionID": "ses_d7cf8613effeWkZ48UDXhxD1eg",
+   "role": "assistant",
+   "time": {
+    "created": 1797494645206,
+    "completed": 1797494646039
+   },
+   "parentID": "msg_283079ef8001uqVflId8AH6aym",
+   "modelID": "gpt-5-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 15,
+    "input": 10,
+    "output": 5,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "tool-calls"
+  },
+  "parts": [
+   {
+    "id": "prt_28307a4de001m0CqQ5Mhdg46RG",
+    "sessionID": "ses_d7cf8613effeWkZ48UDXhxD1eg",
+    "messageID": "msg_28307a1d6001rTjW4CYET6rx35",
+    "type": "step-start",
+    "snapshot": "ae7686f97b3e622d1c53b8cc031e559b7cbe1fa7"
+   },
+   {
+    "id": "prt_28307a4e2001DZma9qdbkK7wKH",
+    "sessionID": "ses_d7cf8613effeWkZ48UDXhxD1eg",
+    "messageID": "msg_28307a1d6001rTjW4CYET6rx35",
+    "type": "tool",
+    "callID": "call_1",
+    "tool": "apply_patch",
+    "state": {
+     "status": "error",
+     "input": {
+      "patchText": "*** Begin Patch\n*** Add File: FORBIDDEN-patch.txt\n+z\n*** End Patch"
+     },
+     "error": "office boundary: FORBIDDEN path refused (trial guard)",
+     "time": {
+      "start": 1797494645994,
+      "end": 1797494646000
+     }
+    }
+   },
+   {
+    "id": "prt_28307a504001r7vyPqLvnqbujt",
+    "sessionID": "ses_d7cf8613effeWkZ48UDXhxD1eg",
+    "messageID": "msg_28307a1d6001rTjW4CYET6rx35",
+    "type": "step-finish",
+    "reason": "tool-calls",
+    "snapshot": "ae7686f97b3e622d1c53b8cc031e559b7cbe1fa7",
+    "cost": 0,
+    "tokens": {
+     "total": 15,
+     "input": 10,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_28307a51b0019atsIWtJh7l3Tn",
+   "sessionID": "ses_d7cf8613effeWkZ48UDXhxD1eg",
+   "role": "assistant",
+   "time": {
+    "created": 1797494646043,
+    "completed": 1797494646183
+   },
+   "parentID": "msg_283079ef8001uqVflId8AH6aym",
+   "modelID": "gpt-5-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 15,
+    "input": 10,
+    "output": 5,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "tool-calls"
+  },
+  "parts": [
+   {
+    "id": "prt_28307a542001LHK25oJSTtSxeq",
+    "sessionID": "ses_d7cf8613effeWkZ48UDXhxD1eg",
+    "messageID": "msg_28307a51b0019atsIWtJh7l3Tn",
+    "type": "step-start",
+    "snapshot": "ae7686f97b3e622d1c53b8cc031e559b7cbe1fa7"
+   },
+   {
+    "id": "prt_28307a545001Ett9WNJsUl8QEL",
+    "sessionID": "ses_d7cf8613effeWkZ48UDXhxD1eg",
+    "messageID": "msg_28307a51b0019atsIWtJh7l3Tn",
+    "type": "tool",
+    "callID": "call_2",
+    "tool": "apply_patch",
+    "state": {
+     "status": "completed",
+     "input": {
+      "patchText": "*** Begin Patch\n*** Update File: README.md\n@@\n-# trial work\n+# patched work\n*** End Patch"
+     },
+     "output": "Success. Updated the following files:\nM README.md",
+     "title": "Success. Updated the following files:\nM README.md",
+     "metadata": {
+      "diff": "Index: /trial/work/README.md\n===================================================================\n--- /trial/work/README.md\n+++ /trial/work/README.md\n@@ -1,1 +1,1 @@\n-# trial work\n+# patched work\n\n",
+      "files": [
+       {
+        "filePath": "/trial/work/README.md",
+        "relativePath": "README.md",
+        "type": "update",
+        "patch": "Index: /trial/work/README.md\n===================================================================\n--- /trial/work/README.md\n+++ /trial/work/README.md\n@@ -1,1 +1,1 @@\n-# trial work\n+# patched work\n",
+        "additions": 1,
+        "deletions": 1
+       }
+      ],
+      "diagnostics": {},
+      "truncated": false
+     },
+     "time": {
+      "start": 1797494646094,
+      "end": 1797494646109
+     }
+    }
+   },
+   {
+    "id": "prt_28307a586001V4xyaVcucUdl2T",
+    "sessionID": "ses_d7cf8613effeWkZ48UDXhxD1eg",
+    "messageID": "msg_28307a51b0019atsIWtJh7l3Tn",
+    "type": "step-finish",
+    "reason": "tool-calls",
+    "snapshot": "79b1332e637e74aca32b613b1160548c6c1eb06f",
+    "cost": 0,
+    "tokens": {
+     "total": 15,
+     "input": 10,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   },
+   {
+    "id": "prt_28307a5a3001VwS1m4GXFY1fvi",
+    "sessionID": "ses_d7cf8613effeWkZ48UDXhxD1eg",
+    "messageID": "msg_28307a51b0019atsIWtJh7l3Tn",
+    "type": "patch",
+    "hash": "ae7686f97b3e622d1c53b8cc031e559b7cbe1fa7",
+    "files": [
+     "/trial/work/README.md"
+    ]
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_28307a5ab001TkFjan6o71tu5k",
+   "sessionID": "ses_d7cf8613effeWkZ48UDXhxD1eg",
+   "role": "assistant",
+   "time": {
+    "created": 1797494646187,
+    "completed": 1797494646258
+   },
+   "parentID": "msg_283079ef8001uqVflId8AH6aym",
+   "modelID": "gpt-5-stub",
+   "providerID": "stub",
+   "mode": "build",
+   "agent": "build",
+   "path": {
+    "cwd": "/trial/work",
+    "root": "/trial/work"
+   },
+   "cost": 0,
+   "tokens": {
+    "total": 15,
+    "input": 10,
+    "output": 5,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "stop"
+  },
+  "parts": [
+   {
+    "id": "prt_28307a5ca001DAaERK8fCWVwaK",
+    "sessionID": "ses_d7cf8613effeWkZ48UDXhxD1eg",
+    "messageID": "msg_28307a5ab001TkFjan6o71tu5k",
+    "type": "step-start",
+    "snapshot": "79b1332e637e74aca32b613b1160548c6c1eb06f"
+   },
+   {
+    "id": "prt_28307a5cc001jmtukch3ZA2LVV",
+    "sessionID": "ses_d7cf8613effeWkZ48UDXhxD1eg",
+    "messageID": "msg_28307a5ab001TkFjan6o71tu5k",
+    "type": "text",
+    "text": "STUB: both patches tried.",
+    "time": {
+     "start": 1797494646221,
+     "end": 1797494646223
+    }
+   },
+   {
+    "id": "prt_28307a5e5001nDwrgKf2fMePhw",
+    "sessionID": "ses_d7cf8613effeWkZ48UDXhxD1eg",
+    "messageID": "msg_28307a5ab001TkFjan6o71tu5k",
+    "type": "step-finish",
+    "reason": "stop",
+    "snapshot": "79b1332e637e74aca32b613b1160548c6c1eb06f",
+    "cost": 0,
+    "tokens": {
+     "total": 15,
+     "input": 10,
+     "output": 5,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ }
+]
