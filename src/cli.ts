@@ -4,8 +4,8 @@ import { hasToken, loadToken } from "./token.ts";
 import { dropSecret, listSecrets, saveSecret } from "./secrets.ts";
 import fs from "node:fs";
 import path from "node:path";
-import { NO_END, Store } from "./store/store.ts";
-import { Engine } from "./engine/engine.ts";
+import { NO_END, Store, type PlanHold } from "./store/store.ts";
+import { ENGINE_FOLK, Engine } from "./engine/engine.ts";
 import { ClaudeRuntime } from "./runtime/claude.ts";
 import { CodexRuntime } from "./runtime/codex.ts";
 import { TerminalRuntime } from "./runtime/terminal.ts";
@@ -22,7 +22,7 @@ import { ownerSay, sendMessage } from "./engine/mail.ts";
 import { answerAsk, approveHire, declineHire, rosterLine } from "./engine/team.ts";
 import { addProject, isGit, projects, repoDir, retireWorkspace } from "./engine/projects.ts";
 import { answerPermission } from "./engine/permissions.ts";
-import type { RecordEvent } from "./types.ts";
+import type { Engine as EngineName, RecordEvent } from "./types.ts";
 
 const HELP = `office: run a lasting team of AI agents.
 
@@ -37,7 +37,7 @@ const HELP = `office: run a lasting team of AI agents.
   office allow PERM_ID [--always]           allow a tool call an employee is waiting on
   office deny PERM_ID ["reason"]            deny it
   office delete ID                          remove an employee for good (its branch is kept when it holds work)
-  office pause ["reason"] | office resume   stop handing out turns on the whole floor, and start again
+  office pause ["reason"] | office resume   stop handing out turns on the whole floor, and start again (resume also ends a hold at a plan's usage limit)
   office permissions [ask|auto|all]         how tool calls are checked: ask the owner, Claude Code's classifier, or no checks
   office secret list | set NAME ["what it is for"] | drop NAME   keys for the employees' work; set reads the value from its input, never from the command line
   office interrupt ID                       cut an employee's running turn
@@ -256,10 +256,16 @@ async function main() {
       store.setPause({ until: NO_END, reason: rest[0] || "paused by the owner", by: "owner" });
       store.log("floor-paused", { by: "owner" });
       return console.log("The floor is paused: running turns end, no new turn starts. `office resume` starts it again.");
-    case "resume":
+    case "resume": {
       store.setPause(null);
       store.log("floor-resumed", { by: "owner" });
+      // Resume starts everything, a plan held at its usage limit too; if it is still at its limit, the next turn holds it again.
+      for (const [eng, hold] of Object.entries(store.planHolds()) as [EngineName, PlanHold][]) {
+        store.setPlanHold(eng, null);
+        store.log("plan-resumed", { engine: eng, after: hold.reason, by: "owner" });
+      }
       return console.log("The floor runs again.");
+    }
     case "interrupt":
     case "compact":
     case "clear": {
@@ -302,6 +308,9 @@ async function main() {
       }
       const pause = store.pause();
       console.log(`Total est. $${total.toFixed(4)} (an estimate at API prices; a Claude plan is not billed per token; terminal employees report tokens only).${pause ? `\nThe floor is paused until ${pause.until}: ${pause.reason}.` : ""}`);
+      for (const [eng, hold] of Object.entries(store.planHolds()) as [EngineName, PlanHold][]) {
+        if (Date.parse(hold.until) > Date.now()) console.log(`${ENGINE_FOLK[eng]} wait until ${hold.until}: ${hold.reason}.`);
+      }
       return;
     }
     case "decline": {

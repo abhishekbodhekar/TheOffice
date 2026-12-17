@@ -36,9 +36,12 @@ second Linux machine at a different path, where the manager answered from its ol
   A terminal employee's question is shown in its terminal too. Answered there, the
   office's copy closes with it, and the employee's mail is no longer held. A yes closes it as
   soon as the call has run, a no at once.
-- Step 5, the guard: run slots, loop, error and spend rules, stalls, a pause at the
+- Step 5, the guard: run slots, loop, error and spend rules, stalls, a hold at a
   plan's usage limit, schedules, auto-compact, and the owner's interrupt, compact
-  and clear.
+  and clear. A usage limit holds only the employees on that plan (the Claude plan
+  or the ChatGPT plan that Codex employees share) until it resets; everyone else
+  works on. The front desk and Settings show the hold, with "Try now" to end it
+  early, and Resume ends every hold.
 - Step 6, the browser: login, the team tree, the whole conversation of any employee
   with file attach, the feed, what waits on the owner, employees (create, edit,
   pause, archive, delete), and settings (limits, schedules, projects, floor pause,

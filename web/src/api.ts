@@ -60,6 +60,8 @@ export interface Floor {
   waitingOnOwner: number;
   /** `by: "owner"` is a pause the owner set; it has no end until the owner resumes. */
   pause: { until: string; reason: string; by?: "owner" } | null;
+  /** Plans at their usage limit: only the employees on that plan wait; the others work on. */
+  limits?: { engine: "claude" | "codex"; plan: string; who: string; until: string; reason: string }[];
   tokenSet: boolean;
   /** Where the token comes from: saved in the browser, set on the server, or not there. */
   tokenSource: "saved" | "server" | "none";

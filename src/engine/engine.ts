@@ -2,9 +2,9 @@
 import { houseText } from "./rules.ts";
 import fs from "node:fs";
 import { newId, nowIso } from "../store/files.ts";
-import type { Store } from "../store/store.ts";
+import type { PlanHold, Store } from "../store/store.ts";
 import type { LooseEvent, Runtime, RuntimeEvent, SessionSpec, TurnOutcome } from "../runtime/types.ts";
-import type { Employee, Lock, RecordEvent } from "../types.ts";
+import type { Employee, Engine as EngineName, Lock, RecordEvent } from "../types.ts";
 import { realProcs, type Procs } from "./proc.ts";
 import { RECOVERY_TEXT, floorLines, floorPart, standingText, wakeBody, wakePrompt } from "./wake.ts";
 import { officeTools, sendMessage } from "./mail.ts";
@@ -25,6 +25,11 @@ const MAX_RESULT_CHARS = 20_000;
 const MAX_FAILURES = 5;
 /** A waiting item longer than this goes into the wake as its start and a file path. */
 const MAX_ITEM_CHARS = 16_000;
+
+/** Whose plan each engine's employees run on, as the owner knows it. */
+export const PLAN_NAME: Record<EngineName, string> = { claude: "the Claude plan", codex: "the ChatGPT plan" };
+/** The employees a plan's usage limit holds. */
+export const ENGINE_FOLK: Record<EngineName, string> = { claude: "Claude employees", codex: "Codex employees" };
 
 export interface EngineOptions {
   pollMs?: number;
@@ -139,6 +144,12 @@ export class Engine {
     return [...this.running.keys()];
   }
 
+  /** The usage limit holding this employee's plan, if one is reached and not yet reset. Each engine has one login, so one plan. */
+  planHold(emp: Employee, now = Date.now()): PlanHold | null {
+    const hold = this.store.planHolds()[emp.engine ?? "claude"];
+    return hold && Date.parse(hold.until) > now ? hold : null;
+  }
+
   /** Is a backup holding new turns? A hold left by a backup that was killed is removed, or no turn would ever start again. */
   private held(now: number): boolean {
     const file = this.store.p("hold.json");
@@ -176,8 +187,8 @@ export class Engine {
       if (st.lock) continue;
       let why = "";
       if (set.tempMaxTokens > 0 && this.budget.used(temp.id) >= set.tempMaxTokens) why = `it used more than its limit of ${set.tempMaxTokens} tokens`;
-      // Quiet time is not counted while the floor is paused or held, nor from before this server started.
-      else if (!store.pause() && !this.held(now) && !st.waitingOn && store.queue(temp.id).every((i) => i.quiet)
+      // Quiet time is not counted while the floor is paused or held, or its plan is at its limit, nor from before this server started.
+      else if (!store.pause() && !this.held(now) && !this.planHold(temp, now) && !st.waitingOn && store.queue(temp.id).every((i) => i.quiet)
         && now - Math.max(Date.parse(st.lastTurnAt ?? temp.createdAt), this.startedAt) >= set.tempIdleMs) {
         why = `it did nothing for ${Math.round(set.tempIdleMs / 60_000)} minutes without reporting done`;
       }
@@ -297,12 +308,22 @@ export class Engine {
       store.log("floor-resumed", { after: pause.reason });
     }
 
+    // A plan's usage limit holds only the employees on that plan, until its reset.
+    const holds = store.planHolds();
+    for (const [eng, hold] of Object.entries(holds) as [EngineName, PlanHold][]) {
+      if (Date.parse(hold.until) > now) continue;
+      store.setPlanHold(eng, null);
+      delete holds[eng];
+      store.log("plan-resumed", { engine: eng, after: hold.reason });
+    }
+
     const over = this.overBudget();
     const ready: { emp: Employee; mode: Mode; oldest: string; owner: boolean }[] = [];
     for (const emp of store.employees()) {
       if (emp.status !== "active" || this.running.has(emp.id)) continue;
       const st = store.state(emp.id);
       if (st.lock) continue; // never double run
+      if (holds[emp.engine ?? "claude"]) continue; // its plan is at its usage limit: its mail waits for the reset
       if (st.clearDue || st.compactDue) {
         ready.push({ emp, mode: st.clearDue ? "clear" : "compact", oldest: "", owner: true });
         continue;
@@ -334,7 +355,7 @@ export class Engine {
     if (now - this.beatCheckedAt >= 30_000) {
       this.beatCheckedAt = now;
       const fm = store.employees().find((e) => e.isFloorManager);
-      const text = fm ? heartbeatDue(store, fm, new Set(this.running.keys()), Date.parse(state.heartbeat ?? "") || 0, now) : null;
+      const text = fm && !this.planHold(fm, now) ? heartbeatDue(store, fm, new Set(this.running.keys()), Date.parse(state.heartbeat ?? "") || 0, now) : null;
       if (fm && text) {
         state.heartbeat = new Date(now).toISOString();
         changed = true;
@@ -370,7 +391,7 @@ export class Engine {
       if (this.running.size === 0) {
         const paused = this.store.pause();
         const waiting = !paused && this.store.employees().some((e) => {
-          if (e.status !== "active") return false;
+          if (e.status !== "active" || this.planHold(e)) return false;
           const st = this.store.state(e.id);
           if (st.compactDue || st.clearDue) return true;
           if (this.store.queue(e.id).every((i) => i.quiet)) return false;
@@ -755,13 +776,16 @@ export class Engine {
     }
 
     if (!(outcome.ok && !entry.cut) && (outcome.limited || limit)) {
-      // The Claude plan's usage limit. Nobody's fault: pause the floor, keep every queue, resume after the reset.
+      // The plan's usage limit. Nobody's fault: hold the employees on this plan, keep every queue, resume after the reset.
+      // Employees on another engine have another login and plan, so they carry on.
+      const eng = emp.engine ?? "claude";
       const resetsAt = (outcome.limited ?? limit)?.resetsAt ?? null;
       const until = new Date(resetsAt ? resetsAt + 30_000 : Date.now() + 15 * 60_000).toISOString();
-      rec({ ...stamp(), type: "turn_failed", error: `the Claude plan's usage limit was reached; the floor is paused until ${until}`, interrupted: true });
+      const reason = `${PLAN_NAME[eng]}'s usage limit was reached`;
+      rec({ ...stamp(), type: "turn_failed", error: `${reason}; ${ENGINE_FOLK[eng]} wait until ${until}`, interrupted: true });
       store.setState(id, { lock: null, lastTurnAt: nowIso(), redeliver: again });
-      if (store.pause()?.by !== "owner") store.setPause({ until, reason: "the Claude plan's usage limit was reached" }); // the owner's pause stands
-      store.log("floor-paused", { until, employee: id });
+      store.setPlanHold(eng, { until, reason, employee: id });
+      store.log("plan-limit-hold", { engine: eng, until, employee: id });
       return;
     }
 

@@ -12,7 +12,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { WebSocketServer, type WebSocket } from "ws";
 import { NO_END, type Store } from "../store/store.ts";
-import { runsAs, type Engine } from "../engine/engine.ts";
+import { ENGINE_FOLK, PLAN_NAME, runsAs, type Engine } from "../engine/engine.ts";
 import { readLines, newId, nowIso } from "../store/files.ts";
 import { Auth } from "./auth.ts";
 import { ownerSay, sendMessage } from "../engine/mail.ts";
@@ -26,7 +26,7 @@ import { askedBackup } from "../backup-asked.ts";
 import type { TerminalViews } from "../runtime/pty-view.ts";
 import { CodexLogin, codexLogout, codexModels, codexStatus } from "../runtime/codex-info.ts";
 import { codexBin, sandboxProblem } from "../runtime/codex-home.ts";
-import type { Attachment, Employee, OfficeSettings, RecordEvent, Schedule } from "../types.ts";
+import type { Attachment, Employee, Engine as EngineName, OfficeSettings, RecordEvent, Schedule } from "../types.ts";
 
 const COOKIE = "office_session";
 const TYPES: Record<string, string> = {
@@ -319,6 +319,21 @@ export class WebServer {
     return this.store.employee(id) ?? (() => { throw new HttpError(404, `no such employee: ${id}`); })();
   }
 
+  /** The plans at their usage limit, for the owner: which plan, whose turns wait, and until when. */
+  private limits() {
+    const now = Date.now();
+    return (Object.entries(this.store.planHolds()) as [EngineName, { until: string; reason: string }][])
+      .filter(([, h]) => Date.parse(h.until) > now)
+      .map(([engine, h]) => ({ engine, plan: PLAN_NAME[engine], who: ENGINE_FOLK[engine], until: h.until, reason: h.reason }));
+  }
+
+  private lift(eng: EngineName): void {
+    const hold = this.store.planHolds()[eng];
+    if (!hold) return;
+    this.store.setPlanHold(eng, null);
+    this.store.log("plan-resumed", { engine: eng, after: hold.reason, by: "owner" });
+  }
+
   private view(e: Employee) {
     const st = this.store.state(e.id);
     const window = /\[1m\]/i.test(e.model) ? 1_000_000 : 200_000;
@@ -397,6 +412,7 @@ export class WebServer {
         archived: store.employees().filter((e) => e.status === "archived").map((e) => this.view(e)),
         waitingOnOwner: asks.hires.length + asks.asks.length + asks.permissions.length + asks.unreadMail,
         pause: store.pause(),
+        limits: this.limits(),
         tokenSet: hasToken(),
         tokenSource: tokenSource(store),
         budget: { used: engine.tokensUsed(), limit: store.settings().budgetOfficeTokens },
@@ -537,12 +553,21 @@ export class WebServer {
       const cut = body.cut ? engine.runningIds().filter((id) => engine.interrupt(id)) : [];
       return { pause: store.pause(), cut };
     });
+    // Resume starts everything: the floor, and every plan held at its usage limit.
     R("POST", "/api/floor/resume", () => {
       const was = store.pause();
       store.setPause(null);
       if (was) store.log("floor-resumed", { after: was.reason, by: "owner" });
+      for (const eng of Object.keys(store.planHolds()) as EngineName[]) this.lift(eng);
       engine.tick();
-      return { pause: null };
+      return { pause: null, limits: this.limits() };
+    });
+    // Ends one plan's hold before its reset ("Try now"). If the plan is still at its limit, the next turn holds it again.
+    R("POST", "/api/floor/lift", ({ body }) => {
+      const eng = body.engine === "codex" ? "codex" : body.engine === "claude" ? "claude" : bad("engine is claude or codex");
+      this.lift(eng);
+      engine.tick();
+      return { limits: this.limits() };
     });
 
     // Backups: make one now, list them, download one.

@@ -4,7 +4,7 @@ import path from "node:path";
 import { appendLine, newId, nowIso, readJson, readLines, writeAtomic, writeJson } from "./files.ts";
 import { STANDUP_TEXT } from "../engine/heartbeat.ts";
 import type {
-  AskRequest, Attachment, Control, Schedule, Employee, EmployeeState, HireRequest, Message, PermissionRequest, Task, OfficeSettings, QueueItem, RecordEvent, WakeSource,
+  AskRequest, Attachment, Control, Engine, Schedule, Employee, EmployeeState, HireRequest, Message, PermissionRequest, Task, OfficeSettings, QueueItem, RecordEvent, WakeSource,
 } from "../types.ts";
 
 export const FORMAT_VERSION = 1;
@@ -65,6 +65,8 @@ const KINDS: Record<string, string> = {
 };
 
 export interface FloorPause { until: string; reason: string; by?: "owner" }
+/** One plan's usage limit: the employees on that engine's login start no turn before `until`. */
+export interface PlanHold { until: string; reason: string; employee: string }
 /** The `until` of a pause that only the owner ends. */
 export const NO_END = "9999-12-31T00:00:00.000Z";
 
@@ -385,7 +387,7 @@ export class Store {
   }
 
   // ---- floor pause, schedules, owner commands ----
-  /** No turn starts before `until`. Set when the Claude plan's usage limit is reached, or by the owner (`by: "owner"`, no end). */
+  /** No turn starts before `until`. Set by the owner (`by: "owner"`, no end); an office before 17 Dec also set it at a plan's usage limit. */
   pause(): FloorPause | null {
     return readJson<FloorPause | null>(this.p("pause.json"), null);
   }
@@ -393,6 +395,19 @@ export class Store {
   setPause(p: FloorPause | null): void {
     if (p) writeJson(this.p("pause.json"), p);
     else fs.rmSync(this.p("pause.json"), { force: true });
+  }
+
+  /** The plans whose usage limit was reached, by engine: each engine's employees share one login, so one plan. */
+  planHolds(): Partial<Record<Engine, PlanHold>> {
+    return readJson<Partial<Record<Engine, PlanHold>>>(this.p("plan-holds.json"), {});
+  }
+
+  setPlanHold(engine: Engine, hold: PlanHold | null): void {
+    const all = this.planHolds();
+    if (hold) all[engine] = hold;
+    else delete all[engine];
+    if (Object.keys(all).length) writeJson(this.p("plan-holds.json"), all);
+    else fs.rmSync(this.p("plan-holds.json"), { force: true });
   }
 
   /** The time up to which the owner has seen the mail sent to them. */

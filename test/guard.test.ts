@@ -126,29 +126,87 @@ test("a turn that goes silent is cut and its manager told, but waiting on the ow
   assert.match(promptsOf(rt, stanley.id).join("\n"), /Pam stalled/);
 });
 
-test("the plan's usage limit pauses the floor, keeps the queues, and work resumes after the reset", async () => {
+test("the Claude plan's usage limit holds only Claude employees, keeps their queues, and their work resumes after the reset", async () => {
   const { store, stanley, pam } = office();
+  const dwight = store.addEmployee({ name: "Dwight", role: "Builder", reportsTo: stanley.id, engine: "codex" });
   let limited = true;
-  const rt = new FakeRuntime(async () => {
-    if (!limited) return;
+  const rt = new FakeRuntime(async (req) => {
+    if (!limited || req.employeeId !== pam.id) return;
     limited = false;
-    return { ok: false, error: "rate_limit", limited: { resetsAt: Date.now() - 29_800 } }; // the pause ends about 200 ms from now
+    return { ok: false, error: "rate_limit", limited: { resetsAt: Date.now() - 29_000 } }; // the hold ends about a second from now
   });
   const engine = new Engine(store, rt, { procs: noProcs });
+  store.enqueue(stanley.id, { source: "schedule", from: "x", text: "zero" }); // gives Stanley a session, so a compact would run
+  await engine.settle();
   store.enqueue(pam.id, { source: "schedule", from: "x", text: "one" });
   await engine.settle();
-  assert.ok(store.pause());
-  store.enqueue(stanley.id, { source: "schedule", from: "x", text: "two" });
-  engine.tick();
-  await sleep(50);
-  assert.equal(rt.calls.length, 1, "nobody starts while the floor is paused");
+  assert.equal(store.pause(), null, "a plan's limit does not pause the floor");
+  assert.ok(store.planHolds().claude, "the Claude plan is held");
+  assert.equal(store.planHolds().codex, undefined);
   assert.equal(store.state(pam.id).failures, 0, "a limit is nobody's failure");
   assert.equal(store.queue(pam.id).length, 1);
-  await sleep(300);
+
+  store.enqueue(stanley.id, { source: "schedule", from: "x", text: "two" });
+  store.enqueue(dwight.id, { source: "schedule", from: "x", text: "three" });
+  store.setState(stanley.id, { compactDue: true });
   await engine.settle();
-  assert.equal(store.pause(), null);
+  assert.equal(promptsOf(rt, dwight.id).length, 1, "a Codex employee works on through a Claude limit");
+  assert.equal(promptsOf(rt, stanley.id).length, 1, "a Claude employee waits, even for a compact");
   assert.equal(rt.calls.length, 3);
+
+  await sleep(1100);
+  await engine.settle();
+  assert.deepEqual(store.planHolds(), {}, "the hold ends at the reset");
+  assert.ok(promptsOf(rt, stanley.id).length >= 2);
   assert.match(promptsOf(rt, pam.id)[1]!, /Repeated: a turn that did not finish/);
+  assert.equal(store.queue(pam.id).length, 0);
+});
+
+test("the ChatGPT plan's usage limit holds only Codex employees: Claude employees' mail runs meanwhile", async () => {
+  const { store, stanley, pam } = office();
+  const suraj = store.addEmployee({ name: "Suraj", role: "Builder", reportsTo: stanley.id, engine: "codex" });
+  const amol = store.addEmployee({ name: "Amol", role: "Builder", reportsTo: stanley.id, engine: "codex" });
+  let limited = true;
+  const rt = new FakeRuntime(async (req) => {
+    if (!limited || req.employeeId !== suraj.id) return;
+    limited = false;
+    return { ok: false, error: "usageLimitExceeded", limited: { resetsAt: Date.now() - 29_000 } };
+  });
+  const engine = new Engine(store, rt, { procs: noProcs });
+  store.enqueue(suraj.id, { source: "schedule", from: "x", text: "one" });
+  await engine.settle();
+  assert.equal(store.pause(), null, "a Codex limit does not pause the floor");
+  const hold = store.planHolds().codex;
+  assert.ok(hold);
+  assert.match(hold.reason, /ChatGPT plan/);
+  assert.equal(store.planHolds().claude, undefined);
+
+  store.enqueue(amol.id, { source: "schedule", from: "x", text: "two" });
+  ownerSay(store, pam.id, "A job for Pam.");
+  store.enqueue(stanley.id, { source: "schedule", from: "x", text: "three" });
+  await engine.settle();
+  assert.equal(promptsOf(rt, pam.id).length, 1, "a Claude employee's mail runs during a Codex limit");
+  assert.equal(promptsOf(rt, stanley.id).length, 1);
+  assert.equal(promptsOf(rt, amol.id).length, 0, "every Codex employee waits, not only the one that hit the limit");
+  assert.equal(store.queue(amol.id).length, 1);
+
+  await sleep(1100);
+  await engine.settle();
+  assert.deepEqual(store.planHolds(), {});
+  assert.equal(promptsOf(rt, amol.id).length, 1);
+  assert.match(promptsOf(rt, suraj.id)[1]!, /Repeated: a turn that did not finish/);
+});
+
+test("a temp on a held plan is not retired for idling", () => {
+  const { store, stanley } = office({ tempIdleMs: 1 });
+  const temp = store.addEmployee({ name: "Tem", role: "Temp", reportsTo: stanley.id, kind: "temp", engine: "codex" });
+  const engine = new Engine(store, new FakeRuntime(), { procs: noProcs });
+  store.setPlanHold("codex", { until: new Date(Date.now() + 60_000).toISOString(), reason: "test", employee: temp.id });
+  engine.housekeeping(Date.now() + 10_000);
+  assert.equal(store.employee(temp.id)?.status, "active", "quiet time on a held plan is not idling");
+  store.setPlanHold("codex", null);
+  engine.housekeeping(Date.now() + 10_000);
+  assert.notEqual(store.employee(temp.id)?.status, "active");
 });
 
 test("a schedule wakes an employee again and again, without piling up", async () => {

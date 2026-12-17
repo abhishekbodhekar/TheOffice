@@ -265,6 +265,17 @@ export function App() {
           >Resume now</button>
         </div>
       )}
+      {floor?.limits?.map((l) => (
+        <div key={l.engine} className="banner warn" role="status">
+          {l.who} wait until {when(l.until)}: {l.reason}. Their mail is kept; everyone else works on.
+          {" "}
+          <button
+            onClick={() => {
+              api.post("/api/floor/lift", { engine: l.engine }).then(refresh, (e) => setActionError(`Could not end the hold: ${errorText(e)}`));
+            }}
+          >Try now</button>
+        </div>
+      ))}
       {floor && !floor.tokenSet && employees.length > 0 && employees.every((e) => e.turns === 0) && (
         <div className="banner" role="status">
           First time here? Open <a href={chatHash(employees.find((e) => e.isFloorManager)?.id ?? employees[0]!.id)}>Michael</a>, switch to Terminal and run <code>/login</code> once. Every terminal employee then works on your Claude plan.

@@ -415,7 +415,13 @@ function FloorSwitch({ floor, refresh }: { floor: Floor; refresh: () => Promise<
       {floor.pause
         ? <p><span className="dot paused" aria-hidden="true" /> The floor is paused{floor.pause.by === "owner" ? " by you" : ` until ${when(floor.pause.until)}`}: {floor.pause.reason}.</p>
         : <p><span className="dot idle" aria-hidden="true" /> The floor is running. {floor.running.length} turn{floor.running.length === 1 ? "" : "s"} in progress.</p>}
-      <p className="muted small">While the floor is paused no employee starts a turn. Mail and your messages wait and are delivered when you resume.</p>
+      {floor.limits?.map((l) => (
+        <p key={l.engine}>
+          <span className="dot paused" aria-hidden="true" /> {l.who} wait until {when(l.until)}: {l.reason}.{" "}
+          <button disabled={busy} onClick={() => void act("/api/floor/lift", { engine: l.engine })}>Try now</button>
+        </p>
+      ))}
+      <p className="muted small">While the floor is paused no employee starts a turn. Mail and your messages wait and are delivered when you resume. When a plan reaches its usage limit, only the employees on that plan wait, until the limit resets; Resume ends that wait too.</p>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="form-actions">
         {floor.pause
