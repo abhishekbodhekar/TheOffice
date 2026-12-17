@@ -2,7 +2,7 @@
 // The form is also used by the Asks page to approve a hire request.
 import { useEffect, useState } from "react";
 import { ModelPicker } from "./ModelPicker.tsx";
-import { api, errorText, when, type CodexModel, type CodexStatus, type EmployeeView, type Floor } from "./api.ts";
+import { api, errorText, when, type CodexModel, type CodexStatus, type EmployeeView, type Floor, type OpenCodeStatus } from "./api.ts";
 import { chatHash, go } from "./App.tsx";
 import { StateDot } from "./Tree.tsx";
 
@@ -15,7 +15,7 @@ export interface EmployeeValues {
   project: string;
   isFloorManager: boolean;
   /** Set at hire, never changed after. */
-  engine: "claude" | "codex";
+  engine: "claude" | "codex" | "opencode";
   runtime: "sdk" | "terminal";
   /** "" is the office setting. */
   permissions: "" | "ask" | "auto" | "all";
@@ -31,12 +31,17 @@ function PermissionsPicker({ value, onChange, engine = "claude" }: { value: Empl
       <select value={value} onChange={(e) => onChange(e.target.value as EmployeeValues["permissions"])}>
         <option value="">Same as the office setting</option>
         <option value="ask">Ask: risky tool calls become a question to you</option>
-        <option value="auto">{engine === "codex" ? "Auto: commands run in Codex's sandbox; a step outside it is a question to you" : "Auto: Claude Code's own checker decides"}</option>
+        <option value="auto">{engine === "codex" ? "Auto: commands run in Codex's sandbox; a step outside it is a question to you"
+          : engine === "opencode" ? "Auto: everything runs, except leaving the working copy, which is a question to you"
+          : "Auto: Claude Code's own checker decides"}</option>
         <option value="all">All: no checks</option>
       </select>
     </label>
   );
 }
+
+const ENGINE_NAME: Record<EmployeeValues["engine"], string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode" };
+const engineOf = (v: string | undefined): EmployeeValues["engine"] => (v === "codex" || v === "opencode" ? v : "claude");
 
 export const EMPTY_EMPLOYEE: EmployeeValues = {
   name: "", role: "", instructions: "", model: "", reportsTo: "owner", project: "", isFloorManager: false, engine: "claude", runtime: "terminal", permissions: "", tokensPerDay: "", status: "active",
@@ -71,6 +76,20 @@ export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, 
   const codexDefault = codexModels?.find((m) => m.isDefault);
   const codexNotReady = codexState && (!codexState.installed ? "Codex is not installed on the server's machine."
     : !codexState.loggedIn ? "The office is not logged in to Codex yet." : codexState.sandbox);
+  // OpenCode's state and models (its connected providers'), asked only when the form is about OpenCode.
+  const opencode = v.engine === "opencode";
+  const claude = v.engine === "claude";
+  const [ocState, setOcState] = useState<OpenCodeStatus | null>(null);
+  useEffect(() => {
+    if (!opencode || ocState) return;
+    api.get<OpenCodeStatus>("/api/opencode").then(setOcState).catch(() => {});
+  }, [opencode, ocState]);
+  const ocNotReady = ocState && (!ocState.installed ? "OpenCode is not installed on the server's machine."
+    : ocState.problem ? ocState.problem : !ocState.defaultModel ? "The office is not logged in to OpenCode yet." : null);
+  // With no login OpenCode still offers its own free models: usable, but said.
+  const ocFreeOnly = !!ocState && !ocNotReady && !ocState.loggedIn;
+  const ocMany = (ocState?.providers.length ?? 0) > 1;
+  const ocChoices = (ocState?.providers ?? []).flatMap((p) => p.models.map((m) => ({ value: m.model, label: ocMany ? `${p.name}${p.free ? " (free)" : ""}: ${m.name}` : m.name })));
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -143,13 +162,16 @@ export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, 
         <label>
           Engine
           {mode === "create" ? (
-            <select value={v.engine} onChange={(e) => setV((old) => ({ ...old, engine: e.target.value === "codex" ? "codex" : "claude", model: "", runtime: e.target.value === "codex" ? "sdk" : "terminal" }))}>
+            <select value={v.engine} onChange={(e) => { const engine = engineOf(e.target.value); setV((old) => ({ ...old, engine, model: "", runtime: engine === "claude" ? "terminal" : "sdk" })); }}>
               <option value="claude">Claude</option>
               <option value="codex">Codex (OpenAI)</option>
+              <option value="opencode">OpenCode</option>
             </select>
-          ) : <input value={codex ? "Codex" : "Claude"} readOnly disabled />}
-          <span className="help">{mode === "create" ? "Chosen now for good: a conversation cannot move between Claude and Codex." : "Set at hire; it cannot be changed."}{codex ? " Codex runs on the office's ChatGPT login." : ""}</span>
+          ) : <input value={ENGINE_NAME[v.engine]} readOnly disabled />}
+          <span className="help">{mode === "create" ? "Chosen now for good: a conversation cannot move to another engine." : "Set at hire; it cannot be changed."}{codex ? " Codex runs on the office's ChatGPT login." : opencode ? " OpenCode runs on the office's OpenCode login." : ""}</span>
           {codex && codexNotReady && <span className="error">{codexNotReady} See <a href="#/settings">Settings</a>, Codex.</span>}
+          {opencode && ocNotReady && <span className="error">{ocNotReady} See <a href="#/settings">Settings</a>, OpenCode.</span>}
+          {opencode && ocFreeOnly && <span className="help">The office has no OpenCode login: only OpenCode's free models are offered. See <a href="#/settings">Settings</a>, OpenCode.</span>}
         </label>
         <label>
           Model
@@ -162,14 +184,23 @@ export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, 
               defaultLabel={codexDefault ? `Codex's default (${codexDefault.name})` : "Codex's default"}
               choices={(codexModels ?? []).map((m) => ({ value: m.model, label: m.name }))}
             />
+          ) : opencode ? (
+            <ModelPicker
+              key={ocState ? "opencode" : "opencode-loading"}
+              value={v.model}
+              onChange={(m) => set("model", m)}
+              allowDefault
+              defaultLabel={ocState?.defaultModel ? `OpenCode's default (${ocState.defaultModel})` : "OpenCode's default"}
+              choices={ocChoices}
+            />
           ) : <ModelPicker key="claude" value={v.model} onChange={(m) => set("model", m)} allowDefault={mode !== "edit"} />}
         </label>
         <label>
           Runs as
-          {codex ? (
+          {!claude ? (
             <select value={v.runtime} onChange={(e) => set("runtime", e.target.value === "terminal" ? "terminal" : "sdk")}>
               <option value="sdk">In the background</option>
-              <option value="terminal">Terminal (Codex's terminal app, which you can watch and type into)</option>
+              <option value="terminal">Terminal ({ENGINE_NAME[v.engine]}'s terminal app, which you can watch and type into)</option>
             </select>
           ) : (
             <select value={v.runtime} onChange={(e) => set("runtime", e.target.value === "terminal" ? "terminal" : "sdk")}>
@@ -177,7 +208,7 @@ export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, 
               <option value="sdk">SDK (in the background; needs the Claude token)</option>
             </select>
           )}
-          {!codex && v.runtime === "sdk" && !floor.tokenSet && <span className="error">SDK needs the Claude token, and none is set. <a href="#/settings">Save one in Settings</a>, or choose Terminal.</span>}
+          {claude && v.runtime === "sdk" && !floor.tokenSet && <span className="error">SDK needs the Claude token, and none is set. <a href="#/settings">Save one in Settings</a>, or choose Terminal.</span>}
         </label>
           <PermissionsPicker value={v.permissions} onChange={(p) => set("permissions", p)} engine={v.engine} />
           <label>
@@ -230,7 +261,7 @@ export function EmployeeForm({ mode, initial, selfId, floor, saveLabel, onSave, 
 function valuesOf(e: EmployeeView): EmployeeValues {
   return {
     name: e.name, role: e.role, instructions: e.instructions, model: e.model, reportsTo: e.reportsTo,
-    project: e.project ?? "", isFloorManager: e.isFloorManager, engine: e.engine === "codex" ? "codex" : "claude", runtime: e.runtime ?? "sdk", permissions: e.permissions ?? "", tokensPerDay: e.tokensPerDay == null ? "" : String(e.tokensPerDay), status: e.status,
+    project: e.project ?? "", isFloorManager: e.isFloorManager, engine: engineOf(e.engine), runtime: e.runtime ?? "sdk", permissions: e.permissions ?? "", tokensPerDay: e.tokensPerDay == null ? "" : String(e.tokensPerDay), status: e.status,
   };
 }
 
@@ -257,7 +288,7 @@ export function EmployeesPage({ floor, editing, refresh }: {
           onSave={async (v) => {
             const made = await api.post<EmployeeView>("/api/employees", {
               name: v.name, role: v.role, instructions: v.instructions, model: v.model.trim(), reportsTo: v.reportsTo,
-              project: v.project || null, runtime: v.runtime, ...(v.engine === "codex" ? { engine: "codex" } : {}), permissions: v.permissions || undefined, ...(v.tokensPerDay.trim() ? { tokensPerDay: Number(v.tokensPerDay) } : {}),
+              project: v.project || null, runtime: v.runtime, ...(v.engine !== "claude" ? { engine: v.engine } : {}), permissions: v.permissions || undefined, ...(v.tokensPerDay.trim() ? { tokensPerDay: Number(v.tokensPerDay) } : {}),
             });
             await refresh();
             go(chatHash(made.id));
@@ -295,8 +326,8 @@ export function EmployeesPage({ floor, editing, refresh }: {
             if (v.name.trim() !== before.name) change.name = v.name.trim();
             if (v.role.trim() !== before.role) change.role = v.role.trim();
             if (v.instructions !== before.instructions) change.instructions = v.instructions;
-            // A Codex employee may go back to Codex's default (no model).
-            if ((v.model.trim() || v.engine === "codex") && v.model.trim() !== before.model) change.model = v.model.trim();
+            // A Codex or OpenCode employee may go back to its engine's default (no model).
+            if ((v.model.trim() || v.engine !== "claude") && v.model.trim() !== before.model) change.model = v.model.trim();
             if (v.reportsTo !== before.reportsTo) change.reportsTo = v.reportsTo;
             if (v.project !== before.project) change.project = v.project || null;
             if (v.status !== before.status) change.status = v.status;
@@ -360,13 +391,13 @@ export function EmployeesPage({ floor, editing, refresh }: {
                     <a href={chatHash(e.id)}>{e.name}</a>
                     {e.isFloorManager && <span className="tag">manager</span>}
                     {e.kind === "temp" && <span className="tag">temp</span>}
-                    {e.engine === "codex" && <span className="tag">codex</span>}{e.runtime === "terminal" && <span className="tag">terminal</span>}
+                    {e.engine && e.engine !== "claude" && <span className="tag">{e.engine}</span>}{e.runtime === "terminal" && <span className="tag">terminal</span>}
                     {e.permissions && <span className="tag">{e.permissions}</span>}
                   </td>
                   <td>{e.role}</td>
                   <td className="nowrap"><StateDot live={e.live} /> {e.live}</td>
                   <td>{nameOf(e.reportsTo)}</td>
-                  <td>{e.model || (e.engine === "codex" ? "Codex's default" : "")}</td>
+                  <td>{e.model || (e.engine === "codex" ? "Codex's default" : e.engine === "opencode" ? "OpenCode's default" : "")}</td>
                   <td>{e.project ?? <span className="muted">none</span>}</td>
                   <td className="num">{e.turns}</td>
                   <td className="nowrap">{e.lastTurnAt ? when(e.lastTurnAt) : <span className="muted">never</span>}</td>
