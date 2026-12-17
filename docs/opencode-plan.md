@@ -270,9 +270,10 @@ first, and the free one only when there is no login; Settings says which it is.)
   (ChatGPT headless) is shown with its link, as the Codex login is. An API-key provider takes the key into
   `auth.json` through `PUT /auth/:id`. The key is never shown again and never written anywhere else.
 - **Disconnect** removes it.
-- *(Step 8, 17 Dec: Connect and Disconnect are not built. The owner said the office need not care about the
-  subscription or the model and should use the OpenCode installed on the server; the owner logs in on the server's
-  command line, and Settings shows the exact commands. Proposed to Michael, m-mxrinpylbf52e0.)*
+- *(Step 8, 17 Dec: Connect and Disconnect were left out at first, on the owner's earlier word. Step 8b, the same
+  day, at the owner's ask ("configure the opencode with UI in settings… like codex"): a login by API key and a log
+  out per provider, through a short-lived server (`PUT`/`DELETE /auth/:id`). OAuth and device sign-ins (ChatGPT,
+  GitHub Copilot) stay on the command line.)*
 
 **Transcript and backups**:
 - The record view reads a conversation with `GET /session/:id/message`, or `opencode export <session>` when the
@@ -581,6 +582,13 @@ Each step is its own commit on my branch, reviewed by Michael before the next. T
      model must be provider/model (else 400), since anything else would quietly run on the default. The list tags
      OpenCode employees and shows "OpenCode's default".
    - **The Terminal tab scrolls** OpenCode's app: wheel and finger drag reach it as wheel reports (see step 7).
+   - **Step 8b, the login from Settings** (owner's ask, 17 Dec): the provider list is OpenCode's own (`GET /provider`,
+     324 on 1.19.6, OpenCode Go first) with its sign-in methods (`GET /provider/auth`: only 10 have any; GitHub
+     Copilot has no key login). A key goes through a short-lived server into OpenCode's `auth.json` (`PUT /auth/:id`,
+     which takes any id, so the office checks it against the list); `DELETE /auth/:id` logs out. A running server keeps
+     the login it started with, so kept terminal servers start again when idle (a login count in their launch key).
+     Seen on the real 1.19.6 with a fake key: Go logged in (34 models, default `opencode-go/gpt-5.6-luna`), the key only
+     in `auth.json` (0600), never in an answer; logged out, gone.
    - **Checked**: tests through the web server with the stand-in; a browser against a stand-in API (Settings in four
      states, hire, edit, the list, phone width); the real 1.19.6 in a pty (wheel, older wheel reports, PageUp); the
      Terminal tab in a browser given the real app's screen copy (wheel up and down, finger drag).

@@ -10,18 +10,20 @@ tried: `docs/opencode-plan.md` and `docs/opencode-trial.md`.
 1. Install OpenCode on the server's machine, at the version the office was tried with:
    `npm i -g opencode-ai@1.19.6`. The office starts no other version; Settings, OpenCode, says which one is
    installed. Optional: `sudo apt install ripgrep`, or OpenCode downloads its own copy on first use.
-2. Log the office in on the server's command line. Settings, OpenCode, shows these commands with the office's
-   paths filled in:
+2. Log the office in: Settings, OpenCode. Pick the provider (OpenCode Go is first), paste its API key and press
+   **Log in**. Each logged-in provider has a **Log out** button.
+   - **Where the key goes.** OpenCode's own login file in the office's OpenCode folder, `opencode-home` in the data
+     folder, apart from your personal `~/.local/share/opencode`. The office passes the key straight to OpenCode: it
+     is never shown again, logged or put in a backup.
+   - **Employees pick it up.** Background turns start a fresh OpenCode each time. An employee running as a terminal
+     has its OpenCode started again once it is idle.
+   - **Sign-ins that are not a key** (ChatGPT, GitHub Copilot) are on the server's command line. Settings shows these
+     commands with the office's paths filled in:
 
-   ```
-   XDG_DATA_HOME=<data folder>/opencode-home/data opencode auth login
-   XDG_DATA_HOME=<data folder>/opencode-home/data opencode auth logout
-   ```
-
-   OpenCode asks which provider (OpenCode Go or Zen, OpenRouter, an API key…) and then the key or sign-in.
-   - **Where the login lives.** It is kept in the office's own OpenCode folder, `opencode-home` in the data folder,
-     apart from your personal `~/.local/share/opencode`.
-   - **The office never handles the key.** The pages only show which providers are connected and their models.
+     ```
+     XDG_DATA_HOME=<data folder>/opencode-home/data opencode auth login
+     XDG_DATA_HOME=<data folder>/opencode-home/data opencode auth logout
+     ```
    - **Without a login,** OpenCode still offers its own free models. Settings says so ("no OpenCode login").
 3. Hire. On the Team page, choose New employee, then the engine OpenCode.
    - **The model list** is the login's providers' models, written `provider/model`. Leave it at OpenCode's default
