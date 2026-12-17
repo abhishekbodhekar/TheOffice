@@ -15,7 +15,8 @@ import type { LooseEvent, SessionSpec, TurnRequest } from "../src/runtime/types.
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), "fake-codex.mjs");
 fs.chmodSync(FAKE, 0o755);
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "office-typed-"));
+// Short: the stand-in's sockets live under it, and a socket's path may not pass 107 characters (scripts/test.mjs).
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "y"));
 process.env.TMPDIR = TMP;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const runtimes: CodexRuntime[] = [];

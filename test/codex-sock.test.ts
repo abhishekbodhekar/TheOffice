@@ -18,7 +18,8 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const mode = (p: string) => fs.lstatSync(p).mode & 0o777;
 
 function place() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "office-sock-"));
+  // Short: the stand-in's sockets live under it, and a socket's path may not pass 107 characters (scripts/test.mjs).
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "s"));
   const home = path.join(root, "codex-home");
   fs.mkdirSync(home, { mode: 0o700 });
   makeRunDir(home);

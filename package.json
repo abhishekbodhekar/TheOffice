@@ -11,7 +11,7 @@
     "office": "bin/office"
   },
   "scripts": {
-    "test": "node --test --test-force-exit --test-timeout=30000 test/*.test.ts",
+    "test": "node scripts/test.mjs",
     "typecheck": "tsc --noEmit",
     "build:web": "npm --prefix web install --no-audit --no-fund && npm --prefix web run build",
     "office": "node src/cli.ts"

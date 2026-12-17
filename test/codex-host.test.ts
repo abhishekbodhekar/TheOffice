@@ -20,7 +20,8 @@ import type { LooseEvent, RuntimeEvent, SessionSpec, TurnRequest } from "../src/
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), "fake-codex.mjs");
 fs.chmodSync(FAKE, 0o755);
 // The fake makes its socket folder in the temp folder, as Codex does in /tmp: here one of the test's own.
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "office-host-"));
+// Short: the stand-in's sockets live under it, and a socket's path may not pass 107 characters (scripts/test.mjs).
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "h"));
 process.env.TMPDIR = TMP;
 const uid = process.getuid!();
 const DAEMON = path.join(TMP, `codex-daemon-${uid}`);
