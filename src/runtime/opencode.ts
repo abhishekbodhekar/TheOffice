@@ -3,15 +3,29 @@
 // in the employee's database); the prompt goes in with an id the office chose and the model; the server's event
 // stream becomes the office's record, tokens and cost. Shapes are the real 1.19.6's (docs/opencode-trial.md and
 // the recordings in test/fixtures/opencode/).
-// Not yet here: the boundary plugin (step 4) and the permission levels (step 5). Until they exist the running
-// office is given no OpenCode runtime (src/cli.ts), so no OpenCode turn runs unguarded; this runs under tests only.
+// The boundary (step 4): the office's guard (opencode-guard.mjs), loaded by every server, sends each tool call to
+// this runtime's bridge before it runs; the office judges it as the employee whose server it is, with the same
+// boundary as for Claude and Codex, and the call runs only on its yes. No turn goes to a server whose guard has not
+// said hello.
+// Not yet here: the permission levels (step 5). Until they exist the running office is given no OpenCode runtime
+// (src/cli.ts), so no OpenCode turn runs with OpenCode's own permissions; this runs under tests only.
 import crypto from "node:crypto";
-import { authHeader, OpenCodeServers, type OpenCodeServer } from "./opencode-server.ts";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import path from "node:path";
+import { patchFiles } from "./codex.ts";
+import { authHeader, bodyText, ocRequest, OpenCodeServers, type OpenCodeServer } from "./opencode-server.ts";
 import { opencodeHomeOf, opencodeModel } from "./opencode-home.ts";
 import type { LooseEvent, Runtime, RuntimeEvent, TurnOutcome, TurnRequest } from "./types.ts";
 
 /** How long a cut turn may go on after OpenCode was asked to stop it, before its server is stopped. */
 const CUT_GRACE_MS = 5_000;
+/** How long a turn waits, once its session is asked for, for the guard of its server to say hello. */
+const HELLO_MS = 10_000;
+
+/** A turn whose server's guard never said hello is not sent. */
+export const NO_GUARD =
+  "The office's guard did not load in OpenCode, so no turn was sent (opencode-home/config/opencode/plugins/office-guard.js).";
 
 /** Until the office's permission levels exist (step 5), every question OpenCode asks is declined with this. */
 export const NOT_YET =
@@ -39,6 +53,60 @@ const TOOL_NAMES: Record<string, string> = {
   webfetch: "WebFetch", websearch: "WebSearch", todowrite: "TodoWrite", todoread: "TodoRead", task: "Task", skill: "Skill",
 };
 export const toolName = (tool: string): string => TOOL_NAMES[tool] ?? (tool.startsWith("office_") ? `mcp__office__${tool.slice(7)}` : tool);
+
+/** A name as OpenCode writes it into an MCP tool's name: anything but letters, digits, _ and - made _. */
+const mcpSafe = (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, "_");
+
+/**
+ * One OpenCode tool call as the office's boundary judges it (boundary.ts knows Claude's tool names and input
+ * shapes). A patch is judged as a write to each file it names, from the working copy; a shell command given a folder
+ * to run in, as run after `cd` there. An MCP tool `<server>_<tool>` is named `mcp__<server>__<tool>`, as for Claude.
+ */
+export function officeCalls(tool: string, args: Record<string, unknown>, cwd: string, servers: string[] = []): { tool: string; input: Record<string, unknown> }[] {
+  const str = (v: unknown): string => (typeof v === "string" ? v : "");
+  switch (tool) {
+    case "bash": {
+      const dir = str(args.workdir) ? path.resolve(cwd, str(args.workdir)) : "";
+      const command = dir && dir !== path.resolve(cwd) ? `cd '${dir.replace(/'/g, `'\\''`)}' && ${str(args.command)}` : str(args.command);
+      return [{ tool: "Bash", input: { command, ...(str(args.description) ? { description: str(args.description) } : {}) } }];
+    }
+    case "read":
+      return [{ tool: "Read", input: { file_path: str(args.filePath) } }];
+    case "edit":
+      return [{ tool: "Edit", input: { file_path: str(args.filePath), old_string: str(args.oldString), new_string: str(args.newString) } }];
+    case "write":
+      return [{ tool: "Write", input: { file_path: str(args.filePath), content: str(args.content) } }];
+    case "apply_patch": {
+      const patch = str(args.patchText);
+      return [{ tool: "apply_patch", input: args }, ...patchFiles(patch).map((f) => ({ tool: "Write", input: { file_path: path.resolve(cwd, f), content: patch } }))];
+    }
+    case "glob":
+      return [{ tool: "Glob", input: { pattern: str(args.pattern), ...(str(args.path) ? { path: str(args.path) } : {}) } }];
+    case "grep":
+      return [{ tool: "Grep", input: { pattern: str(args.pattern), ...(str(args.path) ? { path: str(args.path) } : {}), ...(str(args.include) ? { glob: str(args.include) } : {}) } }];
+    default: {
+      if (tool.startsWith("office_")) return [{ tool: toolName(tool), input: args }];
+      // The longest server name first: "files" and "files_extra" both start "files_".
+      for (const s of [...servers].sort((a, b) => b.length - a.length)) {
+        const safe = mcpSafe(s);
+        if (tool.startsWith(`${safe}_`)) return [{ tool: `mcp__${s}__${tool.slice(safe.length + 1)}`, input: args }];
+      }
+      return [{ tool: toolName(tool), input: args }];
+    }
+  }
+}
+
+/** What the office answers the guard for one tool call. */
+export type GuardAnswer = { allow: true } | { allow: false; message: string };
+
+/** A turn the bridge is open to: its guard proves itself with the key its server was started with. */
+interface Live {
+  key: string;
+  req: TurnRequest;
+  /** Settled when this server start's guard said hello. */
+  hello: Promise<void>;
+  said(): void;
+}
 
 const blankOutcome = (sessionId: string | null): TurnOutcome => ({
   ok: false, sessionId, result: "", error: null, costUsd: 0,
@@ -160,15 +228,16 @@ export function followTurn(out: TurnOutcome, emit: (e: RuntimeEvent) => void, se
   };
 }
 
-/** A small client for one server: JSON in, JSON out, the password on every call. */
+/** A small client for one server: JSON in, JSON out, the password on every call, a connection of its own each (ocRequest). */
 function client(server: OpenCodeServer) {
   const headers = { authorization: authHeader(server.password), "content-type": "application/json" };
   return async (method: string, route: string, body?: unknown, ms = 30_000): Promise<{ status: number; json: any }> => {
-    const res = await fetch(`${server.url}${route}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(ms) });
-    const text = await res.text();
+    const signal = AbortSignal.timeout(ms);
+    const res = await ocRequest(`${server.url}${route}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal });
+    const text = await bodyText(res);
     let json: any = null;
     try { json = text ? JSON.parse(text) : null; } catch { json = text; }
-    return { status: res.status, json };
+    return { status: res.statusCode ?? 0, json };
   };
 }
 
@@ -182,12 +251,12 @@ function openEvents(server: OpenCodeServer, on: (e: any) => void): { connected: 
   const connected = new Promise<void>((r) => { hello = r; });
   const closed = (async (): Promise<string> => {
     try {
-      const res = await fetch(`${server.url}/event`, { headers: { authorization: authHeader(server.password), accept: "text/event-stream" }, signal: ctl.signal });
-      if (!res.ok || !res.body) return `OpenCode's event stream answered ${res.status}`;
-      const dec = new TextDecoder();
+      const res = await ocRequest(`${server.url}/event`, { headers: { authorization: authHeader(server.password), accept: "text/event-stream" }, signal: ctl.signal });
+      if (res.statusCode !== 200) { res.resume(); return `OpenCode's event stream answered ${res.statusCode}`; }
+      res.setEncoding("utf8");
       let buf = "";
-      for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
-        buf += dec.decode(chunk, { stream: true });
+      for await (const chunk of res as AsyncIterable<string>) {
+        buf += chunk;
         let i: number;
         while ((i = buf.indexOf("\n\n")) >= 0) {
           const block = buf.slice(0, i);
@@ -202,29 +271,109 @@ function openEvents(server: OpenCodeServer, on: (e: any) => void): { connected: 
       }
       return "OpenCode's event stream closed";
     } catch (e) {
-      return ctl.signal.aborted ? "" : `OpenCode's event stream failed: ${String((e as Error)?.message ?? e)}`;
+      return ctl.signal.aborted ? "" : `OpenCode's event stream failed: ${why(e)}`;
     }
   })();
   return { connected, closed, stop: () => ctl.abort() };
+}
+
+/** An error's words, with the code of what caused it when it names one (an error's own words can be bare). */
+function why(e: unknown): string {
+  const err = e as Error & { cause?: { code?: string; message?: string } };
+  const cause = err?.cause ? err.cause.code ?? err.cause.message : "";
+  return `${String(err?.message ?? e)}${cause ? ` (${cause})` : ""}`;
 }
 
 export interface OpenCodeOptions {
   servers?: OpenCodeServers;
   /** How long a cut turn may go on after OpenCode was asked to stop it. */
   cutGraceMs?: number;
+  /** How long a turn waits for its server's guard to say hello. */
+  helloMs?: number;
 }
 
 export class OpenCodeRuntime implements Runtime {
   onLoose?: ((employeeId: string, e: LooseEvent) => void) | undefined;
   private readonly servers: OpenCodeServers;
   private readonly cutGraceMs: number;
+  private readonly helloMs: number;
   /** Servers an earlier run of the office left behind, ended once per opencode-home before the first turn there. */
   private readonly leftovers = new Map<string, Promise<void>>();
+  /** The bridge the guards reach the office by: on 127.0.0.1, started with the first turn. */
+  private bridge: Promise<{ server: http.Server; url: string }> | null = null;
+  /** The turns the bridge is open to, by employee. */
+  private readonly live = new Map<string, Live>();
 
   constructor(o: OpenCodeOptions = {}) {
     this.servers = o.servers ?? new OpenCodeServers();
     this.cutGraceMs = o.cutGraceMs ?? CUT_GRACE_MS;
+    this.helloMs = o.helloMs ?? HELLO_MS;
     this.servers.onProblem = (id, text) => this.onLoose?.(id, { type: "problem", text });
+  }
+
+  /** The bridge's address, started if it is not running. */
+  private ready(): Promise<string> {
+    this.bridge ??= new Promise<{ server: http.Server; url: string }>((resolve, reject) => {
+      const server = http.createServer((q, s) => void this.onBridge(q, s));
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", () => {
+        server.unref();
+        resolve({ server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` });
+      });
+    }).catch((e) => { this.bridge = null; throw e; });
+    return this.bridge.then((b) => b.url);
+  }
+
+  /** A call from a guard: its hello, or a tool call to judge. Only the key of a live turn's server gets in. */
+  private async onBridge(q: http.IncomingMessage, s: http.ServerResponse): Promise<void> {
+    const reply = (status: number, body: unknown) => {
+      if (s.headersSent) return;
+      s.writeHead(status, { "content-type": "application/json" });
+      s.end(JSON.stringify(body));
+    };
+    try {
+      const live = this.live.get(String(q.headers["x-office-employee"] ?? ""));
+      const key = Buffer.from(String(q.headers["x-office-key"] ?? ""));
+      if (q.method !== "POST" || !live || key.length !== Buffer.byteLength(live.key) || !crypto.timingSafeEqual(key, Buffer.from(live.key))) {
+        return reply(403, { error: "not allowed" });
+      }
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const c of q) {
+        size += (c as Buffer).length;
+        if (size > 8 * 1024 * 1024) return reply(413, { error: "too large" });
+        chunks.push(c as Buffer);
+      }
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+      if (q.url === "/hello") { live.said(); return reply(200, { ok: true }); }
+      if (q.url === "/hook") {
+        // The guard gone before the office answered (its server stopped): nobody waits for this answer any more.
+        const gone = new AbortController();
+        s.on("close", () => { if (!s.writableEnded) gone.abort(); });
+        return reply(200, await this.onHook(live.req, body ?? {}, AbortSignal.any([live.req.signal, gone.signal])));
+      }
+      reply(404, { error: "no such route" });
+    } catch (e) {
+      reply(400, { error: String((e as Error)?.message ?? e) });
+    }
+  }
+
+  /**
+   * The office's answer to one tool call, the same boundary as for Claude and Codex: a refusal is final, a question
+   * goes to the owner (a colleague's folder, a write outside the data folder), anything else may run. The call is
+   * judged as the turn's employee: the guard sends no session, so a subagent's calls are judged the same way.
+   */
+  private async onHook(req: TurnRequest, body: Record<string, unknown>, signal: AbortSignal): Promise<GuardAnswer> {
+    const args = body.args && typeof body.args === "object" && !Array.isArray(body.args) ? (body.args as Record<string, unknown>) : {};
+    const each = officeCalls(String(body.tool ?? ""), args, req.cwd, Object.keys(req.servers)).map((c) => ({ c, v: req.checkTool?.(c.tool, c.input) ?? null }));
+    const no = each.find((x) => x.v?.decision === "deny");
+    if (no) return { allow: false, message: no.v!.reason };
+    for (const { c, v } of each) {
+      if (v?.decision !== "ask") continue;
+      const d = await req.askPermission(c.tool, c.input, signal);
+      if (!d.allow) return { allow: false, message: d.message };
+    }
+    return { allow: true };
   }
 
   private leftoversOnce(home: string): Promise<void> {
@@ -249,10 +398,26 @@ export class OpenCodeRuntime implements Runtime {
     const home = opencodeHomeOf(req.configDir);
     await this.leftoversOnce(home);
     if (req.signal.aborted) { out.error = "the turn was cut"; return out; }
+    let url: string;
+    try { url = await this.ready(); } catch (e) {
+      out.error = `The office's bridge for OpenCode could not start: ${String((e as Error)?.message ?? e).slice(0, 300)}`;
+      return out;
+    }
+    // A key for this server start only: the guard proves with it that it runs in this employee's server.
+    let said: () => void = () => {};
+    const live: Live = { key: crypto.randomBytes(24).toString("hex"), req, hello: new Promise<void>((r) => { said = r; }), said: () => said() };
+    this.live.set(req.employeeId, live);
+    try {
+      return await this.turn(req, emit, out, home, { OFFICE_BRIDGE_URL: url, OFFICE_BRIDGE_KEY: live.key }, live);
+    } finally {
+      if (this.live.get(req.employeeId) === live) this.live.delete(req.employeeId);
+    }
+  }
 
+  private async turn(req: TurnRequest, emit: (e: RuntimeEvent) => void, out: TurnOutcome, home: string, env: Record<string, string>, live: Live): Promise<TurnOutcome> {
     let server: OpenCodeServer;
     try {
-      server = await this.servers.start({ employeeId: req.employeeId, cwd: req.cwd, configDir: req.configDir, model: req.model });
+      server = await this.servers.start({ employeeId: req.employeeId, cwd: req.cwd, configDir: req.configDir, model: req.model, env });
     } catch (e) {
       out.error = `OpenCode could not be started: ${String((e as Error)?.message ?? e).slice(0, 600)}`;
       return out;
@@ -303,6 +468,17 @@ export class OpenCodeRuntime implements Runtime {
       out.sessionId = sessionId;
       emit({ type: "session", sessionId, model, login: "opencode" });
 
+      // OpenCode loads its plugins with the first request for the folder, and the guard says hello while it loads:
+      // by now it has, or it is not in place and the turn is not sent.
+      let timer: NodeJS.Timeout | undefined;
+      const greeted = await Promise.race([
+        live.hello.then(() => true),
+        new Promise<boolean>((r) => { timer = setTimeout(() => r(false), this.helloMs); timer.unref(); }),
+        server.exited.then(() => false),
+      ]);
+      clearTimeout(timer);
+      if (!greeted) throw new Error(NO_GUARD);
+
       const messageId = opencodeId("msg");
       follow = followTurn(out, emit, sessionId, messageId, replies, () => finished());
       await Promise.race([events.connected, events.closed.then((why) => { throw new Error(why || "OpenCode's event stream closed"); })]);
@@ -327,7 +503,7 @@ export class OpenCodeRuntime implements Runtime {
       if (!out.ok && !out.error) out.error = "OpenCode ended the turn without a result";
     } catch (e) {
       out.ok = false;
-      out.error = cut ? "the turn was cut" : (out.error ?? String((e as Error)?.message ?? e).slice(0, 600));
+      out.error = cut ? "the turn was cut" : (out.error ?? why(e).slice(0, 600));
     } finally {
       req.signal.removeEventListener("abort", onAbort);
       if (graceTimer) clearTimeout(graceTimer);
@@ -348,5 +524,8 @@ export class OpenCodeRuntime implements Runtime {
 
   async close(): Promise<void> {
     await this.servers.close();
+    const b = await this.bridge?.catch(() => null);
+    this.bridge = null;
+    b?.server.close();
   }
 }

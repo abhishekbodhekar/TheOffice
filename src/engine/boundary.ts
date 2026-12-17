@@ -30,8 +30,15 @@ const READ_ONLY = [
   "tr", "cut", "test", "true", "false", "basename", "dirname", "realpath", "stat", "du", "jq", "od", "xxd", "hexdump",
   "file", "nl", "tree", "cmp", "column", "seq", "sha256sum", "shasum", "md5sum", "printf", "awk",
 ];
-/** Text in a shell command that can only mean reaching for a secret. */
-const SECRET_WORDS = [".office-token", ".credentials.json", "CLAUDE_CODE_OAUTH_TOKEN", "OFFICE_PASSWORD", "CODEX_HOME"];
+/**
+ * Text in a shell command that can only mean reaching for a secret. An OpenCode server's password, and the paths of
+ * its settings (which hold tool servers' keys) and its database, are in its environment; its guard blanks them in
+ * every command's own (opencode-guard.mjs), so naming them can only mean reaching for the server's.
+ */
+const SECRET_WORDS = [
+  ".office-token", ".credentials.json", "CLAUDE_CODE_OAUTH_TOKEN", "OFFICE_PASSWORD", "CODEX_HOME",
+  "OPENCODE_SERVER_PASSWORD", "OPENCODE_CONFIG", "OPENCODE_DB",
+];
 /** The environment of a running process, as Linux shows it in a file. */
 const PROC_ENVIRON = /\/proc\/[^\s/]+\/environ\b/;
 /** macOS disks do not tell upper from lower case, so paths are compared without it there. */

@@ -4,6 +4,7 @@ import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -184,6 +185,23 @@ test("a failed turn says what OpenCode said; a session OpenCode no longer has is
   assert.equal(died.ok, false);
   assert.match(died.error ?? "", /OpenCode's (server stopped during the turn|event stream)/);
   assert.ok(Date.now() - t < 5_000, "the turn did not wait for the dead server");
+  allStopped(o);
+});
+
+test("turns one after another on servers at the same address (OpenCode's --port 0 takes 4096 whenever it is free) each get their events", async () => {
+  // A free port, taken by every server of this office in turn, as 4096 is on the real 1.19.6.
+  const port = await new Promise<number>((ok) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = (s.address() as net.AddressInfo).port; s.close(() => ok(p)); }); });
+  const o = office({ port });
+  const emp = o.store.addEmployee({ name: "Andy", role: "Sales", engine: "opencode" });
+  let resume: string | null = null;
+  for (let k = 0; k < 4; k++) {
+    const out = await o.opencode.runTurn(request(o.store, emp.id, `turn ${k}\nRUN: ls`, { resume }), () => {});
+    assert.equal(out.ok, true, `turn ${k}: ${out.error}`);
+    assert.equal(out.result, `fake answer: turn ${k}`);
+    resume = out.sessionId;
+  }
+  const at = fs.readFileSync(path.join(o.home, "logs", `${emp.id}.log`), "utf8").match(/listening on \S+/g) ?? [];
+  assert.deepEqual(at, Array(4).fill(`listening on http://127.0.0.1:${port}`), "every server had the same address");
   allStopped(o);
 });
 

@@ -5,11 +5,12 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import { realProcs, type Procs } from "../engine/proc.ts";
 import { sessionEnv } from "./claude.ts";
 import {
-  OPENCODE_TESTED, SERVE_ARGS, makeHome, npmInstallPlugin, opencodeBin, opencodeHomeOf, opencodePaths, pluginInstalled, serverEnv, writeConfig,
+  OPENCODE_TESTED, SERVE_ARGS, makeHome, npmInstallPlugin, opencodeBin, opencodeHomeOf, opencodePaths, pluginInstalled, serverEnv, writeConfig, writeGuard,
 } from "./opencode-home.ts";
 
 /** A running server: where it listens and how to get in. The password is held here only, never written down. */
@@ -23,7 +24,11 @@ export interface OpenCodeServer {
   exited: Promise<void>;
 }
 
-export interface ServerSpec { employeeId: string; cwd: string; configDir: string; model: string }
+export interface ServerSpec {
+  employeeId: string; cwd: string; configDir: string; model: string;
+  /** More for the server's environment: the way back to the office for its guard. OpenCode's own settings win. */
+  env?: Record<string, string>;
+}
 
 export interface ServersOptions {
   bin?: () => string | null;
@@ -46,6 +51,34 @@ interface Running extends OpenCodeServer {
 
 /** The header OpenCode's server checks: user "opencode" and the password it was started with. */
 export const authHeader = (password: string) => `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`;
+
+/**
+ * One call to an OpenCode server, on a connection of its own (node:http with no agent), never through fetch.
+ * `--port 0` gives 4096 whenever it is free, so one server after another has the same address; after the office had
+ * read and closed one server's event stream through fetch, the next server's event stream was reset (ECONNRESET) on
+ * the real 1.19.6 (17 Dec), even with `connection: close`, until about 5 s had passed. Through node:http with no agent,
+ * and from a new process, it was not: the state was fetch's own pool, in the office's process.
+ * Resolves with the response once its head is in; its body is read by the caller.
+ */
+export function ocRequest(url: string, o: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal } = {}): Promise<http.IncomingMessage> {
+  return new Promise((resolve, reject) => {
+    const data = o.body === undefined ? undefined : Buffer.from(o.body);
+    const q = http.request(url, {
+      method: o.method ?? "GET", agent: false, signal: o.signal,
+      headers: { ...o.headers, ...(data ? { "content-length": String(data.length) } : {}) },
+    }, resolve);
+    q.on("error", reject);
+    q.end(data);
+  });
+}
+
+/** A response's whole body, as text. */
+export async function bodyText(res: http.IncomingMessage): Promise<string> {
+  let text = "";
+  res.setEncoding("utf8");
+  for await (const c of res) text += c;
+  return text;
+}
 
 const LISTENING = /opencode server listening on (http:\/\/127\.0\.0\.1:\d+)/;
 
@@ -113,12 +146,13 @@ export class OpenCodeServers {
     makeHome(p);
     await this.pluginOnce(p.pluginDir, id);
     writeConfig(p.configFile, spec.model);
+    writeGuard(p);
     await this.endLeftover(p.pidFile);
     if (this.closed) throw new Error("the office is stopping");
 
     const password = crypto.randomBytes(24).toString("base64url");
     const log = this.logTo(p.logFile);
-    const child = spawn(bin, SERVE_ARGS, { cwd: spec.cwd, env: serverEnv(sessionEnv(id, spec.configDir), p, password), stdio: ["ignore", "pipe", "pipe"], detached: true });
+    const child = spawn(bin, SERVE_ARGS, { cwd: spec.cwd, env: serverEnv({ ...sessionEnv(id, spec.configDir), ...spec.env }, p, password), stdio: ["ignore", "pipe", "pipe"], detached: true });
     const exited = new Promise<void>((r) => { if (child.exitCode !== null || child.signalCode !== null) r(); else child.once("exit", () => r()); });
     child.once("error", () => { /* no process: the start check says so */ });
     let tail = "";
@@ -172,9 +206,10 @@ export class OpenCodeServers {
 
   /** Ask a server whether it is well, and which version it is. Throws when it does not answer, or refuses. */
   async health(server: OpenCodeServer): Promise<{ healthy: boolean; version: string }> {
-    const res = await fetch(`${server.url}/global/health`, { headers: { authorization: authHeader(server.password) }, signal: AbortSignal.timeout(5_000) });
-    if (!res.ok) throw new Error(`OpenCode's server answered ${res.status} to its health check`);
-    const body = (await res.json()) as { healthy?: unknown; version?: unknown };
+    const res = await ocRequest(`${server.url}/global/health`, { headers: { authorization: authHeader(server.password) }, signal: AbortSignal.timeout(5_000) });
+    const text = await bodyText(res);
+    if (res.statusCode !== 200) throw new Error(`OpenCode's server answered ${res.statusCode} to its health check`);
+    const body = JSON.parse(text) as { healthy?: unknown; version?: unknown };
     return { healthy: body?.healthy === true, version: typeof body?.version === "string" ? body.version : "" };
   }
 

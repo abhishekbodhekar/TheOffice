@@ -1,7 +1,7 @@
 # OpenCode employees: analysis and plan
 
-Status: steps 0 (the trial), 1 (engine plumbing) and 2 (the server host) done; step 3 (the background turn) built,
-not yet switched on in the running office (until steps 4 and 5). Owner asked 17 Dec: "start building opencode integration; plan the work, with a
+Status: steps 0 (the trial), 1 (engine plumbing), 2 (the server host) and 3 (the background turn) done; step 4 (the
+boundary plugin) built. Not yet switched on in the running office (until step 5). Owner asked 17 Dec: "start building opencode integration; plan the work, with a
 detailed analysis of the OpenCode agent and how it can be integrated into the office." Michael accepted the plan
 on 17 Dec with conditions (m-mxr8a9naaa9e2e), written into step 0, the known limits and steps 4 and 5 below.
 **Step 0, the trial, was run on 17 Dec on the owner's install: `docs/opencode-trial.md`.** Its answers are written
@@ -394,6 +394,46 @@ Each step is its own commit on my branch, reviewed by Michael before the next. T
    - the server password stays out of the employee's reach, because `/session/:id/shell` and the pty routes run
      commands without the hook: tests show it blank in a command's environment, and the boundary's refusal of a
      process's environment file holding for the server's process (Michael's condition on step 0).
+
+   **Built 17 Dec:** `src/runtime/opencode-guard.mjs` (written to `plugins/office-guard.js` on every server start),
+   the bridge, the hello check and the call mapping in `src/runtime/opencode.ts`, `test/opencode-guard.test.ts`.
+   Notes:
+   - **Two rules of 1.19.6 the guard keeps** (read in its source): every export of a plugin file must be a plugin
+     function, or OpenCode drops the whole file; and a plugin that throws while loading is dropped, hooks and all.
+     So the guard never throws at load. It says hello while loading, and the office sends no turn without that
+     hello. Plugins load with the first request for the folder, not when `serve` starts, so the hello comes with
+     the session request.
+   - The guard sends the tool, its arguments and the call id, **no session id**. The office knows the employee by
+     the key of the server start (a new one for each start), so a subagent's calls are judged the same way.
+   - It blanks `XDG_*`, `OPENCODE_CONFIG`, `OPENCODE_DB`, the server password and the way back to the office in
+     every command's environment. The boundary now refuses commands that name the password, the settings file or
+     the database variables, for every employee, as it refuses `CODEX_HOME`.
+   - A boundary "ask" (a shell command that may change a colleague's folder, a write outside the data folder) goes
+     to the owner from the hook, as for the other engines.
+   - **MCP tools: narrower than written above.** The office's boundary reads no MCP tool's arguments, for Claude
+     and Codex either, so "a write into a colleague's folder refused through an MCP tool" cannot hold for one engine
+     alone. Shown instead: an MCP call reaches the office's judge as `mcp__<server>__<tool>`, and a refusal or the
+     owner's no stops it before it runs. Reading MCP arguments would be a change for every engine.
+   - **A step 3 bug found and fixed on the real 1.19.6:** `--port 0` gives 4096 whenever it is free, so one server
+     after another has the same address. After the office had read and closed one server's event stream through
+     `fetch`, the next server's stream was reset (ECONNRESET), even with `connection: close`, until about 5 s had
+     passed. It was not reset through `node:http` with no agent, nor from a new process. So the office now speaks
+     to its OpenCode servers through `node:http`, with a connection of its own for each call (`ocRequest`). The
+     stand-in does not show the reset; the real check below does.
+   - **Checked on the real 1.19.6** (a scratch office, the trial's stub model, no login, no model cost), with two
+     turns back to back at 127.0.0.1:4096, through the office's own runtime, server host and boundary:
+     - the guard loaded and said hello;
+     - a write, a subagent's write and an `apply_patch` (a `gpt-` model) into a colleague's folder were refused with
+       the office's words, and none landed;
+     - a shell command into it went to the owner and was refused;
+     - a command saw every one of the server's variables blank;
+     - the same writes into the employee's own folder landed.
+
+     Not run there: the refusal of `/proc/<pid>/environ` (my own shell's boundary refused the script that named it;
+     it is tested with the stand-in).
+   - Still to come: OpenCode's own `permission.asked` and the levels (step 5). At "ask", a shell command the hook
+     already put to the owner would be asked again by OpenCode's own permission; step 5 answers that from the
+     hook's answer, by call id.
 5. **Permission levels.** `OPENCODE_PERMISSION` per level, `permission.asked` → `askPermission` → reply,
    `doom_loop`, `question` denied. Then `src/cli.ts` gives the router the OpenCode runtime, which step 3 left
    out. *Done when*:

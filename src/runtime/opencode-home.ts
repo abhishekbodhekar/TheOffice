@@ -1,8 +1,9 @@
 // The office's own OpenCode folder (`opencode-home` in the data folder), and what an employee's OpenCode server is
 // started with. OpenCode keeps everything under the XDG folders, so pointing those here keeps the owner's own
 // OpenCode (~/.config/opencode, ~/.local/share/opencode) untouched:
-//   config/   XDG_CONFIG_HOME: OpenCode's global config folder, with the office's plugin (step 4) and the
-//             @opencode-ai/plugin package OpenCode wants beside it, installed once by the office
+//   config/   XDG_CONFIG_HOME: OpenCode's global config folder, with the office's guard
+//             (opencode/plugins/office-guard.js, written on every start) and the @opencode-ai/plugin package
+//             OpenCode wants beside it, installed once by the office
 //   data/     XDG_DATA_HOME: the login (data/opencode/auth.json), shared by every OpenCode employee, and
 //             OpenCode's own log and snapshots
 //   cache/, state/  XDG_CACHE_HOME, XDG_STATE_HOME
@@ -12,10 +13,15 @@
 //   logs/<id>.log           the server's own output (OpenCode's one log file is shared by every server)
 // No employee may read any of it (boundary.ts), and none of it goes in a backup (backup.ts).
 import { spawn } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { PASS_ENV } from "./claude.ts";
+
+/** The office's guard as it ships, beside this file (src/runtime/opencode-guard.mjs). */
+export const GUARD_SOURCE = path.join(path.dirname(fileURLToPath(import.meta.url)), "opencode-guard.mjs");
 
 /** The OpenCode version the office was built and tried with (docs/opencode-trial.md). Others are refused. */
 export const OPENCODE_TESTED = "1.19.6";
@@ -41,6 +47,8 @@ export interface OpenCodePaths {
   home: string; config: string; data: string; cache: string; state: string; db: string; run: string; logs: string;
   /** OpenCode's global config folder, where its plugins and the plugin package live. */
   pluginDir: string;
+  /** The office's guard, in the global plugin folder OpenCode loads even with project config off. */
+  guardFile: string;
   employeeDir: string; configFile: string; dbFile: string; pidFile: string; logFile: string;
 }
 
@@ -51,6 +59,7 @@ export function opencodePaths(home: string, employeeId: string): OpenCodePaths {
     home, config, data: path.join(home, "data"), cache: path.join(home, "cache"), state: path.join(home, "state"),
     db: path.join(home, "db"), run: path.join(home, "run"), logs: path.join(home, "logs"),
     pluginDir: path.join(config, "opencode"),
+    guardFile: path.join(config, "opencode", "plugins", "office-guard.js"),
     employeeDir, configFile: path.join(employeeDir, "opencode.json"),
     dbFile: path.join(home, "db", `${employeeId}.db`), pidFile: path.join(home, "run", `${employeeId}.pid`), logFile: path.join(home, "logs", `${employeeId}.log`),
   };
@@ -88,6 +97,20 @@ export function writeConfig(file: string, model: string): void {
   fs.writeFileSync(tmp, `${JSON.stringify(officeConfig(model), null, 2)}\n`, { mode: 0o600 });
   fs.chmodSync(tmp, 0o600);
   fs.renameSync(tmp, file);
+}
+
+/**
+ * Write the office's guard into OpenCode's global plugin folder, in full (a hand change is replaced). The folder is
+ * shared by every OpenCode employee, so two starts at once each write their own temporary file and rename it.
+ */
+export function writeGuard(p: OpenCodePaths, source = GUARD_SOURCE): void {
+  const dir = path.dirname(p.guardFile);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(dir, 0o700);
+  const tmp = `${p.guardFile}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+  fs.writeFileSync(tmp, fs.readFileSync(source), { mode: 0o600 });
+  fs.chmodSync(tmp, 0o600);
+  fs.renameSync(tmp, p.guardFile);
 }
 
 /** How `opencode serve` is started: on this machine only, on a free port, its log on its own output. */

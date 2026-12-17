@@ -10,14 +10,31 @@
 //   dieAtOnce   writes "boom" to its error output and ends at once
 //   ignoreTerm  does not end on SIGTERM
 //   noLogin     no provider is connected: /config/providers lists none and has no default
+//   noPlugins   loads no plugin (as if the office's guard were missing)
+//   port        listens on this port, as the real `--port 0` takes 4096 whenever it is free (default: any free one)
 // Each start appends one JSON line to <home>/fake-starts.log: its pid, working folder, arguments, the
-// environment (the password only as its length), and whether the plugin package was in its config folder.
+// environment (the password and the bridge key only as their length), and whether the plugin package was in its
+// config folder.
 // Each prompt_async appends one JSON line to <home>/fake-prompts.log: the session, the body (messageID, model,
 // parts), and each permission or question reply to <home>/fake-replies.log.
 // It writes one WARN line naming its database to its error output, as OpenCode's log lines look.
 //
+// Plugins, as 1.19.6 loads them: every .js/.ts file in $XDG_CONFIG_HOME/opencode/plugins/, imported with the first
+// request for the folder (any route but the health check), every export called as a plugin function. A file with an
+// export that is not a function, or a plugin that throws while loading, is dropped and the server goes on without
+// it (each logged to <home>/fake-plugins.log). Before every tool call each plugin's `tool.execute.before` gets
+// ({tool, sessionID, callID}, {args}); a throw fails the call with the thrown message as its error, and the call is
+// not run. Before a bash call runs, `shell.env` gets ({cwd, sessionID, callID}, {env: {}}), and what it sets is laid
+// over the server's environment (as recorded: setting a key works, deleting one does not).
+// Every tool call that ran appends one JSON line to <home>/fake-tools.log: its tool, args and session; a call a
+// plugin refused, the same with `blocked`: the message.
+//
 // A turn is driven by words in the prompt:
 //   RUN: <command>   a bash tool call, completed with "ran <command>" (nothing is run); then a second model step
+//   TOOL: <name> <json args>         a tool call run for real: bash (bash -c, in `workdir` if given), write, edit,
+//                                    read, apply_patch (Add/Update/Delete File); any other name (an MCP tool) only
+//                                    logged, answered "called <name>"
+//   CHILD-TOOL: <name> <json args>   the same, made by a subagent (a task call whose session's parent is the turn's)
 //   FAIL             session.error APIError "it went wrong", no answer
 //   SLOW             busy until aborted (then MessageAbortedError, as recorded), or 30 s
 //   HANG             busy for good: an abort changes nothing
@@ -28,10 +45,11 @@
 //   COMPACTED        a session.compacted event before the answer
 // The answer is "fake answer: <the line after ANSWER:, else the prompt's first line>".
 // Each model step reports input 100, output 7, reasoning 3, cache read 40, write 5, total 155, cost 0.0123.
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const FIX = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "opencode");
 const recorded = JSON.parse(fs.readFileSync(path.join(FIX, "global-health.json"), "utf8"));
@@ -81,7 +99,7 @@ let how = {};
 try { how = JSON.parse(fs.readFileSync(path.join(home, "fake-opencode.json"), "utf8")); } catch { /* defaults */ }
 
 const shown = {};
-for (const [k, v] of Object.entries(env)) shown[k] = k === "OPENCODE_SERVER_PASSWORD" ? `<${v.length} chars>` : v;
+for (const [k, v] of Object.entries(env)) shown[k] = k === "OPENCODE_SERVER_PASSWORD" || k === "OFFICE_BRIDGE_KEY" ? `<${v.length} chars>` : v;
 const plugin = path.join(env.XDG_CONFIG_HOME ?? "", "opencode", "node_modules", "@opencode-ai", "plugin", "package.json");
 fs.appendFileSync(path.join(home, "fake-starts.log"), `${JSON.stringify({ pid: process.pid, cwd: process.cwd(), args: process.argv.slice(2), env: shown, plugin: fs.existsSync(plugin) })}\n`);
 process.stderr.write(`timestamp=${new Date().toISOString()} level=WARN run=fake message="fake opencode started" db=${env.OPENCODE_DB}\n`);
@@ -150,6 +168,87 @@ function textPart(sessionID, text) {
   };
 }
 
+// --- plugins, loaded with the first request for the folder ---
+let loading = null;
+const plugins = () => (loading ??= loadPlugins());
+const pluginLog = (o) => fs.appendFileSync(path.join(home, "fake-plugins.log"), `${JSON.stringify(o)}\n`);
+async function loadPlugins() {
+  const hooks = [];
+  if (how.noPlugins) return hooks;
+  const dir = path.join(env.XDG_CONFIG_HOME ?? "", "opencode", "plugins");
+  let names = [];
+  try { names = fs.readdirSync(dir).filter((n) => /\.(js|ts)$/.test(n)).sort(); } catch { return hooks; }
+  for (const n of names) {
+    try {
+      const mod = await import(pathToFileURL(path.join(dir, n)).href);
+      const fns = Object.values(mod);
+      if (fns.some((f) => typeof f !== "function")) throw new TypeError("Plugin export is not a function");
+      for (const f of fns) hooks.push(await f({ directory: process.cwd(), worktree: process.cwd(), client: null, project: { id: "fake" } }));
+      pluginLog({ plugin: n, loaded: true });
+    } catch (e) {
+      pluginLog({ plugin: n, error: String(e?.message ?? e) }); // OpenCode logs "failed to load plugin" and goes on without it
+    }
+  }
+  return hooks;
+}
+
+/** Every plugin's check before a tool call: the first throw's message, or null when all let it run. */
+async function before(tool, sessionID, callID, args) {
+  for (const h of await plugins()) {
+    const fn = h?.["tool.execute.before"];
+    if (!fn) continue;
+    try { await fn({ tool, sessionID, callID }, { args }); } catch (e) { return String(e?.message ?? e); }
+  }
+  return null;
+}
+
+/** A tool call run for real (TOOL: and CHILD-TOOL:), in the server's folder. */
+async function runTool(tool, args, sessionID, callID) {
+  const cwd = process.cwd();
+  const at = (p) => path.resolve(cwd, String(p ?? ""));
+  fs.appendFileSync(path.join(home, "fake-tools.log"), `${JSON.stringify({ tool, args, session: sessionID })}\n`);
+  try {
+    switch (tool) {
+      case "bash": {
+        const out = { env: {} };
+        for (const h of await plugins()) await h?.["shell.env"]?.({ cwd, sessionID, callID }, out);
+        const r = spawnSync("bash", ["-c", String(args.command ?? "")], { cwd: args.workdir ? at(args.workdir) : cwd, env: { ...process.env, ...out.env }, encoding: "utf8", timeout: 15_000 });
+        return { output: `${r.stdout ?? ""}${r.stderr ?? ""}` };
+      }
+      case "write":
+        fs.mkdirSync(path.dirname(at(args.filePath)), { recursive: true });
+        fs.writeFileSync(at(args.filePath), String(args.content ?? ""));
+        return { output: "Wrote file successfully." };
+      case "edit": {
+        const f = at(args.filePath);
+        const was = fs.readFileSync(f, "utf8");
+        if (!was.includes(String(args.oldString))) return { error: "Could not find oldString in the file." };
+        fs.writeFileSync(f, was.replace(String(args.oldString), String(args.newString ?? "")));
+        return { output: "Edit applied successfully." };
+      }
+      case "read":
+        return { output: fs.readFileSync(at(args.filePath), "utf8") };
+      case "apply_patch": {
+        const done = [];
+        let file = null;
+        let body = [];
+        const flush = () => { if (file) { fs.mkdirSync(path.dirname(at(file)), { recursive: true }); fs.writeFileSync(at(file), body.join("\n")); done.push(file); } file = null; body = []; };
+        for (const line of String(args.patchText ?? "").split("\n")) {
+          const m = /^\*\*\* (Add File|Update File|Delete File): (.+?)\s*$/.exec(line);
+          if (m) { flush(); if (m[1] === "Delete File") { fs.rmSync(at(m[2]), { force: true }); done.push(m[2]); } else file = m[2]; continue; }
+          if (file && line.startsWith("+")) body.push(line.slice(1));
+        }
+        flush();
+        return { output: `Success. Updated the following files:\n${done.join("\n")}` };
+      }
+      default:
+        return { output: `called ${tool}` };
+    }
+  } catch (e) {
+    return { error: String(e?.message ?? e) };
+  }
+}
+
 /** A tool call: pending, running, then completed with `output` or failed with `error`. `between` runs while it runs. */
 function toolPart(sessionID, tool, input, end, between = async () => {}) {
   return async (messageID) => {
@@ -162,7 +261,10 @@ function toolPart(sessionID, tool, input, end, between = async () => {}) {
     Object.assign(running, { id: partID, messageID, sessionID, callID, tool });
     running.state.input = input;
     emit("message.part.updated", { sessionID, part: running, time: Date.now() });
-    const result = { ...(await end(between, callID, messageID)) };
+    // The plugins' check comes first: a throw fails the call, which is then not run.
+    const blocked = await before(tool, sessionID, callID, input);
+    if (blocked !== null) fs.appendFileSync(path.join(home, "fake-tools.log"), `${JSON.stringify({ tool, args: input, session: sessionID, blocked })}\n`);
+    const result = blocked !== null ? { error: blocked } : { ...(await end(between, callID, messageID)) };
     const last = clone(result.error !== undefined ? T.toolError.properties.part : T.toolDone.properties.part);
     Object.assign(last, { id: partID, messageID, sessionID, callID, tool });
     last.state.input = input;
@@ -215,6 +317,24 @@ async function turn(sessionID, body) {
   const toolStep = [];
   for (const m of text.matchAll(/^RUN: (.+)$/gm)) {
     toolStep.push(toolPart(sessionID, "bash", { command: m[1], description: "run it" }, async () => ({ output: `ran ${m[1]}` })));
+  }
+  for (const m of text.matchAll(/^TOOL: (\S+) (.+)$/gm)) {
+    const args = JSON.parse(m[2]);
+    toolStep.push(toolPart(sessionID, m[1], args, async (_b, callID) => runTool(m[1], args, sessionID, callID)));
+  }
+  const childTools = [...text.matchAll(/^CHILD-TOOL: (\S+) (.+)$/gm)].map((m) => ({ tool: m[1], args: JSON.parse(m[2]) }));
+  if (childTools.length) {
+    toolStep.push(toolPart(sessionID, "task", { description: "a subagent", prompt: "do it", subagent_type: "general" }, async () => {
+      const kid = newSession("a subagent (@general subagent)", sessionID);
+      emit("session.status", { sessionID: kid.id, status: { type: "busy" } });
+      const kidUser = clone(T.userMessage.properties.info);
+      Object.assign(kidUser, { id: id("msg"), sessionID: kid.id, model });
+      emit("message.updated", { sessionID: kid.id, info: kidUser });
+      await assistantMessage(kid.id, kidUser.id, [childTools.map((c) => toolPart(kid.id, c.tool, c.args, async (_b, callID) => runTool(c.tool, c.args, kid.id, callID)))], model);
+      await assistantMessage(kid.id, kidUser.id, [[textPart(kid.id, "the subagent is done")]], model);
+      idle(kid.id);
+      return { output: "task done" };
+    }));
   }
   if (/\bCHILD\b/.test(text)) {
     toolStep.push(toolPart(sessionID, "task", { description: "a subagent", prompt: "do it", subagent_type: "general" }, async () => {
@@ -273,6 +393,7 @@ const server = http.createServer(async (req, res) => {
   const p = url.pathname;
   let m;
   if (req.method === "GET" && p === "/global/health") return json(res, 200, { ...recorded, version: how.version ?? recorded.version });
+  await plugins(); // the first request for the folder loads them
   if (req.method === "GET" && p === "/config/providers") return json(res, 200, how.noLogin ? { providers: [], default: {} } : providers);
   if (req.method === "GET" && p === "/event") {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
@@ -321,7 +442,7 @@ const server = http.createServer(async (req, res) => {
   }
   res.writeHead(404); res.end();
 });
-server.listen(0, "127.0.0.1", () => {
+server.listen(how.port ?? 0, "127.0.0.1", () => {
   if (how.silent) return;
   console.log(listening.replace(/:\d+$/, `:${server.address().port}`));
 });
