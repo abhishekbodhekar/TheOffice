@@ -11,7 +11,7 @@ import { Engine } from "../src/engine/engine.ts";
 import { FakeRuntime } from "../src/runtime/fake.ts";
 import { ownerSay, sendMessage } from "../src/engine/mail.ts";
 import { addProject, branchOf, repoDir, treeDir } from "../src/engine/projects.ts";
-import { backup, restore } from "../src/backup.ts";
+import { backup, listFiles, restore } from "../src/backup.ts";
 import { Auth } from "../src/web/auth.ts";
 import type { Procs } from "../src/engine/proc.ts";
 
@@ -433,4 +433,57 @@ test("OpenCode's folder never goes in a backup (its login, settings, caches); of
   assert.ok(!files.some((f) => f.startsWith("opencode-home")), files.filter((f) => f.startsWith("opencode-home")).join(", "));
   assert.ok(files.includes("codex-home/sessions/2026/12/17/rollout-1.jsonl"));
   assert.ok(!files.includes("codex-home/auth.json") && !files.includes("codex-home/config.toml"));
+});
+
+test("an OpenCode employee's conversations go in a backup as a consistent copy of its database, even while it is open, and come back on a restore", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const store = new Store(path.join(tmp("oc-db"), "data"));
+  store.init();
+  const oscar = store.addEmployee({ name: "Oscar", role: "Accountant", engine: "opencode" });
+  const nora = store.addEmployee({ name: "Nora", role: "Clerk", engine: "opencode" });
+  store.setState(oscar.id, { sessionId: "ses_1" });
+  const db = path.join(store.opencodeHome(), "db");
+  fs.mkdirSync(db, { recursive: true });
+  // Oscar's database is open, as a running OpenCode server holds it, in WAL mode, with rows written after it opened.
+  const live = new DatabaseSync(path.join(db, `${oscar.id}.db`));
+  live.exec("PRAGMA journal_mode = WAL; CREATE TABLE message (id TEXT, text TEXT)");
+  for (let i = 0; i < 50; i++) live.prepare("INSERT INTO message VALUES (?, ?)").run(`m${i}`, `line ${i}`);
+  // OpenCode's own sign-ins live in tables of the same database: they never reach a backup, not even in free pages.
+  live.exec("CREATE TABLE account (id TEXT, email TEXT, access_token TEXT, refresh_token TEXT); CREATE TABLE credential (id TEXT, value TEXT)");
+  live.prepare("INSERT INTO account VALUES ('a1', 'someone@example.com', 'ACCESS-TOKEN-PLANTED', 'REFRESH-TOKEN-PLANTED')").run();
+  live.prepare("INSERT INTO credential VALUES ('c1', 'CREDENTIAL-PLANTED')").run();
+  // Nora's is not a database at all: it is named, and the backup goes on. The Settings page's server's and a stranger's are not taken.
+  fs.writeFileSync(path.join(db, `${nora.id}.db`), "not a database");
+  for (const f of ["_settings.db", "someone-gone.db"]) fs.writeFileSync(path.join(db, f), "x");
+  fs.mkdirSync(path.join(store.opencodeHome(), "data", "opencode"), { recursive: true });
+  fs.writeFileSync(path.join(store.opencodeHome(), "data", "opencode", "auth.json"), "{}");
+  // A copy a crashed backup left staged is not taken for a fresh one.
+  fs.mkdirSync(store.p("opencode-db"), { recursive: true });
+  fs.writeFileSync(store.p("opencode-db", "stale.db"), "old");
+  assert.ok(!listFiles(store.root).files.some((f) => f.startsWith("opencode-db")), "a staged copy is never listed as the office's own file");
+
+  const out = path.join(tmp("oc-db-out"), "b.tar.gz");
+  const { manifest } = await backup(store, { pidStarted: () => null, out });
+  live.close();
+  const files = Object.keys(manifest.files);
+  assert.deepEqual(files.filter((f) => f.startsWith("opencode")), [`opencode-db/${oscar.id}.db`], "only the employees' copies, never the login");
+  assert.ok(manifest.leftOut.some((l) => l.startsWith(`opencode-home/db/${nora.id}.db`) && /could not be copied/.test(l)), manifest.leftOut.join(" | "));
+  assert.ok(!fs.existsSync(store.p("opencode-db")), "the staged copies are gone");
+  const listed = execFileSync("tar", ["-t", "-z", "-f", out], { encoding: "utf8" }).split("\n");
+  assert.ok(listed.includes(`opencode-db/${oscar.id}.db`) && !listed.some((l) => l.startsWith("opencode-home")));
+
+  const back = path.join(tmp("oc-db-back"), "data");
+  const report = restore(out, back);
+  assert.ok(report.ok, JSON.stringify({ missing: report.missing, changed: report.changed, noTranscript: report.employeesWithoutTranscript }));
+  const restored = path.join(back, "opencode-home", "db", `${oscar.id}.db`);
+  assert.equal(fs.statSync(restored).mode & 0o777, 0o600);
+  assert.equal(fs.statSync(path.dirname(restored)).mode & 0o777, 0o700);
+  assert.ok(!fs.existsSync(path.join(back, "opencode-db")), "nothing left staged after a restore");
+  const raw = zlib.gunzipSync(fs.readFileSync(out)).toString("latin1");
+  for (const w of ["ACCESS-TOKEN-PLANTED", "REFRESH-TOKEN-PLANTED", "CREDENTIAL-PLANTED", "someone@example.com"]) assert.ok(!raw.includes(w), `${w} is not in the backup's bytes`);
+  const again = new DatabaseSync(restored, { readOnly: true });
+  for (const t of ["account", "credential"]) assert.equal((again.prepare(`SELECT count(*) AS n FROM ${t}`).get() as { n: number }).n, 0, `${t} is empty in the copy`);
+  assert.equal((again.prepare("SELECT count(*) AS n FROM message").get() as { n: number }).n, 50, "every row, those written while it was open too");
+  again.close();
+  assert.ok(!fs.existsSync(path.join(back, "opencode-home", "data")), "no login came back");
 });

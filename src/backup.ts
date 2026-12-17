@@ -14,6 +14,49 @@ export { APP_VERSION };
 const SKIP_TOP = new Set(["backups", "server.lock", "hold.json", "control", "restore-report.json", "office-manifest.json", "backup-request.json"]);
 
 /**
+ * OpenCode keeps each employee's conversations in a SQLite database (opencode-home/db/<id>.db), open while its server
+ * runs, so a plain copy could be torn. A backup takes a consistent copy of each with SQLite's VACUUM INTO, staged in
+ * this folder of the data folder, puts the copies in the backup and removes the folder. A restore moves them back.
+ * Nothing else of opencode-home (the login, the settings with their keys, logs) is ever in a backup.
+ */
+export const OPENCODE_STAGE = "opencode-db";
+
+/**
+ * Tables of OpenCode 1.19.6's database that hold sign-ins rather than conversations: its own account logins (email,
+ * access and refresh tokens), connector credentials and share secrets. A backup's copy has them emptied.
+ */
+export const OPENCODE_SECRET_TABLES = ["account", "account_state", "control_account", "credential", "session_share"];
+
+/**
+ * A consistent copy of a SQLite database another process may have open, read-only, waiting up to 10 s for a writer.
+ * The tables named in `scrub` are emptied in the copy, with secure delete and a vacuum after, so nothing of them is
+ * left in its free pages. Done by a separate node: Node's SQLite says it is experimental on every load, which the
+ * server's log need not show.
+ */
+export function copySqlite(src: string, dst: string, scrub: string[] = []): void {
+  const script = 'const { DatabaseSync } = require("node:sqlite"); const [src, dst, scrub] = process.argv.slice(1);'
+    + ' const db = new DatabaseSync(src, { readOnly: true }); db.exec("PRAGMA busy_timeout = 10000");'
+    + ' db.prepare("VACUUM INTO ?").run(dst); db.close();'
+    + ' const names = JSON.parse(scrub); if (names.length) { const c = new DatabaseSync(dst); c.exec("PRAGMA secure_delete = ON");'
+    + ' const has = new Set(c.prepare("SELECT name FROM sqlite_master WHERE type = \'table\'").all().map((t) => t.name));'
+    + ' for (const t of names) if (has.has(t)) c.exec(\'DELETE FROM "\' + t + \'"\'); c.exec("VACUUM"); c.close(); }';
+  try {
+    execFileSync(process.execPath, ["--no-warnings", "-e", script, src, dst, JSON.stringify(scrub)], { stdio: ["ignore", "ignore", "pipe"], timeout: 120_000 });
+  } catch (e) {
+    const err = String((e as { stderr?: Buffer }).stderr ?? "").trim().split("\n").filter(Boolean).pop() ?? String((e as Error).message);
+    throw new Error(err.slice(0, 300));
+  }
+}
+
+/** The employees' OpenCode databases, as paths relative to the data folder (not the Settings page's own server's). */
+function opencodeDbs(store: Store): string[] {
+  const dir = path.join(store.opencodeHome(), "db");
+  let names: string[] = [];
+  try { names = fs.readdirSync(dir); } catch { return []; }
+  return names.filter((n) => /^[\w-]+\.db$/.test(n) && store.employee(n.slice(0, -3))).sort().map((n) => `opencode-home/db/${n}`);
+}
+
+/**
  * A project as a backup knows it. The code of a project is never in a backup: the clone and every
  * employee's working copy are left out. A restore clones it again from `remote`. Work that was not
  * pushed there, and a project with no remote, do not come back.
@@ -124,8 +167,9 @@ export function listFiles(root: string, rules: SkipRules = NO_RULES): { files: s
     for (const d of fs.readdirSync(path.join(root, rel), { withFileTypes: true })) {
       const r = rel ? `${rel}/${d.name}` : d.name;
       if (!rel && (SKIP_TOP.has(d.name) || d.name === "projects")) continue; // project code is never in a backup
+      if (!rel && d.name === OPENCODE_STAGE) continue; // the copies a backup makes, added by the backup itself
       // OpenCode's folder holds its login (data/opencode/auth.json), the employees' settings with their keys, caches
-      // and logs: none of it goes in a backup. (Its conversations will, once they are copied safely.)
+      // and logs: none of it is listed. The employees' conversations go in as consistent copies (OPENCODE_STAGE).
       if (!rel && d.name === "opencode-home") continue;
       if (d.name.endsWith(".tmp") && /\.\d+\.[0-9a-f]{8}\.tmp$/.test(d.name)) continue; // a half-written file from a crash
       if (d.name.includes("\n")) { skipped.push(r); continue; }
@@ -228,12 +272,28 @@ export async function backup(store: Store, opts: BackupOptions): Promise<{ file:
       throw new Error("running turns could not be stopped; no backup was made");
     }
   }
+  const stage = store.p(OPENCODE_STAGE);
   try {
+    fs.rmSync(stage, { recursive: true, force: true }); // copies a crashed backup left staged
     const listed = listFiles(store.root, skipRules(store));
+    // The OpenCode employees' conversations: a consistent copy of each database.
+    const dbFailed: string[] = [];
+    for (const rel of opencodeDbs(store)) {
+      const copy = `${OPENCODE_STAGE}/${path.basename(rel)}`;
+      try {
+        fs.mkdirSync(stage, { recursive: true, mode: 0o700 });
+        copySqlite(path.join(store.root, rel), path.join(store.root, copy), OPENCODE_SECRET_TABLES);
+        fs.chmodSync(path.join(store.root, copy), 0o600);
+        listed.files.push(copy);
+      } catch (e) {
+        dbFailed.push(`${rel} (an OpenCode employee's conversations; it could not be copied: ${(e as Error).message})`);
+      }
+    }
     const notes: ProjectNote[] = projects(store).filter((p) => fs.existsSync(repoDir(store, p)))
       .map((p) => ({ name: p, git: isGit(repoDir(store, p)), remote: remoteOf(store, p) }));
     const skipped = [
       ...listed.skipped,
+      ...dbFailed,
       ...listed.left.map((x) => `${x.path} (${x.why}, ${mb(x.bytes)})`),
       ...notes.map((p) => `projects/${p.name}/ (the code: ${p.remote ? `a restore clones it again from ${p.remote}; work not pushed there does not come back` : "it has no remote address, so a restore brings back an empty project"})`),
     ];
@@ -291,6 +351,7 @@ export async function backup(store: Store, opts: BackupOptions): Promise<{ file:
     }
     return { file: out, manifest };
   } finally {
+    fs.rmSync(stage, { recursive: true, force: true });
     if (live) {
       fs.rmSync(store.p("hold.json"), { force: true }); // 5. Hand out turns again.
       say("Turns are running again.");
@@ -389,6 +450,18 @@ export function restore(file: string, dataRoot: string, opts: { replace?: boolea
 
   const store = new Store(root);
   store.init(); // makes the folders a backup leaves out, such as backups/
+  // The OpenCode employees' conversations go back where OpenCode keeps them, open to the server's user only.
+  const staged = path.join(root, OPENCODE_STAGE);
+  if (fs.existsSync(staged)) {
+    const db = path.join(store.opencodeHome(), "db");
+    fs.mkdirSync(db, { recursive: true, mode: 0o700 });
+    for (const d of [store.opencodeHome(), db]) fs.chmodSync(d, 0o700);
+    for (const n of fs.readdirSync(staged).filter((x) => /^[\w-]+\.db$/.test(x))) {
+      fs.renameSync(path.join(staged, n), path.join(db, n));
+      fs.chmodSync(path.join(db, n), 0o600);
+    }
+    fs.rmSync(staged, { recursive: true, force: true });
+  }
   // The code of the projects is not in the backup: each is cloned again from the address noted there.
   // (A backup made before code was left out holds the folders; those are kept as they are.)
   const made: RestoreReport["projects"] = { cloned: [], notCloned: [], empty: [] };
