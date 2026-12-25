@@ -39,8 +39,10 @@ test("installing an engine puts the tested version in a folder of its own, check
     // Asked again, the checked copy is kept and npm is not run.
     assert.equal(await installEngine("codex", { root, npm: fakeNpm(d) }), program);
     assert.equal(calls(d).length, 1);
-    // Two at once share one install.
-    const [a, b] = await Promise.all([installEngine("opencode", { root, npm: fakeNpm(d) }), installEngine("opencode", { root, npm: fakeNpm(d) })]);
+    // Two at once share one install. (One stand-in for both: writing it again while the first runs it would cut
+    // that run short, as a shell reads its script as it goes.)
+    const npm = fakeNpm(d);
+    const [a, b] = await Promise.all([installEngine("opencode", { root, npm }), installEngine("opencode", { root, npm })]);
     assert.equal(a, b);
     assert.equal(calls(d).filter((c) => c.startsWith("opencode-ai@")).length, 1);
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
