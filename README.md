@@ -30,14 +30,12 @@ Each employee runs on one of three engines, chosen when you hire it:
 ## Install
 
 ```sh
-git clone https://github.com/abhishekbodhekar/TheOffice.git && cd TheOffice && ./install.sh
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/abhishekbodhekar/TheOffice/main/install.sh)"
 ```
 
-This installs the newest code, on `main`. The first tagged version, `v1.0.0` (23 November 2026), is older and
-has neither Codex nor OpenCode employees; add `--branch v1.0.0` to the clone to get it instead.
-
-The installer installs what is missing (Node.js, git), builds the browser pages, makes the office and can keep
-it running as a service. A first install asks four things. Each shows its default; Enter takes it.
+That one command fetches the newest version into `~/.the-office/app`, installs what is missing (Node.js, git),
+builds the browser pages, makes the office and can keep it running as a service. A first install asks four
+things. Each shows its default; Enter takes it.
 
 | It asks | Default | Notes |
 | --- | --- | --- |
@@ -51,55 +49,69 @@ token, open Michael, switch to Terminal and run `/login` once: terminal employee
 login. Then tell Michael what you want done. You hire employees on the Team page (New employee); Michael can
 ask you for a hire, and only you can approve it.
 
-Options:
+A home install also gives you an `office` command, in `~/.local/bin`; when that folder is not on your PATH,
+the installer says how to add it. The commands below are written `office`.
 
-| Command | What it does |
+Options go after the command and a name, for example `... install.sh)" install --system`:
+
+| Option | What it does |
 | --- | --- |
-| `./install.sh` | Install, or update after a `git pull`. |
-| `./install.sh --service` | Also keep it running as a service, without asking. |
-| `./install.sh --no-service` | Install only; you start the server yourself. |
-| `./install.sh --home` | Ubuntu/Debian: install in your home folder (the default), without asking. |
-| `./install.sh --system` | Ubuntu/Debian: code in `/opt/the-office`, data in `/var/lib/the-office`, run by its own user `office`. Employees then cannot reach your own account's files. Uses sudo. |
-| `./install.sh --restore FILE` | Install, and bring an office back from a backup file. |
-| `./install.sh --uninstall` | Remove the service. The data folder is never touched. |
-| `./install.sh --help` | Show this list. |
+| (none) | Install, or move to the newest version and install again. |
+| `--service` | Also keep it running as a service, without asking. |
+| `--no-service` | Install only; you start the server yourself (`office serve`). |
+| `--home` | Ubuntu/Debian: install in your home folder (the default), without asking. |
+| `--system` | Ubuntu/Debian: code in `/opt/the-office`, data in `/var/lib/the-office`, run by its own user `office`. Employees then cannot reach your own account's files. Uses sudo. |
+| `--restore FILE` | Install, and bring an office back from a backup file. |
+| `--uninstall` | Remove the service. The data folder is never touched. |
+| `--help` | Show this list. |
 
-Where things go on a home install: the code runs from the clone, data is in the folder you chose, and settings
-(token, user name, password, port) are in `~/.the-office/office.env`, readable only by you. The service starts
-at login on macOS (launchd) and at boot on Linux (systemd, which needs sudo once).
+Where things go on a home install: the code is in `~/.the-office/app`, data is in the folder you chose, and
+settings (token, user name, password, port) are in `~/.the-office/office.env`, readable only by you. The
+service starts at login on macOS (launchd) and at boot on Linux (systemd, which needs sudo once).
 
 To install without questions, give the answers in the environment:
 
 ```sh
-OFFICE_DATA=~/office-data OFFICE_USER=owner OFFICE_PASSWORD='a long password' \
-  OFFICE_PORT=4700 OFFICE_HOST=127.0.0.1 ./install.sh --service
+OFFICE_DATA=~/office-data OFFICE_USER=owner OFFICE_PASSWORD='a long password' OFFICE_PORT=4700 /bin/bash -c \
+  "$(curl -fsSL https://raw.githubusercontent.com/abhishekbodhekar/TheOffice/main/install.sh)" install --service
 ```
 
-More in `docs/install.md`: backups, moving to another machine, and what to do before you put the office on the
-internet.
+From a clone instead, with the newest code on `main` rather than a version:
+
+```sh
+git clone https://github.com/abhishekbodhekar/TheOffice.git && cd TheOffice && ./install.sh
+```
+
+The same options work there (`./install.sh --system`). More in `docs/install.md`: backups, moving to another
+machine, and what to do before you put the office on the internet.
 
 ## Update
 
-On `main`: `git pull`, then `./install.sh` again. It keeps the data folder and the saved login, and does not
-ask for them again. To be asked again, remove the `OFFICE_USER` and `OFFICE_PASSWORD` lines from the settings
-file. Take a backup first (`bin/office backup`) when the office matters.
+`office update` moves to the newest version and runs the installer again; running the install command again
+does the same. Either way it keeps the data folder and the saved login, and does not ask for them again. To be
+asked again, remove the `OFFICE_USER` and `OFFICE_PASSWORD` lines from the settings file. Take a backup first
+(`office backup`) when the office matters.
 
-`bin/office update` moves to the newest version tag, not to the newest code. Today that tag is `v1.0.0`, which
-is older than `main`: on an install from `main`, do not use it until a newer version is tagged.
+On a clone of `main`: `git pull`, then `./install.sh` again. There `office update` leaves the code as it is,
+because it is already newer than the newest version.
 
 ## Versions
 
-A version is a git tag such as `v1.0.0`; `package.json` carries the same number.
+A version is a git tag such as `v1.1.0`; `package.json` carries the same number.
 
 | Command | What it does |
 | --- | --- |
-| `bin/office version` | Which version this is (and the exact commit, when it is not a tag). |
-| `bin/office update` | Move to the newest version tag and run the installer again (it builds, and restarts the service). |
-| `bin/office update v1.0.0` | Move to that version, older or newer. |
+| `office version` | Which version this is (and the exact commit, when it is not a tag). |
+| `office update` | Move to the newest version and run the installer again (it builds, and restarts the service). Code newer than the newest version is left as it is. |
+| `office update v1.0.0` | Move to that version, older or newer. |
 
-`office update` works in the clone you installed from. It refuses when files in the clone were changed by hand.
-After `./install.sh --system` the running code is a copy in `/opt/the-office`: update the clone (`git pull`, or
-`git fetch --tags` and `git checkout` a version) and run `./install.sh --system` again.
+- `v1.1.0`, among other changes: the one-line install and the `office` command, employees on Codex and on
+  OpenCode, and a plan's usage limit that holds only that plan's employees.
+- `v1.0.0` (23 November 2026): the first release.
+
+`office update` works in the copy you installed from (`~/.the-office/app`, or your clone). It refuses when files
+there were changed by hand. After a system install the running code is a copy in `/opt/the-office`: run the
+install command again with `install --system`, or update your clone and run `./install.sh --system`.
 
 ## What's in it
 
@@ -165,8 +177,9 @@ manager answered from its old session.
 
 These exist and have tests where a test is possible, but nobody has run them for real yet:
 
-- `./install.sh --system` (Ubuntu/Debian, system folders, its own user).
-- `bin/office update` on an installed office with a service.
+- `--system` (Ubuntu/Debian, system folders, its own user).
+- The one-line install on macOS. (On Linux it was run for real, without a service.)
+- `office update` on an installed office with a service.
 - A tool server from outside (Settings, Tool servers) with the real Claude Code.
 - A backup made on Linux restored on a Mac. (Mac to Ubuntu was done and works.)
 - The phone pages on an iPhone or Android phone with a live terminal: dragging to scroll the terminal,

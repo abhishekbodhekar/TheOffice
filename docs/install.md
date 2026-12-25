@@ -3,26 +3,32 @@
 ## The quick way: install.sh (macOS, Ubuntu, Debian)
 
 ```sh
-git clone https://github.com/abhishekbodhekar/TheOffice.git
-cd TheOffice
-./install.sh
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/abhishekbodhekar/TheOffice/main/install.sh)"
 ```
+
+It fetches the newest version into `~/.the-office/app` (git is installed first when it is missing on
+Ubuntu/Debian). Options go after a name, as in `... install.sh)" install --system`. From a clone of the
+repository, `./install.sh` does the same with the clone's own code.
 
 It installs Node.js when it is missing or too old, builds the browser pages, and makes the office. A first
 install asks for the data folder (home installs; the default is `~/office-data`), the owner's user name and
 password, and the Claude token (optional; Enter skips it). Each question shows its default. A later run keeps
 what is in the settings file and does not ask again; to be asked again, remove that line from the file.
 
-- **In your home (macOS always, Ubuntu/Debian by default):** it runs from the clone as you, the
-  data in the folder you chose (`~/office-data` by default), the settings in `~/.the-office/office.env`. A service keeps it running:
+- **In your home (macOS always, Ubuntu/Debian by default):** it runs as you from `~/.the-office/app` (or the
+  clone), the data in the folder you chose (`~/office-data` by default), the settings in
+  `~/.the-office/office.env`, and an `office` command in `~/.local/bin`. A service keeps it running:
   at login on macOS, at boot on Linux (systemd, which needs sudo once). `--service` or
   `--no-service` skips the question.
 - **System folders (Ubuntu/Debian, `./install.sh --system`, or answer 2 when asked):** the code goes
   to `/opt/the-office`, the data to `/var/lib/the-office`, the settings to
   `/etc/the-office/office.env`, and a systemd service runs it as the user `office`. Choose this
   when employees should not be able to reach the files of your own account.
-- **Update:** `bin/office update` moves to the newest version (a git tag such as `v1.0.1`) and runs the installer again; on `main`, `git pull`, then `./install.sh` again. Nothing is asked twice, the data is kept, and it stays installed the way it was.
-- **Remove the service:** `./install.sh --uninstall`. Data, settings and code stay.
+- **Update:** `office update` moves to the newest version (a git tag such as `v1.1.0`) and runs the installer
+  again; running the install command again does the same. On a clone of `main`, `git pull`, then `./install.sh`
+  again (`office update` leaves code that is newer than the newest version as it is). Nothing is asked twice,
+  the data is kept, and it stays installed the way it was.
+- **Remove the service:** `--uninstall` (`./install.sh --uninstall` in a clone). Data, settings and code stay.
 - Without a terminal (a script, a container) give the values in the environment:
   `CLAUDE_CODE_OAUTH_TOKEN`, `OFFICE_PASSWORD`, and optionally `OFFICE_USER`, `OFFICE_PORT`, `OFFICE_HOST`.
 
@@ -124,10 +130,11 @@ libraries and fonts).
 Copy the backup file (`office-<time>.tar.gz`) to the machine, then:
 
 ```sh
-git clone https://github.com/abhishekbodhekar/TheOffice.git   # on a new machine
-cd TheOffice
-./install.sh --restore /path/to/office-<time>.tar.gz          # add --system for system folders
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/abhishekbodhekar/TheOffice/main/install.sh)" \
+  install --restore /path/to/office-<time>.tar.gz             # add --system for system folders
 ```
+
+From a clone, the same is `./install.sh --restore /path/to/office-<time>.tar.gz`.
 
 That one command installs what is missing, asks for the Claude token (a backup never
 holds it), stops the service if one runs, brings the office back, and starts it again.
