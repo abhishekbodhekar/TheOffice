@@ -11,7 +11,8 @@ import { APP_VERSION } from "./version.ts";
 
 export { APP_VERSION };
 /** Never part of a backup: other backups, and files that belong to one running server. */
-const SKIP_TOP = new Set(["backups", "server.lock", "hold.json", "control", "restore-report.json", "office-manifest.json", "backup-request.json"]);
+// engines: the office's own Codex and OpenCode programs, made for this machine and installed again on demand.
+const SKIP_TOP = new Set(["backups", "server.lock", "hold.json", "control", "restore-report.json", "office-manifest.json", "backup-request.json", "engines"]);
 
 /**
  * OpenCode keeps each employee's conversations in a SQLite database (opencode-home/db/<id>.db), open while its server

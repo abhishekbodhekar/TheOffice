@@ -7,24 +7,16 @@
 // asks Codex for the hash of its own hooks (hooks/list), checks the command is the one it wrote, and writes the hash.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { CodexRpc } from "./codex-rpc.ts";
+import { MANAGED, findProgram } from "../engines.ts";
 
-/** The Codex version the office was built and tested with. Others may work; the app-server protocol still changes. */
-export const CODEX_TESTED = "0.177";
+/** The Codex version the office was built and tested with (src/engines.ts). Others may work; the app-server protocol still changes. */
+export const CODEX_TESTED = MANAGED.codex.version;
 
-/** Where the `codex` program is: OFFICE_CODEX, else the PATH, else the usual user and system folders. */
+/** Where the `codex` program is: OFFICE_CODEX, else the office's own copy of the tested version, else the PATH and the usual folders. */
 export function codexBin(): string | null {
-  const own = process.env.OFFICE_CODEX;
-  if (own) return fs.existsSync(own) ? own : null;
-  const dirs = [...(process.env.PATH ?? "").split(path.delimiter), path.join(os.homedir(), ".local", "bin"), "/usr/local/bin", "/usr/bin", "/opt/homebrew/bin"];
-  for (const d of dirs) {
-    if (!d) continue;
-    const p = path.join(d, "codex");
-    try { fs.accessSync(p, fs.constants.X_OK); return p; } catch { /* not here */ }
-  }
-  return null;
+  return findProgram("codex")?.path ?? null;
 }
 
 export const isLoggedIn = (home: string) => fs.existsSync(path.join(home, "auth.json"));

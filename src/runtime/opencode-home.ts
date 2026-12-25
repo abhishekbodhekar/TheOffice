@@ -17,11 +17,11 @@
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { PASS_ENV } from "./claude.ts";
 import { STARTER_DIR } from "../skills.ts";
+import { MANAGED, findProgram } from "../engines.ts";
 
 /** The office's guard as it ships, beside this file (src/runtime/opencode-guard.mjs). */
 export const GUARD_SOURCE = path.join(path.dirname(fileURLToPath(import.meta.url)), "opencode-guard.mjs");
@@ -31,23 +31,15 @@ export const BRIDGE_CLIENT = path.join(path.dirname(fileURLToPath(import.meta.ur
 export const BUILTIN_SKILL = "customize-opencode";
 
 /** The OpenCode version the office was built and tried with (docs/opencode-trial.md). Others are refused. */
-export const OPENCODE_TESTED = "1.19.6";
+export const OPENCODE_TESTED = MANAGED.opencode.version;
 /** The package OpenCode installs into every config folder that lacks it, from npm, on its own. */
 export const PLUGIN_PACKAGE = "@opencode-ai/plugin";
 
 export const opencodeHomeOf = (configDir: string) => path.join(path.dirname(configDir), "opencode-home");
 
-/** Where the `opencode` program is: OFFICE_OPENCODE, else the PATH, else the usual user and system folders. */
+/** Where the `opencode` program is: OFFICE_OPENCODE, else the office's own copy of the tested version, else the PATH and the usual folders. */
 export function opencodeBin(): string | null {
-  const own = process.env.OFFICE_OPENCODE;
-  if (own) return fs.existsSync(own) ? own : null;
-  const dirs = [...(process.env.PATH ?? "").split(path.delimiter), path.join(os.homedir(), ".local", "bin"), "/usr/local/bin", "/usr/bin", "/opt/homebrew/bin"];
-  for (const d of dirs) {
-    if (!d) continue;
-    const p = path.join(d, "opencode");
-    try { fs.accessSync(p, fs.constants.X_OK); return p; } catch { /* not here */ }
-  }
-  return null;
+  return findProgram("opencode")?.path ?? null;
 }
 
 export interface OpenCodePaths {

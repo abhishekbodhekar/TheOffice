@@ -21,6 +21,7 @@ import { WebServer } from "./web/server.ts";
 import { askedBackup } from "./backup-asked.ts";
 import { backup, restore } from "./backup.ts";
 import { update, versionLine } from "./version.ts";
+import { MANAGED, MANAGED_ENGINES, engineRows, installEngine, setEnginesRoot, type ManagedEngine } from "./engines.ts";
 import { ownerSay, sendMessage } from "./engine/mail.ts";
 import { answerAsk, approveHire, declineHire, rosterLine } from "./engine/team.ts";
 import { addProject, isGit, projects, repoDir, retireWorkspace } from "./engine/projects.ts";
@@ -49,6 +50,8 @@ const HELP = `office: run a lasting team of AI agents.
   office schedule add ID --every MINUTES "text"   a recurring message to an employee
   office schedule list | drop SCHEDULE_ID
   office usage                              tokens and estimated cost per employee
+  office engines                            the engines employees run on: tested, in use, newer on npm
+  office engines install codex|opencode     install the office's own copy of the tested version
   office backup [--out FILE] [--wait SECONDS]   one backup file of the whole office (safe while the server runs)
   office restore FILE [--replace]           restore a backup into the data folder, and print the report
   office tree                               the team by reporting line, with live state
@@ -123,6 +126,24 @@ export function showEvent(e: RecordEvent): string {
   }
 }
 
+/** `office engines` and `office engines install NAME`. */
+async function engines(rest: string[]): Promise<void> {
+  if (rest[0] === "install") {
+    const name = rest[1] as ManagedEngine;
+    if (!MANAGED_ENGINES.includes(name)) fail(`install which engine? ${MANAGED_ENGINES.join(" or ")}`);
+    console.log(`Installing ${MANAGED[name].npm}@${MANAGED[name].version} for the office…`);
+    try { console.log(`Installed: ${await installEngine(name)}`); }
+    catch (e) { fail(String((e as Error)?.message ?? e)); }
+    return;
+  }
+  if (rest[0]) fail(`unknown: office engines ${rest[0]}. Try: office engines, or office engines install codex|opencode`);
+  for (const r of await engineRows()) {
+    const now = r.engine === "claude" ? r.version : r.program ? `${r.version ?? "?"} (${r.from === "office" ? "the office's own copy" : r.from === "env" ? "named in the environment" : r.program})` : "not installed";
+    console.log(`${r.engine.padEnd(9)} tested ${r.tested.padEnd(9)} in use: ${now}${r.newer ? `   newer on npm: ${r.newer}` : ""}${r.kept.length ? `   kept: ${r.kept.join(", ")}` : ""}`);
+    if (r.note) console.log(`          ${r.note}`);
+  }
+}
+
 async function main() {
   const [cmd, ...argv] = process.argv.slice(2);
   const { flags, rest, one } = parse(argv);
@@ -130,6 +151,8 @@ async function main() {
   if (cmd === "version") return console.log(versionLine());
   if (cmd === "update") process.exit(update(rest[0], (l) => console.log(l)));
   const store = new Store(one("data") ?? process.env.OFFICE_DATA ?? "data");
+  setEnginesRoot(store.p("engines"));
+  if (cmd === "engines") return engines(rest);
   if (cmd === "restore") {
     if (!rest[0]) fail("restore needs a backup file");
     const report = restore(rest[0], store.root, { replace: Boolean(flags.replace), say: (l) => console.log(l) });

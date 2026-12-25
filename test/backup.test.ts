@@ -178,6 +178,9 @@ test("a backup while the server runs: new turns are held, a long turn is cut, an
   const engine = new Engine(store, rt, { procs: noProcs, pollMs: 10 });
   engine.start();
   fs.writeFileSync(store.p("server.lock"), JSON.stringify({ pid: 4242, started: "then" }));
+  // The office's own engine programs are made for this machine and installed again on demand: never in a backup.
+  fs.mkdirSync(store.p("engines/codex-0.177.4/node_modules/.bin"), { recursive: true });
+  fs.writeFileSync(store.p("engines/codex-0.177.4/node_modules/.bin/codex"), "#!/bin/sh\n");
   ownerSay(store, pam.id, "A long job.");
   while (!store.state(pam.id).lock) await sleep(10);
 
@@ -192,6 +195,7 @@ test("a backup while the server runs: new turns are held, a long turn is cut, an
   assert.equal(heldDuring, 0, "no turn started while the backup was being made");
   assert.ok(!fs.existsSync(store.p("hold.json")));
   assert.ok(!Object.keys(manifest.files).some((f) => f === "server.lock" || f === "hold.json" || f.startsWith("control/")));
+  assert.ok(!Object.keys(manifest.files).some((f) => f.startsWith("engines/")), "the engines folder is left out");
 
   // Afterwards the floor runs again: Jim's held turn, and Pam's recovery.
   while (store.state(jim.id).turns < 1 || store.state(pam.id).turns < 1) await sleep(10);
