@@ -26,7 +26,7 @@ export interface EngineSpec {
 }
 
 export const MANAGED: Record<ManagedEngine, EngineSpec> = {
-  codex: { npm: "@openai/codex", version: "0.177.4", program: "codex", envName: "OFFICE_CODEX" },
+  codex: { npm: "@openai/codex", version: "0.180.0", program: "codex", envName: "OFFICE_CODEX" },
   opencode: { npm: "opencode-ai", version: "1.19.6", program: "opencode", envName: "OFFICE_OPENCODE" },
 };
 
