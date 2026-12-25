@@ -107,7 +107,9 @@ A version is a git tag such as `v1.1.0`; `package.json` carries the same number.
 | `office update v1.0.0` | Move to that version, older or newer. |
 
 - `v1.2.0`: the office installs its own Codex and OpenCode and shows its engines (Settings, Engines;
-  `office engines`); Claude Code 2.1.358 and Codex 0.180.0.
+  `office engines`); Claude Code 2.1.358 and Codex 0.180.0. A Claude terminal turn now counts the tokens of its
+  last reply (a turn of one short reply used to count none), and a Codex employee's Terminal tab opens on its
+  conversation, without asking whether to trust the folder.
 - `v1.1.0`, among other changes: the one-line install and the `office` command, employees on Codex and on
   OpenCode, and a plan's usage limit that holds only that plan's employees.
 - `v1.0.0` (23 November 2026): the first release.
