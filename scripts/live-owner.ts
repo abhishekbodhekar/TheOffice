@@ -2,6 +2,11 @@
 import type { Store } from "../src/store/store.ts";
 import { answerPermission } from "../src/engine/permissions.ts";
 
+// The live checks' token. An office secret cannot be named CLAUDE_CODE_OAUTH_TOKEN (the office keeps that name for
+// itself), so a check run from inside an office takes it as LIVE_CLAUDE_TOKEN and hands it on under the name Claude
+// reads. Every live script imports this file, so this runs before any of them starts a server.
+if (process.env.LIVE_CLAUDE_TOKEN) process.env.CLAUDE_CODE_OAUTH_TOKEN = process.env.LIVE_CLAUDE_TOKEN;
+
 export function standInOwner(store: Store, except: RegExp | null = null): string[] {
   const allowed: string[] = [];
   setInterval(() => {

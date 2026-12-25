@@ -1,6 +1,7 @@
 // Live check of the terminal runtime. Michael runs as a live Claude Code terminal: he takes a job, is asked
 // a permission question, uses an office tool, keeps his session across a server restart, and compacts.
 // usage: CLAUDE_CODE_OAUTH_TOKEN=... node scripts/live-terminal.ts <empty folder>
+//    or: office-secret run LIVE_CLAUDE_TOKEN -- node scripts/live-terminal.ts <empty folder>   (see live-owner.ts)
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";

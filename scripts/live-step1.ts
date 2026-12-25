@@ -1,5 +1,7 @@
 // Live check for build step 1. Runs real turns on the smallest model.
 // usage: CLAUDE_CODE_OAUTH_TOKEN=... node scripts/live-step1.ts <empty data folder>
+//    or, from inside an office, with the token saved as a secret named LIVE_CLAUDE_TOKEN (a secret cannot take the
+//    name above): office-secret run LIVE_CLAUDE_TOKEN -- node scripts/live-step1.ts <empty data folder>
 // Proves: a turn, resume, attached image and PDF, a hard kill of the server mid-turn, and recovery.
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
