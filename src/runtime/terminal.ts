@@ -32,6 +32,15 @@ interface Turn {
   slash: boolean;
   /** The transcript has reported a compaction during this turn. */
   compacted: boolean;
+  /** The last words of a reply the transcript gave in this turn. */
+  lastText: string;
+}
+
+/** The turn's last reply, as the Stop hook names it, is the one the transcript gave last (or ends with it). */
+function sameReply(seen: string, named: string): boolean {
+  const flat = (s: string) => s.replace(/\s+/g, " ").trim();
+  const a = flat(seen);
+  return a !== "" && flat(named).endsWith(a);
 }
 
 interface Term {
@@ -260,7 +269,21 @@ export class TerminalRuntime implements Runtime {
       }
     } else if (name === "Stop") {
       this.readTail(t);
-      this.endTurn(t, { ok: true, result: String(ev.last_assistant_message ?? "") });
+      const result = String(ev.last_assistant_message ?? "");
+      // Claude Code writes the turn's last reply to its transcript just after this hook (about 0.2 s; seen on 2.1.326
+      // and 2.1.358). Ended now, the turn would miss that line: its words would come after the turn's end and its
+      // tokens would never be counted. So the tail is read on until that reply is in, for 2 s at most. The hook
+      // itself is answered at once.
+      const turn = t.turn;
+      if (turn && result.trim() && !sameReply(turn.lastText, result)) {
+        void (async () => {
+          for (let i = 0; i < 40 && t.turn === turn && !t.exited && !sameReply(turn.lastText, result); i++) {
+            await sleep(50);
+            this.readTail(t);
+          }
+          if (t.turn === turn) this.endTurn(t, { ok: true, result });
+        })();
+      } else this.endTurn(t, { ok: true, result });
     } else if (name === "StopFailure") {
       // The turn ended on an error from Claude (the API failed, or a limit): it is over, and it did not succeed.
       this.readTail(t);
@@ -442,6 +465,7 @@ export class TerminalRuntime implements Runtime {
       }
       for (const b of m.message.content ?? []) {
         if (b.type === "text" && b.text) {
+          if (t.turn) t.turn.lastText = b.text;
           this.say(t, { type: "text", text: b.text });
           if (m.isApiErrorMessage && out) {
             out.error = b.text.slice(0, 600);
@@ -691,7 +715,7 @@ export class TerminalRuntime implements Runtime {
         };
         let done = false;
         const turn: Turn = {
-          emit, out, accepted: false, slash, compacted: false,
+          emit, out, accepted: false, slash, compacted: false, lastText: "",
           finish: (over) => {
             if (done) return;
             done = true;

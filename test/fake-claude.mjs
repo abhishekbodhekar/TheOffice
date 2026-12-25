@@ -95,11 +95,15 @@ async function prompt(text) {
     line({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-1", content: r.result.content, is_error: r.result.isError }] } });
     said = `tools: ${r.names.length}`;
   }
-  reply([{ type: "text", text: said }]);
+  // LATE: the reply's transcript line is written 200 ms after the Stop hook, as the real one does (seen on 2.1.326
+  // and 2.1.358). Otherwise it is written first.
+  const late = /LATE/.test(text);
+  if (!late) reply([{ type: "text", text: said }]);
   // The reply goes above the box: the box (its rule and its one row) is wiped, the reply written, the box drawn under it.
   process.stdout.write(`\r\x1b[2K\x1b[1A\x1b[2K${said}\r\n`);
   box();
   hook("Stop", { last_assistant_message: said });
+  if (late) { await new Promise((r) => setTimeout(r, 200)); reply([{ type: "text", text: said }]); }
 }
 
 // The input box, drawn as the real one is: a rule, then ❯ and what is typed, or a dim hint when it is empty.

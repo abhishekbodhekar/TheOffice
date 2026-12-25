@@ -50,9 +50,13 @@ const texts = () => store.readRecord(m, store.state(m).sessionId).filter((e) => 
 
 await office("say", m, "Three things, in this order. 1) Remember the code word FIG-9. 2) Run exactly this with the Bash tool: openssl rand -hex 4   3) Send Pam one message with send_message: type inform, subject HELLO, work test, body 'the terminal works'. Then reply with the hex output only.");
 const first = await until("the first turn", () => turnsDone(1));
-// The reply's words reach the record from Claude's transcript, which Claude Code writes just after its Stop hook
-// (about 0.2 s; seen on 2.1.326 and 2.1.358 alike), so they come a moment after the turn's end: give them a few seconds.
-await until("the reply's words", () => texts().length > 0, 5_000);
+// Claude Code writes a turn's last reply to its transcript just after its Stop hook (about 0.2 s; 2.1.326 and 2.1.358
+// alike). The office waits for it, so the words are in the record, inside the turn, when the turn ends.
+const replyInTurn = () => {
+  const kinds = store.readRecord(m, store.state(m).sessionId).filter((e) => e.type === "text" || e.type === "turn_ended").map((e) => e.type);
+  return kinds.length > 0 && kinds.every((k, i) => k !== "turn_ended" || kinds[i - 1] === "text");
+};
+const usageRows = () => fs.readFileSync(path.join(root, "usage.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((u) => u.employee === m);
 const session = store.state(m).sessionId;
 const rec1 = store.readRecord(m, session);
 const one = {
@@ -63,6 +67,8 @@ const one = {
   usedOfficeTool: rec1.some((e) => e.type === "tool_use" && e.name === "mcp__office__send_message"),
   pamGotMail: store.messages().some((x) => x.from === m && x.to === pam && /HELLO/i.test(x.subject)),
   wordsRecorded: texts().length > 0,
+  replyInTurn: replyInTurn(),
+  outputTokens: usageRows().at(-1)?.output ?? 0,
   contextTokens: store.state(m).contextTokens,
 };
 
@@ -72,7 +78,8 @@ await sleep(3000);
 server = serve();
 await office("say", m, "Without opening any file: what is the code word? Reply with it only.");
 const second = await until("the turn after a restart", () => turnsDone(2));
-const two = { finished: second, sameSession: store.state(m).sessionId === session, answer: texts().at(-1)?.slice(0, 80) };
+// A turn of one short reply: before the office waited for the reply's line, such a turn counted no tokens at all.
+const two = { finished: second, sameSession: store.state(m).sessionId === session, answer: texts().at(-1)?.slice(0, 80), replyInTurn: replyInTurn(), outputTokens: usageRows().at(-1)?.output ?? 0 };
 
 await office("compact", m);
 const before = store.state(m).contextTokens;
@@ -84,6 +91,7 @@ await sleep(2000);
 const result = { one, two, three, lastError: store.state(m).lastError };
 console.log(JSON.stringify(result, null, 2));
 const ok = one.finished && one.session && one.ranCommand && one.permissionQuestions === 1 && one.usedOfficeTool && one.pamGotMail && one.wordsRecorded
-  && two.finished && two.sameSession && /FIG-9/.test(two.answer ?? "") && three.finished && three.recorded;
+  && one.replyInTurn && one.outputTokens > 0
+  && two.finished && two.sameSession && /FIG-9/.test(two.answer ?? "") && two.replyInTurn && two.outputTokens > 0 && three.finished && three.recorded;
 console.log(ok ? "LIVE TERMINAL: PASS" : "LIVE TERMINAL: FAIL");
 process.exit(ok ? 0 : 1);
