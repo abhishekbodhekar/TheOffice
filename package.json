@@ -13,7 +13,7 @@
   "scripts": {
     "test": "node scripts/test.mjs",
     "typecheck": "tsc --noEmit",
-    "build:web": "npm --prefix web install --no-audit --no-fund && npm --prefix web run build",
+    "build:web": "npm --prefix web ci --no-audit --no-fund && npm --prefix web run build",
     "office": "node src/cli.ts"
   },
   "dependencies": {
