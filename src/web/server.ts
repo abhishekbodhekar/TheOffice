@@ -737,9 +737,6 @@ export class WebServer {
       return codexStatus(store.codexHome(), codex.bin(), codex.sandbox);
     });
 
-    // The office's OpenCode: installed at the tried version, the providers its login has, their models and its default
-    // model. The owner logs the office in to a provider here with an API key, or on the command line (the commands are
-    // in the answer). A key goes from the page through OpenCode into its own auth.json: never logged, kept or sent back.
     // The engines: the versions this release was tried with, what runs now, what is newer on npm. Codex and OpenCode
     // are installed by the office itself, at the tested version, as a job in the background that the page asks about.
     const engineErrors = new Map<ManagedEngine, string>();
@@ -761,6 +758,9 @@ export class WebServer {
       return { started: true };
     });
 
+    // The office's OpenCode: installed at the tried version, the providers its login has, their models and its default
+    // model. The owner logs the office in to a provider here with an API key, or on the command line (the commands are
+    // in the answer). A key goes from the page through OpenCode into its own auth.json: never logged, kept or sent back.
     const opencode = (this.opencodeInfo = this.opts.opencode ?? new OpenCodeInfo({ servers: new OpenCodeServers(), configDir: () => store.claudeHome() }));
     const opencodeFailed = (e: unknown): never => bad(`OpenCode: ${String((e as Error)?.message ?? e).slice(0, 300)}`);
     R("GET", "/api/opencode", ({ url }) => opencode.status(url.searchParams.get("fresh") === "1"));
