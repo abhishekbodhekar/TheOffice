@@ -301,7 +301,6 @@ function answerQuestions(rpc: CodexRpc, req: () => TurnRequest | null): void {
   rpc.onRequest.set("item/tool/requestUserInput", () => ({ answers: {} }));
 }
 
-/** The sandbox of one turn the office starts. */
 /**
  * The employee's working folder, untrusted for Codex: an app-server setting (`-c`), so it holds over a trust saved in
  * Codex's config.toml. Codex loads a folder's own `.codex` settings (its config, hooks) only when the folder is
@@ -312,6 +311,7 @@ function answerQuestions(rpc: CodexRpc, req: () => TurnRequest | null): void {
  */
 export const untrustedFolder = (cwd: string): string => `projects={${JSON.stringify(cwd)}={trust_level="untrusted"}}`;
 
+/** The sandbox of one turn the office starts. */
 const sandboxOf = (spec: SessionSpec) => ({ type: "workspaceWrite", writableRoots: writableOf(spec), networkAccess: true, excludeTmpdirEnvVar: false, excludeSlashTmp: false });
 
 /** What a host is started with: when this changes, the host is started again (as a Claude terminal is). */
