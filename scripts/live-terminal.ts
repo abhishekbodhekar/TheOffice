@@ -50,6 +50,9 @@ const texts = () => store.readRecord(m, store.state(m).sessionId).filter((e) => 
 
 await office("say", m, "Three things, in this order. 1) Remember the code word FIG-9. 2) Run exactly this with the Bash tool: openssl rand -hex 4   3) Send Pam one message with send_message: type inform, subject HELLO, work test, body 'the terminal works'. Then reply with the hex output only.");
 const first = await until("the first turn", () => turnsDone(1));
+// The reply's words reach the record from Claude's transcript, which Claude Code writes just after its Stop hook
+// (about 0.2 s; seen on 2.1.326 and 2.1.358 alike), so they come a moment after the turn's end: give them a few seconds.
+await until("the reply's words", () => texts().length > 0, 5_000);
 const session = store.state(m).sessionId;
 const rec1 = store.readRecord(m, session);
 const one = {

@@ -6,6 +6,11 @@ import { answerPermission } from "../src/engine/permissions.ts";
 // itself), so a check run from inside an office takes it as LIVE_CLAUDE_TOKEN and hands it on under the name Claude
 // reads. Every live script imports this file, so this runs before any of them starts a server.
 if (process.env.LIVE_CLAUDE_TOKEN) process.env.CLAUDE_CODE_OAUTH_TOKEN = process.env.LIVE_CLAUDE_TOKEN;
+// The checks' throwaway offices have no Claude login of their own, only the token. So, unless the run says
+// otherwise: a hire runs as SDK (as when these checks were written; a script that wants a terminal says so), and an
+// employee set to run as a terminal is given the token too.
+process.env.OFFICE_DEFAULT_RUNTIME ??= "sdk";
+process.env.OFFICE_TERMINAL_TOKEN ??= "1";
 
 export function standInOwner(store: Store, except: RegExp | null = null): string[] {
   const allowed: string[] = [];
