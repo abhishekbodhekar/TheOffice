@@ -36,26 +36,46 @@ export function versionLine(): string {
   return `The Office ${APP_VERSION}${at && at !== `v${APP_VERSION}` ? ` (${at})` : ""}`;
 }
 
-/** Move this install to a version (the newest when none is named), then run the installer again. */
-export function update(want: string | undefined, say: (line: string) => void): number {
-  if (!fs.existsSync(path.join(APP_DIR, ".git"))) {
-    throw new Error(`${APP_DIR} is not a git clone, so it cannot update itself. In the clone you installed from: git fetch --tags, git checkout the version, then ./install.sh again.`);
+export interface UpdateOptions {
+  /** The clone to move. The code this runs from, unless a test names another. */
+  dir?: string;
+  /** Runs the installer in the clone and gives its exit status. */
+  install?: (dir: string) => number;
+}
+
+const runInstaller = (dir: string) => spawnSync(path.join(dir, "install.sh"), [], { stdio: "inherit", cwd: dir }).status ?? 1;
+
+/**
+ * Move this install to a version (the newest when none is named), then run the installer again.
+ * With no version named, code that is already newer than the newest version (a clone of main) is left alone:
+ * moving it to the tag would take it back.
+ */
+export function update(want: string | undefined, say: (line: string) => void, opts: UpdateOptions = {}): number {
+  const dir = opts.dir ?? APP_DIR;
+  const g = (...args: string[]) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  if (!fs.existsSync(path.join(dir, ".git"))) {
+    throw new Error(`${dir} is not a git clone, so it cannot update itself. In the clone you installed from: git fetch --tags, git checkout the version, then ./install.sh again.`);
   }
-  if (git("status", "--porcelain", "--untracked-files=no")) throw new Error(`files in ${APP_DIR} were changed by hand. Put them back (git stash, or git checkout), then update.`);
+  if (g("status", "--porcelain", "--untracked-files=no")) throw new Error(`files in ${dir} were changed by hand. Put them back (git stash, or git checkout), then update.`);
   say("Looking for versions…");
-  execFileSync("git", ["-C", APP_DIR, "fetch", "--tags", "--quiet", "origin"], { stdio: "inherit" });
-  const tags = git("tag", "--list", "v*").split("\n");
+  execFileSync("git", ["-C", dir, "fetch", "--tags", "--quiet", "origin"], { stdio: "inherit" });
+  const tags = g("tag", "--list", "v*").split("\n");
   const target = want ? tagOf(want) : newestTag(tags);
   if (want && !target) throw new Error(`"${want}" is not a version. A version looks like v1.0.0.`);
   if (!target) throw new Error("this repository has no version tags yet.");
   if (!tags.includes(target)) throw new Error(`there is no version ${target}. The newest is ${newestTag(tags) ?? "none"}.`);
-  const here = git("rev-parse", "HEAD");
-  const there = git("rev-parse", `${target}^{commit}`);
+  const here = g("rev-parse", "HEAD");
+  const there = g("rev-parse", `${target}^{commit}`);
   if (here === there) { say(`Already on ${target}.`); return 0; }
+  if (!want && spawnSync("git", ["-C", dir, "merge-base", "--is-ancestor", there, here]).status === 0) {
+    say(`This code is newer than ${target}, the newest version, so it stays as it is.`);
+    say(`To update code from main: git pull in ${dir}, then ./install.sh again. To go to ${target} anyway: office update ${target}.`);
+    return 0;
+  }
   say(`Moving from ${APP_VERSION} to ${target}.`);
-  git("checkout", "--quiet", target);
+  g("checkout", "--quiet", target);
   say("Running the installer (it builds, and restarts the service if there is one).");
-  const r = spawnSync(path.join(APP_DIR, "install.sh"), [], { stdio: "inherit", cwd: APP_DIR });
-  if (r.status !== 0) say(`The installer did not finish. To go back: git -C "${APP_DIR}" checkout ${here}, then ./install.sh.`);
-  return r.status ?? 1;
+  const status = (opts.install ?? runInstaller)(dir);
+  if (status !== 0) say(`The installer did not finish. To go back: git -C "${dir}" checkout ${here}, then ./install.sh.`);
+  return status;
 }
