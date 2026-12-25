@@ -29,6 +29,7 @@ import { codexBin, sandboxProblem } from "../runtime/codex-home.ts";
 import { OpenCodeInfo } from "../runtime/opencode-info.ts";
 import { OpenCodeServers } from "../runtime/opencode-server.ts";
 import { opencodeModel } from "../runtime/opencode-home.ts";
+import { MANAGED, MANAGED_ENGINES, engineRows, installEngine, type Fetch, type ManagedEngine } from "../engines.ts";
 import { ENGINES, type Attachment, type Employee, type Engine as EngineName, type OfficeSettings, type RecordEvent, type Schedule } from "../types.ts";
 
 const COOKIE = "office_session";
@@ -93,6 +94,8 @@ export interface WebOptions {
   codex?: { bin: () => string | null; sandbox: () => string | null };
   /** The office's OpenCode as the Settings page and the hire form see it; share the OpenCode runtime's servers (tests give their own). */
   opencode?: OpenCodeInfo;
+  /** Where the engines are installed, the npm that installs them and how npm's registry is asked (tests give their own). */
+  engines?: { root?: string | null; npm?: string; fetch?: Fetch };
 }
 
 export class WebServer {
@@ -737,6 +740,27 @@ export class WebServer {
     // The office's OpenCode: installed at the tried version, the providers its login has, their models and its default
     // model. The owner logs the office in to a provider here with an API key, or on the command line (the commands are
     // in the answer). A key goes from the page through OpenCode into its own auth.json: never logged, kept or sent back.
+    // The engines: the versions this release was tried with, what runs now, what is newer on npm. Codex and OpenCode
+    // are installed by the office itself, at the tested version, as a job in the background that the page asks about.
+    const engineErrors = new Map<ManagedEngine, string>();
+    const eo = this.opts.engines ?? {};
+    R("GET", "/api/engines", async () => ({ engines: await engineRows({ root: eo.root, fetch: eo.fetch }), errors: Object.fromEntries(engineErrors) }));
+    R("POST", "/api/engines/:name/install", ({ params }) => {
+      const name = params[0] as ManagedEngine;
+      if (!MANAGED_ENGINES.includes(name)) throw new HttpError(400, "no such engine");
+      engineErrors.delete(name);
+      store.log("engine-install", { engine: name, version: MANAGED[name].version, by: "owner" });
+      installEngine(name, { root: eo.root, npm: eo.npm }).then(
+        (program) => store.log("engine-installed", { engine: name, version: MANAGED[name].version, program }),
+        (e) => {
+          const error = String((e as Error)?.message ?? e).slice(0, 500);
+          engineErrors.set(name, error);
+          store.log("engine-install-failed", { engine: name, version: MANAGED[name].version, error });
+        },
+      );
+      return { started: true };
+    });
+
     const opencode = (this.opencodeInfo = this.opts.opencode ?? new OpenCodeInfo({ servers: new OpenCodeServers(), configDir: () => store.claudeHome() }));
     const opencodeFailed = (e: unknown): never => bad(`OpenCode: ${String((e as Error)?.message ?? e).slice(0, 300)}`);
     R("GET", "/api/opencode", ({ url }) => opencode.status(url.searchParams.get("fresh") === "1"));

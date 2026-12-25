@@ -155,7 +155,7 @@ export function installedVersions(engine: ManagedEngine, r: string | null = root
 
 // ------------------------------------------------------------------ what is published
 
-type Fetch = (url: string, init?: { signal?: AbortSignal }) => Promise<{ ok: boolean; json(): Promise<any> }>;
+export type Fetch = (url: string, init?: { signal?: AbortSignal }) => Promise<{ ok: boolean; json(): Promise<any> }>;
 const published = new Map<string, { at: number; version: string | null }>();
 const PUBLISHED_KEEP_MS = 60 * 60_000;
 
@@ -237,7 +237,7 @@ export async function engineRows(opts: { root?: string | null; fetch?: Fetch } =
     const version = found ? (found.from === "office" ? spec.version : programVersion(found.path)) : null;
     const newest = await latestPublished(spec.npm, f);
     let note: string | null = null;
-    if (!found) note = "Not installed. Install the tested version here, or with: office engines install " + engine;
+    if (!found) note = "Install the tested version here, or with: office engines install " + engine;
     else if (found.from === "path" && version !== spec.version) note = `The one on the machine is ${version ?? "of unknown version"}; the office was tried with ${spec.version}. Install the tested version to use that instead.`;
     else if (found.from === "path") note = "The one on the machine is the tested version. Installing the office's own copy keeps it from changing under the office.";
     if (engine === "opencode") {

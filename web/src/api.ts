@@ -7,6 +7,21 @@ import type {
 export type { AskRequest, Attachment, Employee, HireRequest, Message, OfficeSettings, PermissionRequest, RecordEvent, Schedule, Task };
 
 /** The office's Codex, as Settings shows it (`/api/codex`). */
+/** One engine in Settings: the version this release was tried with, what runs now, and what is newer on npm. */
+export interface EngineRow {
+  engine: "claude" | "codex" | "opencode";
+  tested: string;
+  program: string | null;
+  from: "env" | "office" | "path" | "bundled" | null;
+  version: string | null;
+  newer: string | null;
+  installed: boolean;
+  installing: boolean;
+  kept: string[];
+  note: string | null;
+}
+export interface EnginesView { engines: EngineRow[]; errors: Partial<Record<"codex" | "opencode", string>> }
+
 export interface CodexStatus {
   installed: boolean;
   version: string | null;

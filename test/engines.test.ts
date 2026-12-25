@@ -137,7 +137,7 @@ test("the engines picture: tested, in use, newer on npm, and OpenCode's 2.x line
     assert.equal(by.codex!.newer, "99.1.0");
     assert.equal(by.opencode!.program, null, "the named program is missing");
     assert.equal(by.opencode!.newer, null, "1.x has nothing newer");
-    assert.match(by.opencode!.note ?? "", /Not installed/);
+    assert.match(by.opencode!.note ?? "", /Install the tested version here, or with: office engines install opencode/);
     assert.match(by.opencode!.note ?? "", /2\.6\.7 \(the 2\.x line, @opencode\/cli\) is published; the office is built on 1\.x/);
   } finally {
     process.env.PATH = saved.PATH;

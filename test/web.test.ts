@@ -457,3 +457,50 @@ test("the owner logs the office in to Codex from the browser with a one-time cod
   await none.stop();
   await o.stop();
 });
+
+test("engines: Settings sees tested, in use and newer; an install runs in the background, and a failed one is shown", async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "office-web-eng-"));
+  // A stand-in npm: Codex installs (its program says the version asked for); OpenCode fails.
+  const npm = path.join(d, "fake-npm");
+  fs.writeFileSync(npm, `#!/bin/sh
+spec=""; for a in "$@"; do spec="$a"; done
+pkg="\${spec%@*}"; version="\${spec##*@}"
+case "$pkg" in opencode-ai) echo "E404 not today" >&2; exit 1 ;; esac
+mkdir -p node_modules/.bin
+printf '#!/bin/sh\\necho "codex-cli %s"\\n' "$version" > node_modules/.bin/codex
+chmod 755 node_modules/.bin/codex
+`, { mode: 0o755 });
+  const fetchStub = async (url: string) => ({ ok: true, json: async () => ({ version: url.includes("codex") ? "0.999.0" : "0.0.1" }) });
+  const saved = process.env.OFFICE_OPENCODE;
+  process.env.OFFICE_OPENCODE = path.join(d, "no-opencode");
+  const o = await office(undefined, { engines: { root: path.join(d, "engines"), npm, fetch: fetchStub } });
+  try {
+    assert.equal((await o.api("GET", "/api/engines")).status, 401);
+    await o.login();
+    const first = await o.api("GET", "/api/engines");
+    assert.equal(first.status, 200);
+    assert.deepEqual(first.body.engines.map((r: any) => r.engine), ["claude", "codex", "opencode"]);
+    assert.equal(first.body.engines[0].from, "bundled");
+    assert.equal(first.body.engines[2].program, null);
+    assert.equal((await o.api("POST", "/api/engines/nope/install")).status, 400);
+
+    assert.deepEqual((await o.api("POST", "/api/engines/codex/install")).body, { started: true });
+    let codex: any;
+    for (let i = 0; i < 100 && !codex?.installed; i++) { await sleep(50); codex = (await o.api("GET", "/api/engines")).body.engines[1]; }
+    assert.equal(codex.installed, true);
+    assert.equal(codex.from, "office");
+    assert.equal(codex.newer, "0.999.0");
+
+    await o.api("POST", "/api/engines/opencode/install");
+    let errors: any = {};
+    for (let i = 0; i < 100 && !errors.opencode; i++) { await sleep(50); errors = (await o.api("GET", "/api/engines")).body.errors; }
+    assert.match(errors.opencode, /npm ended with 1: E404 not today/);
+    const log = fs.readFileSync(o.store.p("log.jsonl"), "utf8");
+    assert.match(log, /"event":"engine-installed","engine":"codex"/);
+    assert.match(log, /"event":"engine-install-failed","engine":"opencode"/);
+  } finally {
+    await o.stop();
+    if (saved === undefined) delete process.env.OFFICE_OPENCODE; else process.env.OFFICE_OPENCODE = saved;
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+});

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ModelPicker } from "./ModelPicker.tsx";
 import {
   api, cost, errorText, fullTime, tokens, when,
-  type BackupMade, type BackupsView, type CodexLoginView, type CodexStatus, type Floor, type OpenCodeChoice, type OpenCodeStatus, type OfficeSettings, type SettingsView, type TaskRow, type UsageView,
+  type BackupMade, type BackupsView, type CodexLoginView, type CodexStatus, type EnginesView, type Floor, type OpenCodeChoice, type OpenCodeStatus, type OfficeSettings, type SettingsView, type TaskRow, type UsageView,
 } from "./api.ts";
 
 // ---- limits ----
@@ -932,6 +932,86 @@ function OpenCodeBox() {
 }
 
 /** The office's Codex: what is missing before an employee can run on it, and the owner's sign-in and log-out by a one-time code. Installing it and its sandbox are fixed on the server. */
+// ---- engines ----
+
+const ENGINE_NAME = { claude: "Claude", codex: "Codex", opencode: "OpenCode" } as const;
+
+function EnginesBox() {
+  const [view, setView] = useState<EnginesView | null>(null);
+  const [error, setError] = useState("");
+  const [asked, setAsked] = useState<string[]>([]);
+  const load = useCallback(async () => {
+    try { setView(await api.get<EnginesView>("/api/engines")); setError(""); } catch (e) { setError(errorText(e)); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  const busy = !!view?.engines.some((r) => r.installing) || asked.length > 0;
+  // While an install runs, ask every few seconds how it went.
+  useEffect(() => {
+    if (!busy) return;
+    const t = setInterval(() => {
+      api.get<EnginesView>("/api/engines").then((v) => {
+        setView(v);
+        setAsked((a) => a.filter((n) => v.engines.some((r) => r.engine === n && r.installing)));
+      }, () => {});
+    }, 3000);
+    return () => clearInterval(t);
+  }, [busy]);
+  const install = async (name: "codex" | "opencode") => {
+    setError("");
+    try {
+      await api.post(`/api/engines/${name}/install`);
+      setAsked((a) => [...a, name]);
+      setView((v) => v && { ...v, engines: v.engines.map((r) => (r.engine === name ? { ...r, installing: true } : r)) });
+    } catch (e) { setError(errorText(e)); }
+  };
+  const inUse = (r: EnginesView["engines"][number]) =>
+    r.engine === "claude" ? `${r.version} (comes with the office)`
+      : !r.program ? "Not installed"
+      : `${r.version ?? "unknown version"}, ${r.from === "office" ? "the office's own copy" : r.from === "env" ? "named in the environment" : `on the machine (${r.program})`}`;
+  return (
+    <div className="form">
+      <p className="muted">
+        The versions this release of the office was tried with. The office installs Codex and OpenCode itself, each version in a folder of its own,
+        so nothing else on the machine changes what it runs. A newer version comes with a newer release of the office (office update), after it was tried.
+      </p>
+      {error && <p className="error" role="alert">{error}</p>}
+      {!view ? <p className="muted">Looking…</p> : (
+        <div className="table-wrap">
+        <table className="engines">
+          <thead><tr><th>Engine</th><th>Tried with</th><th>In use</th><th>Newer on npm</th></tr></thead>
+          <tbody>
+            {view.engines.map((r) => {
+              const managed = r.engine !== "claude" ? r.engine : null;
+              const failed = managed ? view.errors[managed] : undefined;
+              return (
+                <tr key={r.engine}>
+                  <td>{ENGINE_NAME[r.engine]}</td>
+                  <td>{r.tested}</td>
+                  <td>
+                    {inUse(r)}
+                    {r.note && <div className="help">{r.note}</div>}
+                    {r.kept.length > 0 && <div className="help">Older versions kept: {r.kept.join(", ")}</div>}
+                    {failed && <div className="error">The install failed: {failed}</div>}
+                    {managed && !r.installed && (
+                      <div>
+                        <button type="button" onClick={() => void install(managed)} disabled={r.installing}>
+                          {r.installing ? "Installing…" : `Install ${r.tested}`}
+                        </button>
+                      </div>
+                    )}
+                  </td>
+                  <td>{r.newer ?? "—"}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function CodexBox() {
   const [st, setSt] = useState<CodexStatus | null>(null);
   const [login, setLogin] = useState<CodexLoginView | null>(null);
@@ -1057,6 +1137,11 @@ export function SettingsPage({ floor, tick, refresh }: { floor: Floor; tick: num
       <section>
         <h2>Claude token</h2>
         <TokenBox floor={floor} refresh={refresh} />
+      </section>
+
+      <section>
+        <h2>Engines</h2>
+        <EnginesBox />
       </section>
 
       <section>
