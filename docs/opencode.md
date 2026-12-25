@@ -7,9 +7,10 @@ tried: `docs/opencode-plan.md` and `docs/opencode-trial.md`.
 
 ## Setting one up
 
-1. Install OpenCode on the server's machine, at the version the office was tried with:
-   `npm i -g opencode-ai@1.19.6`. The office starts no other version; Settings, OpenCode, says which one is
-   installed. Optional: `sudo apt install ripgrep`, or OpenCode downloads its own copy on first use.
+1. Install OpenCode: Settings, Engines, **Install** (or `office engines install opencode`). The office puts its own
+   copy of the version it was tried with (1.19.6) in its data folder, `engines/opencode-1.19.6`, and runs that one.
+   An `opencode` 1.19.6 on the PATH (`npm i -g opencode-ai@1.19.6`) also works when the office has no copy of its
+   own. The office starts no other version, and not the 2.x line; Settings, OpenCode, says which one is in use. Optional: `sudo apt install ripgrep`, or OpenCode downloads its own copy on first use.
 2. Log the office in: Settings, OpenCode. Pick the provider (OpenCode Go is first), paste its API key and press
    **Log in**. Each logged-in provider has a **Log out** button.
    - **Where the key goes.** OpenCode's own login file in the office's OpenCode folder, `opencode-home` in the data

@@ -96,7 +96,8 @@ the Claude token. For each project it notes the name and the remote address, wit
 any name or password written into that address. Of Codex's folder (`codex-home`, for Codex employees) it
 keeps only the conversations: never its login (`auth.json`) or its settings. Of OpenCode's folder (`opencode-home`,
 for OpenCode employees) it keeps only the conversations, a consistent copy of each employee's database: never
-its login, the employees' settings, logs or caches.
+its login, the employees' settings, logs or caches. It leaves out the office's own copies of Codex and OpenCode
+(`engines`): after a restore on another machine, install them again from Settings, Engines.
 
 So before a backup that matters, have the work pushed. What a restore cannot bring back:
 

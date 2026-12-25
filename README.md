@@ -17,7 +17,8 @@ Each employee runs on one of three engines, chosen when you hire it:
   missing.
 - **A plan for at least one engine.** For Claude employees, a Claude plan: log in once from an employee's
   terminal (`/login`), or give the installer a token made with `claude setup-token`. Codex and OpenCode are
-  optional; each is installed and logged in on its own, as its page in `docs/` says.
+  optional: the office installs its own copy of each (Settings, Engines), and you log each in as its page in
+  `docs/` says.
 - **Usage.** Every turn spends your plan's usage. Settings has a 24-hour limit for the whole office and one for
   each employee; both are off until you set them.
 - **What it does on your machine.** Employees run shell commands and change files, as the user the office runs
@@ -105,6 +106,8 @@ A version is a git tag such as `v1.1.0`; `package.json` carries the same number.
 | `office update` | Move to the newest version and run the installer again (it builds, and restarts the service). Code newer than the newest version is left as it is. |
 | `office update v1.0.0` | Move to that version, older or newer. |
 
+- `v1.2.0`: the office installs its own Codex and OpenCode and shows its engines (Settings, Engines;
+  `office engines`); Claude Code 2.1.358 and Codex 0.180.0.
 - `v1.1.0`, among other changes: the one-line install and the `office` command, employees on Codex and on
   OpenCode, and a plan's usage limit that holds only that plan's employees.
 - `v1.0.0` (23 November 2026): the first release.
@@ -112,6 +115,30 @@ A version is a git tag such as `v1.1.0`; `package.json` carries the same number.
 `office update` works in the copy you installed from (`~/.the-office/app`, or your clone). It refuses when files
 there were changed by hand. After a system install the running code is a copy in `/opt/the-office`: run the
 install command again with `install --system`, or update your clone and run `./install.sh --system`.
+
+## Engines
+
+Each version of the office is tried with one version of each engine, and runs that one.
+
+| Engine | Tried with | Where it comes from |
+| --- | --- | --- |
+| Claude | Claude Code 2.1.358 (Agent SDK 0.3.358) | Comes with the office. |
+| Codex | 0.180.0 | The office's own copy, installed when you ask, in the data folder. |
+| OpenCode | 1.19.6 | The same. |
+
+Settings, Engines shows each engine's tried version, the one in use and where it comes from, and a newer one
+when npm has it. **Install** puts the tried version of Codex or OpenCode in `<data folder>/engines/`: no global
+install, no sudo, and nothing else on the machine (a global npm, a self-update) changes what the office runs.
+From the command line: `office engines`, and `office engines install codex` (or `opencode`).
+
+- **Which program runs:** the one named by `OFFICE_CODEX` or `OFFICE_OPENCODE` when set, else the office's own
+  copy, else one on the PATH. A Codex of another version runs with a warning; OpenCode of another version does
+  not start.
+- **Newer engines** come with a newer version of the office, once they were tried for real: `office update`, then
+  Install on Settings, Engines. Each version gets a folder of its own, and the older ones are kept.
+- **Backups** leave `engines` out. After a restore on another machine, install again from Settings.
+- **OpenCode 2.x** (`@opencode/cli`) is a new line with breaking changes; the office runs 1.x. Settings says when
+  a 2.x is out.
 
 ## What's in it
 

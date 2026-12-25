@@ -259,7 +259,7 @@ export class OpenCodeInfo {
       return { status: { ...status, problem }, bin, problem };
     }
     if (status.version !== OPENCODE_TESTED) {
-      const problem = `OpenCode ${status.version} is installed; the office was built and tried with ${OPENCODE_TESTED} only, and starts no other. Install that one: npm i -g opencode-ai@${OPENCODE_TESTED}`;
+      const problem = `OpenCode ${status.version} is installed; the office was built and tried with ${OPENCODE_TESTED} only, and starts no other. Install that one: Settings, Engines, or office engines install opencode.`;
       return { status: { ...status, problem }, bin, problem };
     }
     return { status, bin, problem: null };

@@ -108,7 +108,7 @@ test("not ready: no login, another version, OpenCode not installed, its server n
   const other = await office({ how: { version: "1.20.0" } });
   st = (await other.api("GET", "/api/opencode")).body;
   assert.deepEqual([st.installed, st.version, st.loggedIn], [true, "1.20.0", false]);
-  assert.match(st.problem, /1\.20\.0 is installed.*1\.19\.6 only.*npm i -g opencode-ai@1\.19\.6/);
+  assert.match(st.problem, /1\.20\.0 is installed.*1\.19\.6 only.*Settings, Engines, or office engines install opencode/);
   assert.equal(other.starts().length, 0, "no server is started on a version the office has not tried");
   await other.stop();
 

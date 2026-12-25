@@ -6,8 +6,11 @@ employee.
 
 ## Setting one up
 
-1. Install Codex on the server's machine (tested with 0.177). On Linux, also install bubblewrap
-   (`sudo apt install bubblewrap`). Without it, a Codex turn refuses to start.
+1. Install Codex: Settings, Engines, **Install** (or `office engines install codex`). The office puts its own copy
+   of the version it was tried with (0.180.0) in its data folder, `engines/codex-0.180.0`, and runs that one. A
+   `codex` on the PATH is used only when the office has no copy of its own; another version runs with a warning.
+   See "Engines" in the README. On Linux, also install bubblewrap (`sudo apt install bubblewrap`). Without it, a
+   Codex turn refuses to start.
 2. Log the office in, once: Settings, Codex, **Log in with ChatGPT**. The page shows a link and a one-time
    code; open the link on any device (a phone works), sign in to ChatGPT and enter the code. The page notices
    by itself when it is done. A code nobody enters runs out after 15 minutes. **Log Codex out** is on the same page.
@@ -158,6 +161,16 @@ Codex's settings.
 
 ## Known gaps
 
+- **Checked live on Codex 0.180.0** (25 Dec, signed in, in a throwaway office, the office's own copy of Codex):
+  - In the background: a turn that wrote a file, called an office tool, was refused a write into a colleague's
+    notes (put to the owner, who said no) and mailed the owner. The next turn was on the same conversation, and
+    the tokens were counted.
+  - As a terminal: a mail turn through the employee's app-server. The Terminal tab showed the conversation, and a
+    line typed there was answered (logged `terminal-typed`).
+- **The terminal app asks "Trust this folder?"** the first time the Terminal tab opens on an employee's folder
+  (0.177.4 and 0.180.0 alike). Until the owner answers it in the tab (Trust and continue), the tab shows that
+  question instead of the conversation. Once answered, it was not asked again while the server ran. Whether the
+  answer outlives a restart of the office was not checked.
 - The background turn's tests use a stand-in for `codex app-server`. Real Codex runs have been checked only
   by hand.
 - The hook's view of a patch was read from Codex's own hook schema. It has not been seen on a live patch yet.

@@ -197,7 +197,7 @@ export class OpenCodeServers {
       server.url = where;
       const health = await this.healthBy(server, until, exited);
       if (health.version !== OPENCODE_TESTED) {
-        throw new Error(`OpenCode ${health.version || "(no version)"} is installed; the office was built and tried with ${OPENCODE_TESTED} only. Install that one (npm i -g opencode-ai@${OPENCODE_TESTED}).`);
+        throw new Error(`OpenCode ${health.version || "(no version)"} is installed; the office was built and tried with ${OPENCODE_TESTED} only. Install that one: Settings, Engines, or office engines install opencode.`);
       }
       server.version = health.version;
     } catch (e) {
