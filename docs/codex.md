@@ -51,6 +51,14 @@ type. Switching between the two keeps its conversation.
   - every office tool call;
   - every file edit Codex makes with its own patch tool. Each file in the patch is judged as a write to that
     file, so a patch into a colleague's folder is refused or put to the owner.
+- **The working folder is untrusted for Codex.** Every app-server the office starts is told so on its command
+  line (`-c projects={"<folder>"={trust_level="untrusted"}}`), which holds over a trust saved in Codex's settings.
+  Codex then never loads the folder's own `.codex` settings (its config, its hooks), files an employee could
+  write. It also means Codex's terminal app does not stop at "Trust this folder?" when the Terminal tab opens;
+  before, it did (0.177.4 and 0.180.0), and "Trust and continue", its only way on, let those files load. The
+  office sets the approval policy and the sandbox itself, so these do not change. Seen on real Codex 0.180.0
+  with a stand-in model: the tab opens on Codex's input, and a model named in the folder's `.codex/config.toml`
+  is not used (it is when the folder is trusted).
 - **Codex's sandbox.** Commands run sandboxed (`workspace-write`). They can write only in the working copy and
   the employee's own folder. A step outside the sandbox is a question to the office, answered by the
   employee's permission level.
@@ -167,10 +175,6 @@ Codex's settings.
     the tokens were counted.
   - As a terminal: a mail turn through the employee's app-server. The Terminal tab showed the conversation, and a
     line typed there was answered (logged `terminal-typed`).
-- **The terminal app asks "Trust this folder?"** the first time the Terminal tab opens on an employee's folder
-  (0.177.4 and 0.180.0 alike). Until the owner answers it in the tab (Trust and continue), the tab shows that
-  question instead of the conversation. Once answered, it was not asked again while the server ran. Whether the
-  answer outlives a restart of the office was not checked.
 - The background turn's tests use a stand-in for `codex app-server`. Real Codex runs have been checked only
   by hand.
 - The hook's view of a patch was read from Codex's own hook schema. It has not been seen on a live patch yet.

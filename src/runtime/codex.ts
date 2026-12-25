@@ -302,6 +302,16 @@ function answerQuestions(rpc: CodexRpc, req: () => TurnRequest | null): void {
 }
 
 /** The sandbox of one turn the office starts. */
+/**
+ * The employee's working folder, untrusted for Codex: an app-server setting (`-c`), so it holds over a trust saved in
+ * Codex's config.toml. Codex loads a folder's own `.codex` settings (its config, hooks) only when the folder is
+ * trusted; an employee can write those files, so they must not change how Codex runs it. And Codex's terminal app,
+ * joined with --remote, asks "Trust this folder?" (blocking the Terminal tab) unless a trust level is saved for the
+ * folder: untrusted counts as saved. The office sets the approval policy and the sandbox itself, on every thread
+ * and turn, so these do not change. Seen on Codex 0.180.0.
+ */
+export const untrustedFolder = (cwd: string): string => `projects={${JSON.stringify(cwd)}={trust_level="untrusted"}}`;
+
 const sandboxOf = (spec: SessionSpec) => ({ type: "workspaceWrite", writableRoots: writableOf(spec), networkAccess: true, excludeTmpdirEnvVar: false, excludeSlashTmp: false });
 
 /** What a host is started with: when this changes, the host is started again (as a Claude terminal is). */
@@ -421,7 +431,7 @@ export class CodexRuntime implements Runtime {
     // The sandbox's extra folders are the app-server's own setting: the terminal app refuses them with --remote,
     // and the turns typed there use the app-server's. The office's turns name them on each turn as well.
     const roots = ["-c", `sandbox_workspace_write.writable_roots=${JSON.stringify(writableOf(spec))}`, "-c", "sandbox_workspace_write.network_access=true"];
-    const child = spawn(can.bin, ["app-server", "--listen", `unix://${link}`, "-c", skills.off, ...roots], { cwd: spec.cwd, env: this.codexEnv(env, home, key), stdio: ["ignore", "ignore", "pipe"], detached: true });
+    const child = spawn(can.bin, ["app-server", "--listen", `unix://${link}`, "-c", skills.off, "-c", untrustedFolder(spec.cwd), ...roots], { cwd: spec.cwd, env: this.codexEnv(env, home, key), stdio: ["ignore", "ignore", "pipe"], detached: true });
     let tail = "";
     child.stderr!.on("data", (d) => { tail = (tail + String(d)).slice(-1000); });
     child.once("error", () => { /* the exit, or the start check, says so */ });
@@ -762,7 +772,7 @@ export class CodexRuntime implements Runtime {
     // The owner's own skills are in the data folder, beside claude-home.
     const skills = codexSkills(req.skillsOff, home, path.join(path.dirname(req.configDir), "skills"));
     const key = crypto.randomBytes(24).toString("hex");
-    const child = spawn(bin, ["app-server", "-c", skills.off], { cwd: req.cwd, env: this.codexEnv(env, home, key), stdio: ["pipe", "pipe", "pipe"], detached: true });
+    const child = spawn(bin, ["app-server", "-c", skills.off, "-c", untrustedFolder(req.cwd)], { cwd: req.cwd, env: this.codexEnv(env, home, key), stdio: ["pipe", "pipe", "pipe"], detached: true });
     let stderrTail = "";
     child.stderr!.on("data", (d) => { stderrTail = (stderrTail + String(d)).slice(-2000); });
     if (child.pid) emit({ type: "spawned", pid: child.pid });

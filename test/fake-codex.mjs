@@ -89,7 +89,7 @@ const after = (text, head, key) => {
 };
 const hookCmd = () => after(config(), "[[hooks.PreToolUse.hooks]]", "command");
 fs.appendFileSync(path.join(home, "fake-spawns.log"), `${process.pid} ${listenAt ? "listen" : "stdio"} ${process.cwd()}\n`);
-if (listenAt) fs.writeFileSync(path.join(home, `fake-argv-${process.pid}.json`), JSON.stringify(process.argv.slice(2)));
+fs.writeFileSync(path.join(home, `fake-argv-${process.pid}.json`), JSON.stringify(process.argv.slice(2)));
 const hashOf = (cmd) => `sha256:${crypto.createHash("sha256").update(cmd).digest("hex")}`;
 
 let next = 1000;

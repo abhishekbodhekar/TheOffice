@@ -64,6 +64,11 @@ test("a Codex employee's turn runs through Codex: the office's hook trusted, its
   const turn = rolloutLines(store, st.sessionId!).find((l) => l.turn)!.turn;
   assert.ok(turn.sandboxPolicy.writableRoots.includes(store.employeeDir(emp.id)));
   assert.equal(turn.sandboxPolicy.networkAccess, true);
+  // Its working folder is untrusted for Codex, so the folder's own .codex settings never load.
+  const spawned = fs.readFileSync(path.join(store.codexHome(), "fake-spawns.log"), "utf8").trim().split("\n").at(-1)!;
+  const argv = JSON.parse(fs.readFileSync(path.join(store.codexHome(), `fake-argv-${spawned.split(" ")[0]}.json`), "utf8")) as string[];
+  const cwd = spawned.slice(spawned.indexOf(" stdio ") + 7);
+  assert.equal(argv[argv.indexOf(`projects={${JSON.stringify(cwd)}={trust_level="untrusted"}}`) - 1], "-c", JSON.stringify(argv));
 
   // The record: the command ran, the office tool answered, the turn ended with Codex's final words.
   const rec = store.readRecord(emp.id, st.sessionId);

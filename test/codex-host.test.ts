@@ -326,6 +326,8 @@ test("the Terminal tab shows Codex's terminal app viewing the employee's app-ser
   assert.equal(served.length, 1);
   const hostArgv = JSON.parse(fs.readFileSync(path.join(home, "fake-argv-" + served[0]!.split(" ")[0] + ".json"), "utf8")) as string[];
   assert.ok(hostArgv.some((a) => a.startsWith("sandbox_workspace_write.writable_roots=")), `the app-server holds them: ${JSON.stringify(hostArgv)}`);
+  // The working folder is untrusted for Codex: the terminal app does not ask about it, and its own .codex settings never load.
+  assert.equal(hostArgv[hostArgv.indexOf(`projects={${JSON.stringify(s.cwd)}={trust_level="untrusted"}}`) - 1], "-c", `the folder is untrusted: ${JSON.stringify(hostArgv)}`);
 
   codex.input("emp-l", "Hello from the app\\nRUN: echo app\r");
   await until(() => view.text().includes("ran echo app"));
