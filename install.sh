@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
-# Installs or updates The Office on macOS or Ubuntu/Debian. Run it from a clone of the repository:
+# Installs or updates The Office on macOS or Ubuntu/Debian. With nothing to download first:
+#
+#   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/abhishekbodhekar/TheOffice/main/install.sh)"
+#
+# Run like that, or anywhere outside a copy of the code, it fetches the newest version into ~/.the-office/app
+# and carries on from there; run it again to move to a newer version. Options go after a name, as in
+#   /bin/bash -c "$(curl -fsSL ...)" install --no-service
+# Or run it from a clone of the repository:
 #
 #   ./install.sh                 install, or update after a `git pull`
 #   ./install.sh --no-service    install only; you start the server yourself
@@ -20,9 +27,66 @@
 # the Claude token (optional). Each shows its default; Enter takes it. All can also be
 # given in the environment (CLAUDE_CODE_OAUTH_TOKEN, OFFICE_USER, OFFICE_PASSWORD, OFFICE_PORT,
 # OFFICE_HOST, OFFICE_DATA). Nothing secret is printed, and nothing secret goes into the data folder.
+# Home installs also get an `office` command in ~/.local/bin.
 set -euo pipefail
 
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# ------------------------------------------------------------------ the one-line install
+# With no copy of the code around this script, fetch one and run its install.sh instead, with the same options.
+# OFFICE_APP_DIR is where the copy goes, OFFICE_REPO where it comes from, OFFICE_REF which tag or branch
+# (the newest vN.N.N tag when not given).
+SELF="${BASH_SOURCE[0]:-}"
+if [ -z "$SELF" ] || [ ! -f "$(dirname "$SELF")/src/cli.ts" ] || [ ! -f "$(dirname "$SELF")/bin/office" ]; then
+  repo="${OFFICE_REPO:-https://github.com/abhishekbodhekar/TheOffice.git}"
+  app="${OFFICE_APP_DIR:-$HOME/.the-office/app}"
+  stop() { printf '\nNot done: %s\n' "$*" >&2; exit 1; }
+  printf '\n== Getting The Office\n'
+  if ! command -v git >/dev/null 2>&1; then
+    case "$(uname -s)" in
+      Darwin) stop "git is missing. Install the Xcode command line tools (xcode-select --install), then run this again." ;;
+      Linux)
+        command -v apt-get >/dev/null 2>&1 || stop "git is missing, and this script knows Ubuntu and Debian (apt) only."
+        root=""; [ "$(id -u)" = 0 ] || root="sudo"
+        printf '   Installing git\n'
+        $root apt-get update -qq >/dev/null 2>&1 && $root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git ca-certificates >/dev/null 2>&1 \
+          || stop "could not install git with apt"
+        ;;
+      *) stop "this script knows macOS and Ubuntu/Debian only" ;;
+    esac
+  fi
+  ref="${OFFICE_REF:-}"
+  if [ -z "$ref" ]; then
+    # The newest version tag, by number.
+    ref="$(git ls-remote --tags --refs "$repo" 'v*' 2>/dev/null | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+      | awk -F'[v.]' '{ printf "%09d%09d%09d %s\n", $2, $3, $4, $0 }' | sort | tail -1 | cut -d' ' -f2 || true)"
+    [ -n "$ref" ] || stop "could not read the versions of $repo (no network, or no version yet)"
+  fi
+  if [ -d "$app/.git" ]; then
+    [ -z "$(git -C "$app" status --porcelain --untracked-files=no)" ] || stop "files in $app were changed by hand. Put them back (git -C $app checkout -- .), then run this again."
+    git -C "$app" fetch -q --tags origin || stop "could not fetch from $repo"
+    if git -C "$app" rev-parse -q --verify "refs/tags/$ref" >/dev/null; then
+      want="$(git -C "$app" rev-parse "refs/tags/$ref^{commit}")"
+      here="$(git -C "$app" rev-parse HEAD)"
+      if [ -z "${OFFICE_REF:-}" ] && [ "$want" != "$here" ] && git -C "$app" merge-base --is-ancestor "$want" "$here"; then
+        printf '   %s is newer than %s, the newest version: kept as it is.\n' "$app" "$ref"
+      else
+        git -C "$app" -c advice.detachedHead=false checkout -q "refs/tags/$ref" || stop "could not move $app to $ref"
+        printf '   %s is at %s\n' "$app" "$ref"
+      fi
+    else
+      git -C "$app" checkout -q -B "$ref" "origin/$ref" || stop "there is no version or branch $ref in $repo"
+      printf '   %s is at %s (%s)\n' "$app" "$ref" "$(git -C "$app" rev-parse --short HEAD)"
+    fi
+  elif [ -e "$app" ] && [ -n "$(ls -A "$app" 2>/dev/null)" ]; then
+    stop "$app is there but is not a copy of The Office. Move it away, or set OFFICE_APP_DIR to another folder."
+  else
+    mkdir -p "$(dirname "$app")"
+    git -c advice.detachedHead=false clone -q --branch "$ref" "$repo" "$app" || stop "could not fetch $ref from $repo"
+    printf '   %s is at %s\n' "$app" "$ref"
+  fi
+  exec bash "$app/install.sh" "$@"
+fi
+
+HERE="$(cd "$(dirname "$SELF")" && pwd)"
 NODE_NEED_MAJOR=22
 NODE_NEED_MINOR=18
 SERVICE=ask
@@ -42,7 +106,7 @@ while [ $# -gt 0 ]; do
     --uninstall) UNINSTALL=1 ;;
     --system) WHERE=system ;;
     --home) WHERE=home ;;
-    -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,/^set -euo pipefail$/p' "$SELF" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $a (try --help)" >&2; exit 2 ;;
   esac
 done
@@ -170,6 +234,38 @@ make_office() {
   [ "$ok" = 1 ] || die "the restore failed"
 }
 
+# Home installs: an `office` command in ~/.local/bin, a small script that runs this copy's bin/office. One that is
+# there and was not written here is left alone. Sets OFFICE_CMD to what to type for the office's commands.
+put_on_path() {
+  local dir="$1" bin="$HOME/.local/bin"
+  local cmd="$bin/office"
+  OFFICE_CMD="$dir/bin/office"
+  if [ -e "$cmd" ] && ! grep -q '^# The Office command, written by install.sh' "$cmd" 2>/dev/null; then
+    note "$cmd is there and is not The Office's, so it is left alone."
+    return
+  fi
+  mkdir -p "$bin"
+  printf '#!/bin/sh\n# The Office command, written by install.sh. The code is in %s.\nexec "%s/bin/office" "$@"\n' "$dir" "$dir" > "$cmd"
+  chmod 755 "$cmd"
+  case ":$PATH:" in
+    *":$bin:"*) OFFICE_CMD="office"; note "The office command: office" ;;
+    *)
+      local rc="~/.bashrc"; [ "$(uname -s)" = Darwin ] && rc="~/.zshrc"
+      note "The office command is $cmd. Its folder is not on your PATH; to type just 'office', run once:"
+      note "  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> $rc     and open a new terminal."
+      ;;
+  esac
+}
+
+# How to update this install later: `office update` when it is on a version, else git pull.
+update_line() {
+  if git -C "$1" describe --exact-match --tags HEAD >/dev/null 2>&1; then
+    echo "Update later: $OFFICE_CMD update   (or run the install command again)"
+  else
+    echo "Update later: git pull in $1, then ./install.sh again."
+  fi
+}
+
 wait_up() {
   for _ in $(seq 1 40); do
     if curl -s -m 3 -o /dev/null --noproxy '*' "http://127.0.0.1:$PORT/api/me" 2>/dev/null; then return 0; fi
@@ -216,6 +312,7 @@ mac() {
     launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true; SERVICE=yes; sleep 2
   fi
   make_office "$data" "$HERE" "" env "OFFICE_DATA=$data"
+  put_on_path "$HERE"
 
   local running=0
   if curl -s -m 3 -o /dev/null --noproxy '*' "http://127.0.0.1:$PORT/api/me" 2>/dev/null; then running=1; fi
@@ -264,15 +361,15 @@ EOF
     note "Open:     http://127.0.0.1:$PORT"
     note "Restart:  launchctl kickstart -k gui/$(id -u)/$label"
     note "Log:      tail -f ~/Library/Logs/the-office.log"
-    note "Commands: $HERE/bin/office tree"
+    note "Commands: $OFFICE_CMD tree"
   else
     say "Done"
     if [ "$running" = 1 ]; then note "A server is already running on port $PORT. Restart it to use the new code."; fi
-    note "Start:    $HERE/bin/office serve     (leave that window open)"
+    note "Start:    $OFFICE_CMD serve     (leave that window open)"
     note "Open:     http://127.0.0.1:$PORT"
-    note "Commands: $HERE/bin/office tree"
+    note "Commands: $OFFICE_CMD tree"
   fi
-  note "Update later: git pull, then ./install.sh again."
+  note "$(update_line "$HERE")"
 }
 
 # ------------------------------------------------------------------ Ubuntu / Debian
@@ -350,6 +447,7 @@ linux_home() {
   [ -n "$TOKEN" ] || note "No Claude token: that is fine. Open Michael in the browser, switch to Terminal and run /login once. Only SDK employees need a token; save one in Settings."
   if [ -n "$RESTORE" ] && [ "$systemd" = 1 ] && [ -f "$UNIT" ] && [ "$ROOT" != false ]; then $ROOT systemctl stop the-office || true; fi
   make_office "$data" "$HERE" "" env "OFFICE_DATA=$data"
+  put_on_path "$HERE"
 
   local why=""
   if [ "$SERVICE" = no ]; then why="You chose no service."
@@ -362,10 +460,10 @@ linux_home() {
   if [ -n "$why" ]; then
     say "Done"
     note "$why"
-    note "Start:    $HERE/bin/office serve     (leave that window open)"
+    note "Start:    $OFFICE_CMD serve     (leave that window open)"
     note "Open:     http://$HOST:$PORT"
-    note "Commands: $HERE/bin/office tree"
-    note "Update later: git pull, then ./install.sh again."
+    note "Commands: $OFFICE_CMD tree"
+    note "$(update_line "$HERE")"
     return
   fi
 
@@ -404,8 +502,8 @@ EOF
   note "Open:     http://$HOST:$PORT   (from this machine; set OFFICE_HOST in $envfile to reach it from others)"
   note "Restart:  sudo systemctl restart the-office"
   note "Log:      journalctl -u the-office -f"
-  note "Commands: $HERE/bin/office tree"
-  note "Update later: git pull, then ./install.sh again."
+  note "Commands: $OFFICE_CMD tree"
+  note "$(update_line "$HERE")"
 }
 
 # In system folders, run by the user "office".
